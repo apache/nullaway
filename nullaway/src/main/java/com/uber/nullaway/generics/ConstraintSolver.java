@@ -538,6 +538,14 @@ public interface ConstraintSolver {
     }
   }
 
+  /** A fixed caller bound cannot satisfy a non-null wildcard requirement at its owning call. */
+  class NonNullWildcardBoundViolationException extends UnsatisfiableConstraintsException {
+    /** Records the wildcard variable whose non-null bound rejects the actual fixed bound. */
+    public NonNullWildcardBoundViolationException(InferenceVariable variable) {
+      super(variable.typeVariable(), true, variable.site());
+    }
+  }
+
   /**
    * Reports a nested nullness mismatch against a type parameter's declared bound.
    *
