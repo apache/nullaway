@@ -2530,7 +2530,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 // A nullable upper bound permits nullable instantiations; it does not make T nullable.
                 // BUG: Diagnostic contains: passing @Nullable parameter
                 box.set(null);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has T where target requires a supertype of @Nullable T
                 Box<? super @Nullable T> nullableTarget = box;
               }
               static <T extends @Nullable Object> void nullableSuperTarget(
