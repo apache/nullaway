@@ -40,7 +40,7 @@ import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeVariable;
 import org.jspecify.annotations.Nullable;
 
-/** Recovers javac-inferred type arguments by matching type structure, ignoring nullness. */
+/** Recovers javac's inferred type arguments without inferring their nullness. */
 final class JavacInstantiations {
 
   private JavacInstantiations() {}
@@ -52,8 +52,8 @@ final class JavacInstantiations {
    * <p>For calls, the declaration should be the receiver-substituted executable type and the
    * attributed type should be the invocation's method-select type (or attributed constructor
    * signature). Class instantiations can instead be recovered by matching the constructed class's
-   * declaration against its attributed constructed type. For anonymous classes, the inputs must
-   * describe the constructed superclass or interface, not the anonymous class.
+   * declaration against its attributed constructed type. For anonymous classes, callers must supply
+   * the superclass or interface type named in the allocation, not the anonymous class type.
    *
    * <p>Returned types retain javac's metadata, but their annotations are provisional, not nullness
    * evidence. Repeated occurrences must have the same nominal shape, ignoring annotations;
@@ -243,7 +243,8 @@ final class JavacInstantiations {
     }
 
     /**
-     * Records attributed evidence unless it is unresolved or conflicts with an earlier occurrence.
+     * Records a variable's attributed type unless it is unresolved or differs from an earlier
+     * match.
      */
     private void record(Element variable, Type attributed) {
       if (rejected.contains(variable)) {
