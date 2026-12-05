@@ -2767,10 +2767,10 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
 
   @Test
   public void annotatedUnboundMethodRefQualifier() {
-    // A qualified name crashes javac while it parses on JDK 26 through 28; see JDK-8391567.
+    // JDK-8391567 crashes javac while parsing the qualified reference on JDK 26 through 29 EA.
     int feature = Runtime.version().feature();
     String qualifiedNameInvocation =
-        feature < 26 || feature >= 29 ? "takeNullable(@A com.uber.Test.Box::list);" : "";
+        feature < 26 || feature >= 30 ? "takeNullable(@A com.uber.Test.Box::list);" : "";
     makeHelper()
         .addSourceLines(
             "Test.java",

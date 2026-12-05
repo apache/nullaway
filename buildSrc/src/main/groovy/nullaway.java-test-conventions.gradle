@@ -39,7 +39,7 @@ jacoco {
     toolVersion = "0.8.16"
 }
 
-// -PenableJacoco=true instruments the Test tasks other than `test`, such as testJdk*, for the
+// -PenableJacoco=true instruments supported Test tasks other than `test`, such as testJdk*, for the
 // aggregate report in :code-coverage-report.  They re-run the `test` suite under other JDKs, so
 // ordinary runs leave them uninstrumented.  The cribro plugin, applied in settings.gradle, instruments the `test` task itself
 // for diff coverage unless -Pcribro.diffCoverageEnabled=false.
@@ -47,9 +47,11 @@ def enableJacoco = providers.gradleProperty("enableJacoco")
         .map { it.toBoolean() }
         .orElse(false)
 
-tasks.withType(Test).matching { it.name != "test" }.configureEach {
+// JaCoCo 0.8.16 cannot instrument JDK 29 class files.
+def testWithoutJacoco = "testJdk29"
+tasks.withType(Test).matching { it.name != "test" }.configureEach { testTask ->
     extensions.configure(JacocoTaskExtension) { jacocoExtension ->
-        jacocoExtension.enabled = enableJacoco.get()
+        jacocoExtension.enabled = testTask.name != testWithoutJacoco && enableJacoco.get()
     }
 }
 
@@ -92,7 +94,7 @@ test {
 }
 
 // Tasks for testing on other JDK versions; see https://jakewharton.com/build-on-latest-java-test-through-lowest-java/
-[21, 27, 28].each { majorVersion ->
+[21, 27, 29].each { majorVersion ->
     def jdkTest = tasks.register("testJdk$majorVersion", Test) {
         javaLauncher = javaToolchains.launcherFor {
             languageVersion = JavaLanguageVersion.of(majorVersion)
@@ -142,13 +144,13 @@ tasks.named('check').configure {
 // The built-in jacoco-report-aggregation plugin aggregates coverage per test suite,
 // matching the variant whose org.gradle.testsuite.name == "test". That auto-created
 // variant (coverageDataElementsForTest) only carries the default `test` task's exec
-// data. testJdk17/21/27/28 are plain Test tasks that re-run the `test` source set
-// under other JDKs, so without this their coverage is dropped from aggregation.
-// This attaches their exec files to the `test` suite's coverage variant and
-// replaces the old hand-rolled `coverageDataElements` configuration
+// data. Attach the exec files from additional Test tasks that support JaCoCo to the
+// `test` suite's coverage variant so the aggregate report includes their coverage.
 // See https://github.com/uber/NullAway/pull/1598#issuecomment-4693680548
 configurations.named('coverageDataElementsForTest') {
-    tasks.withType(Test).matching { it.name != 'test' }.each { testTask ->
+    tasks.withType(Test).matching {
+        it.name != 'test' && it.name != testWithoutJacoco
+    }.each { testTask ->
         // tasks.named(...).map { } keeps the exec-file reference lazy and carries the
         // task dependency, so requesting the coverage data runs the JDK-specific tests.
         outgoing.artifact(

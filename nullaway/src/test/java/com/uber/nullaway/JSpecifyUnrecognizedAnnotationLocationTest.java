@@ -638,16 +638,11 @@ public class JSpecifyUnrecognizedAnnotationLocationTest {
 
   @Test
   public void methodReferenceQualifiedRootTypeIsReported() {
-    // A qualified name crashes javac while it parses, in TreeInfo.isStaticSym on a symbol the
-    // parser has not set yet, where 25 and earlier accept it.  The regression arrived in 26 b23
-    // and is open as https://bugs.openjdk.org/browse/JDK-8391567.
-    //
-    // The upper bound is a reminder, not a claim about 29: the test runs again on 29, and passes
-    // there once javac is fixed.  A failure on 29 says the fix has not landed, so raise the bound
-    // to the next release; once it passes, drop the guard and fold this fixture back into
+    // JDK-8391567 crashes javac while parsing this qualified method reference on JDK 26 through
+    // 29 EA. Retry on JDK 30. Once javac accepts it, merge this case into
     // methodReferenceRootTypeIsReported.
     int feature = Runtime.version().feature();
-    Assume.assumeTrue(feature < 26 || feature >= 29);
+    Assume.assumeTrue(feature < 26 || feature >= 30);
     compilationHelper
         .addSourceLines(
             "test/References.java",
