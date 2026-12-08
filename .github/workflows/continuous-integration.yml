@@ -175,7 +175,7 @@ jobs:
           - project: spring-batch
             url: https://github.com/spring-projects/spring-batch.git
             branch: main
-            sha: 86b656768ab09cf5d2b1b07f650a987652cd3e1b
+            sha: a1425d1c192813e81467985a55d008e9712eae88
             build: ./mvnw -B -ntp -nsu -Dnullaway.version="$NULLAWAY_VERSION" -Dspring-javaformat.skip=true test-compile
           - project: vavr
             url: https://github.com/vavr-io/vavr.git
