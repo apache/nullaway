@@ -297,6 +297,14 @@ public class JSpecifyLibraryModelsTests extends NullAwayTestsBase {
                 return int[][].class.getCanonicalName().length();
               }
 
+              int parenthesizedClassLiteral() {
+                return (String.class).getCanonicalName().length();
+              }
+
+              int nestedParenthesizedClassLiteral() {
+                return ((Map.Entry.class)).getCanonicalName().length();
+              }
+
               int viaLocalVariable() {
                 String name = String.class.getCanonicalName();
                 return name.length();
@@ -316,6 +324,12 @@ public class JSpecifyLibraryModelsTests extends NullAwayTestsBase {
                 class Local {}
                 // BUG: Diagnostic contains: dereferenced expression 'Local.class.getCanonicalName()' is @Nullable
                 return Local.class.getCanonicalName().length();
+              }
+
+              int parenthesizedLocalClassLiteral() {
+                class Local {}
+                // BUG: Diagnostic contains: dereferenced expression '(Local.class).getCanonicalName()' is @Nullable
+                return (Local.class).getCanonicalName().length();
               }
 
               int memberOfLocalClass() {

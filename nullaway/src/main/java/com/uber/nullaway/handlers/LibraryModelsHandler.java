@@ -441,8 +441,9 @@ public class LibraryModelsHandler implements Handler {
   }
 
   /**
-   * Checks whether {@code invocation} calls {@link Class#getCanonicalName()} directly on a class
-   * literal whose type has a canonical name, in which case the result is never {@code null}.
+   * Checks whether {@code invocation} calls {@link Class#getCanonicalName()} directly on a
+   * (possibly parenthesized) class literal whose type has a canonical name, in which case the
+   * result is never {@code null}.
    *
    * <p>Per JLS 6.7, a class has no canonical name if it is local or anonymous, or if it is a member
    * of a class without a canonical name; an array type has a canonical name iff its element type
@@ -462,7 +463,8 @@ public class LibraryModelsHandler implements Handler {
   private static boolean isCanonicalNameOfClassLiteral(
       MethodInvocationTree invocation, Symbol.MethodSymbol callee, VisitorState state) {
     if (!callee.name.contentEquals("getCanonicalName")
-        || !(ASTHelpers.getReceiver(invocation) instanceof MemberSelectTree literal)
+        || !(ASTHelpers.stripParentheses(ASTHelpers.getReceiver(invocation))
+            instanceof MemberSelectTree literal)
         || !literal.getIdentifier().contentEquals("class")) {
       return false;
     }
