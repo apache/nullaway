@@ -73,6 +73,23 @@ The build applies [cribro](https://github.com/cribro-dev/cribro) in `settings.gr
 
 `-PenableJacoco=true` also instruments the `Test` tasks other than `test`, such as `testJdk*`, for `./gradlew codeCoverageReport`; the report gets data from `test` only while diff coverage is on. On CI, the Linux job sets it and the macOS and Windows jobs set `-Pcribro.diffCoverageEnabled=false`, so their tests run without JaCoCo.
 
+Testing with the Error Prone snapshot
+-----------------------------------
+
+To run the NullAway tests against the Error Prone snapshot from GitHub Packages, create a
+[classic personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-personal-access-token-classic)
+with the `read:packages` scope. Add your GitHub username and token to `~/.gradle/gradle.properties`.
+
+```properties
+errorProneSnapshotsUsername=YOUR_GITHUB_USERNAME
+errorProneSnapshotsPassword=YOUR_TOKEN
+```
+
+Run `./gradlew :nullaway:testErrorProneLatestSnapshot`. If GitHub Packages returns `401 Unauthorized`, check that both
+properties are set and that the token has the `read:packages` scope.
+
+The regular `:nullaway:test` task uses a released version of Error Prone and needs no GitHub credentials.
+
 Third-party projects in CI
 --------------------------
 
