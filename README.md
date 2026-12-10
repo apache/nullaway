@@ -140,8 +140,7 @@ For help with setup, configuration, and usage, see the [configuration guide](htt
 
 ## Contributors
 
-We'd love for you to contribute to NullAway!  Please note that once
-you create a pull request, you will be asked to sign our [Uber Contributor License Agreement](https://docs.google.com/a/uber.com/forms/d/1pAwS_-dA1KhPlfxzYLBqK6rsSWwRwH95OCCZrcsY5rk/viewform).
+We'd love for you to contribute to NullAway! Please refer to CONTRIBUTING.md for our [Contribution Guidelines](https://github.com/apache/nullaway/blob/master/CONTRIBUTING.md).
 
 ## License
 
