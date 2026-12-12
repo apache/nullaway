@@ -422,7 +422,8 @@ public class GenericsUtils {
     return false;
   }
 
-  private static boolean hasNullnessAnnotation(Type type, Config config) {
+  /** Returns whether this use supplies its own nullness during substitution. */
+  static boolean hasNullnessAnnotation(Type type, Config config) {
     return isAnnotatedAsNonNull(type, config) || isAnnotatedAsNullable(type, config);
   }
 

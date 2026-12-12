@@ -797,7 +797,7 @@ final class NullabilityMismatches {
     Track written =
         child instanceof Type.TypeVar typeVariable
                 && !(child instanceof Type.CapturedType)
-                && child.getAnnotationMirrors().isEmpty()
+                && !GenericsUtils.hasNullnessAnnotation(child, config)
             ? writtenArgumentFor(typeVariable, (Type.ClassType) track.node(), track.path())
             : null;
     return written != null
@@ -848,7 +848,7 @@ final class NullabilityMismatches {
       actual = actualClass.getEnclosingType();
       actualPath = appendCaret(actualPath, TypePath.Step.enclosingType());
     }
-    return null; // diff-coverage: ignore -- a supertype names only the type variables in scope
+    return null;
   }
 
   /**

@@ -931,4 +931,57 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
         }
         """);
   }
+
+  @Test
+  public void unrelatedAnnotationsKeepTheCaretOnTheWrittenArgument() {
+    assertMessage(
+        """
+        incompatible nullability in nested type argument for A of Base: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+            source: List<? super Base<String>>
+                                      ^^^^^^
+            target: List<? super Sub<@Nullable String, @Nullable String>>
+                                                       ^^^^^^^^^^^^^^^^
+            reason: the target's ? super bound Sub<@Nullable String, @Nullable String> must be a subtype of Base<String>.
+        """,
+        """
+        @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface Mark {}
+        static class Base<A extends @Nullable Object> {}
+        static class Sub<X extends @Nullable Object, Y extends @Nullable Object> extends Base<@Mark Y> {}
+        static void lower(List<? super Sub<@Nullable String, @Nullable String>> l) {}
+        void lowerBound(List<? super Base<String>> source) {
+          // BUG: Diagnostic matches: MESSAGE
+          lower(source);
+        }
+        """);
+  }
+
+  @Test
+  public void aDeclarationQualifierOrMethodVariablePlacesTheCaretOnTheView() {
+    makeHelper()
+        .expectErrorMessage(
+            "DECLARATION",
+            message ->
+                message.contains(
+                    "source:           Annotated<String>\n    source supertype: Base<@Nullable String>\n                           ^^^^^^^^^^^^^^^^"))
+        .expectErrorMessage(
+            "METHOD",
+            message -> message.contains("source supertype: Base<T>\n                           ^"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Base<T extends @Nullable Object> {}
+            interface Annotated<T> extends Base<@Nullable T> {}
+            void declaration(Annotated<String> source) {
+              // BUG: Diagnostic matches: DECLARATION
+              Base<String> target = source;
+            }
+            <T extends @Nullable Object> void local() {
+              class Local implements Base<T> {}
+              // BUG: Diagnostic matches: METHOD
+              Base<@Nullable T> target = new Local();
+            }
+            """))
+        .doTest();
+  }
 }
