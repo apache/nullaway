@@ -16,6 +16,11 @@ public class TypePathSummaryTests {
   public void aMissingFormalLeavesTheOneBasedArgumentNumber() {
     TypePath path = TypePath.root().then(TypePath.Step.typeArgument(2, null));
     assertThat(path.summary()).isEqualTo(new TypePath.Summary("type argument 3", false));
+  }
+
+  @Test
+  public void aWildcardWithAMissingFormalNamesTheArgumentNumber() {
+    TypePath path = TypePath.root().then(TypePath.Step.typeArgument(2, null));
     assertThat(path.then(TypePath.Step.wildcardUpperBound()).summary())
         .isEqualTo(new TypePath.Summary("wildcard upper bound for type argument 3", false));
   }

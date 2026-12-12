@@ -188,6 +188,10 @@ public class MismatchMessageInvariantTests {
     String nested =
         LEGACY_CARET.replace("bound: @Nullable Object", "bound: List<@Nullable Object>");
     assertWithMessage("%s", nested).that(checkUnannotatedClassWasCompared(nested)).hasSize(1);
+  }
+
+  @Test
+  public void aSeparateNoteRequiresASourceBound() {
     String missing =
         LEGACY_CARET.replace(" implicit upper bound: @Nullable Object (from U of Child)", "");
     assertWithMessage("%s", missing).that(checkUnannotatedClassWasCompared(missing)).hasSize(1);

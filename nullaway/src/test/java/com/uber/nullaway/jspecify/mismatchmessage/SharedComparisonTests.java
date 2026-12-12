@@ -289,11 +289,15 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
         static void acceptWritten(
             List<? extends Pair<? extends W<? extends String>, ? extends W<? extends String>>> arg) {}
         static <X> void acceptWrapped(Map<Integer, ? extends Pair<? extends X, ? extends X>> arg) {}
-        void test(List<Dup<W<@Nullable String>>> value) {
+        void substituted(List<Dup<W<@Nullable String>>> value) {
           // BUG: Diagnostic matches: SUBSTITUTED
           Test.<W<? extends String>>accept(value);
+        }
+        void secondOnly(List<Dup<W<@Nullable String>>> value) {
           // BUG: Diagnostic matches: SECOND_ONLY
           Test.<W<? extends String>>acceptSecond(value);
+        }
+        void written(List<Dup<W<@Nullable String>>> value) {
           // BUG: Diagnostic matches: WRITTEN
           acceptWritten(value);
         }

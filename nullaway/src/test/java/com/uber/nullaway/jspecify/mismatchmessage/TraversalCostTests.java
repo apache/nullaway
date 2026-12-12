@@ -177,41 +177,83 @@ public class TraversalCostTests extends MismatchMessageTestBase {
   }
 
   @Test(timeout = 30_000)
-  public void equivalentTypesRebuiltBySubstitutionShareAComparison() {
-    for (int depth : new int[] {4, 20}) {
-      assertRebuiltTypeArgumentSharesAComparison(depth, "List<X>", 2);
-      assertRebuiltTypeArgumentSharesAComparison(depth, "List<X>[]", 2);
-    }
+  public void listsShareComparisonsAtDepth4() {
+    assertRebuiltTypeArgumentSharesAComparison(4, "List<X>", 2);
   }
 
   @Test(timeout = 30_000)
-  public void equivalentTypesRebuiltWithNestedWildcardsShareAComparison() {
+  public void listsShareComparisonsAtDepth20() {
+    assertRebuiltTypeArgumentSharesAComparison(20, "List<X>", 2);
+  }
+
+  @Test(timeout = 30_000)
+  public void arraysShareComparisonsAtDepth4() {
+    assertRebuiltTypeArgumentSharesAComparison(4, "List<X>[]", 2);
+  }
+
+  @Test(timeout = 30_000)
+  public void arraysShareComparisonsAtDepth20() {
+    assertRebuiltTypeArgumentSharesAComparison(20, "List<X>[]", 2);
+  }
+
+  @Test(timeout = 30_000)
+  public void nestedWildcardsShareComparisonsAtDepth4() {
     assertRebuiltTypeArgumentSharesAComparison(4, "List<? extends X>", 2);
+  }
+
+  @Test(timeout = 30_000)
+  public void nestedWildcardsShareComparisonsAtDepth20() {
     assertRebuiltTypeArgumentSharesAComparison(20, "List<? extends X>", 2);
   }
 
   @Test(timeout = 30_000)
-  public void annotatedTypeVariableUsesShareAComparisonAfterSubstitution() {
+  public void variablesShareComparisonsAtDepth4() {
     assertTypeVariableUsesShareAComparison(4, "X");
+  }
+
+  @Test(timeout = 30_000)
+  public void projectionsShareComparisonsAtDepth4() {
     assertTypeVariableUsesShareAComparison(4, "@NonNull X");
+  }
+
+  @Test(timeout = 30_000)
+  public void projectionsShareComparisonsAtDepth20() {
     assertTypeVariableUsesShareAComparison(20, "@NonNull X");
   }
 
   @Test(timeout = 30_000)
-  public void annotatedCopiesOfACaptureShareAComparisonAfterSubstitution() {
-    for (int depth : new int[] {4, 20}) {
-      assertMismatchCount(
-          depth + 1,
-          repeatedVariableBounds(depth, "@NonNull X")
-              + """
+  public void capturesShareComparisonsAtDepth4() {
+    assertCaptureSharing(4);
+  }
+
+  @Test(timeout = 30_000)
+  public void capturesShareComparisonsAtDepth20() {
+    assertCaptureSharing(20);
+  }
+
+  @Test(timeout = 30_000)
+  public void declaredSupertypesShareComparisonsAtDepth4() {
+    assertDeclaredSupertypeSharing(4);
+  }
+
+  @Test(timeout = 30_000)
+  public void declaredSupertypesShareComparisonsAtDepth24() {
+    assertDeclaredSupertypeSharing(24);
+  }
+
+  /** Checks projected copies of a captured receiver argument at the given depth. */
+  private void assertCaptureSharing(int depth) {
+    assertMismatchCount(
+        depth + 1,
+        repeatedVariableBounds(depth, "@NonNull X")
+            + """
               interface Source<X extends @Nullable Object> { L%d<X, @Nullable String, ?> asL(); }
               void test(Source<?> source) {
                 // BUG: Diagnostic matches: MESSAGE
                 L%d<?, String, ?> target = source.asL();
               }
               """
-                  .formatted(depth, depth));
-    }
+                .formatted(depth, depth));
   }
 
   /** Checks the hidden mismatch count when each bound reuses a use of the method type variable. */
@@ -271,29 +313,28 @@ public class TraversalCostTests extends MismatchMessageTestBase {
                 .formatted(depth, depth));
   }
 
-  @Test(timeout = 30_000)
-  public void aSharedBoundCanBeProjectedThroughDeclaredSupertypes() {
-    for (int depth : new int[] {4, 24}) {
-      StringBuilder members =
-          new StringBuilder(
-              """
+  /** Checks that repeated supertype views converge on the same hidden position. */
+  private void assertDeclaredSupertypeSharing(int depth) {
+    StringBuilder members =
+        new StringBuilder(
+            """
               interface Pair<A, B> {}
               interface Box<T> {}
               interface L0<T extends @Nullable Object> {}
               interface V0 extends L0<@Nullable String> {}
               """);
-      for (int i = 1; i <= depth; i++) {
-        String target = i == 1 ? "L0<? extends Object>" : "L" + (i - 1) + "<?>";
-        members.append(
-            """
+    for (int i = 1; i <= depth; i++) {
+      String target = i == 1 ? "L0<? extends Object>" : "L" + (i - 1) + "<?>";
+      members.append(
+          """
             interface L%d<T extends Pair<? extends %s, ? extends %s>> {}
             interface P%d extends Pair<V%d, V%d> {}
             interface V%d extends L%d<P%d> {}
             """
-                .formatted(i, target, target, i, i - 1, i - 1, i, i, i));
-      }
-      members.append(
-          """
+              .formatted(i, target, target, i, i - 1, i - 1, i, i, i));
+    }
+    members.append(
+        """
           interface Written extends Box<V%d> {}
           static void take(Box<? extends L%d<?>> b) {}
           void test(Written source) {
@@ -301,9 +342,8 @@ public class TraversalCostTests extends MismatchMessageTestBase {
             take(source);
           }
           """
-              .formatted(depth, depth));
-      assertMismatchCount(1, members.toString());
-    }
+            .formatted(depth, depth));
+    assertMismatchCount(1, members.toString());
   }
 
   @Test(timeout = 30_000)

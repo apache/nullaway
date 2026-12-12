@@ -14,8 +14,19 @@ import org.junit.Test;
 public class SummaryAndNumberingTests extends MismatchMessageTestBase {
 
   @Test
-  public void listsAtMostFiveMismatchesAndSaysHowManyMoreThereAre() {
-    assertMessageInEnglishAndArabic(
+  public void listsAtMostFiveMismatchesAndSaysHowManyMoreThereAreInEnglish() {
+    listsAtMostFiveMismatchesAndSaysHowManyMoreThereAre(Locale.US);
+  }
+
+  @Test
+  public void listsAtMostFiveMismatchesAndSaysHowManyMoreThereAreInArabic() {
+    listsAtMostFiveMismatchesAndSaysHowManyMoreThereAre(Locale.forLanguageTag("ar-EG"));
+  }
+
+  /** Checks the numbered message under the specified formatting locale. */
+  private void listsAtMostFiveMismatchesAndSaysHowManyMoreThereAre(Locale locale) {
+    assertMessageInLocale(
+        locale,
         """
         incompatible nullability in wildcard upper bound for A of Args and 5 other differing positions: source has @Nullable Object where target requires Object
             source: Args<?, ?, ?, ?, ?, ?>
@@ -110,8 +121,19 @@ public class SummaryAndNumberingTests extends MismatchMessageTestBase {
   }
 
   @Test
-  public void adjacentTypeArgumentsThatBothMismatchAreNumberedSideBySide() {
-    assertMessageInEnglishAndArabic(
+  public void adjacentTypeArgumentsThatBothMismatchAreNumberedSideBySideInEnglish() {
+    adjacentTypeArgumentsThatBothMismatchAreNumberedSideBySide(Locale.US);
+  }
+
+  @Test
+  public void adjacentTypeArgumentsThatBothMismatchAreNumberedSideBySideInArabic() {
+    adjacentTypeArgumentsThatBothMismatchAreNumberedSideBySide(Locale.forLanguageTag("ar-EG"));
+  }
+
+  /** Checks the numbered message under the specified formatting locale. */
+  private void adjacentTypeArgumentsThatBothMismatchAreNumberedSideBySide(Locale locale) {
+    assertMessageInLocale(
+        locale,
         """
         incompatible nullability in type argument for K of Map and 1 other differing position: source has @Nullable String where target requires String
             source: Map<@Nullable String, @Nullable String>
@@ -233,13 +255,11 @@ public class SummaryAndNumberingTests extends MismatchMessageTestBase {
   }
 
   /** Checks the full message under locales with different decimal digits. */
-  private void assertMessageInEnglishAndArabic(String expected, String members) {
+  private void assertMessageInLocale(Locale locale, String expected, String members) {
     Locale original = Locale.getDefault(Locale.Category.FORMAT);
     try {
-      for (Locale locale : new Locale[] {Locale.US, Locale.forLanguageTag("ar-EG")}) {
-        Locale.setDefault(Locale.Category.FORMAT, locale);
-        assertMessage(expected, members);
-      }
+      Locale.setDefault(Locale.Category.FORMAT, locale);
+      assertMessage(expected, members);
     } finally {
       Locale.setDefault(Locale.Category.FORMAT, original);
     }

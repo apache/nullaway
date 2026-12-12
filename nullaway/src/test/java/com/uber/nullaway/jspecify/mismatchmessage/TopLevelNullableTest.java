@@ -2,6 +2,7 @@ package com.uber.nullaway.jspecify.mismatchmessage;
 
 import static com.google.common.truth.Truth.assertWithMessage;
 
+import java.util.HashMap;
 import java.util.Map;
 import org.junit.Test;
 
@@ -25,10 +26,12 @@ public class TopLevelNullableTest {
             Map.entry("@Nullable String []", false),
             Map.entry("Outer.@Nullable Inner []", false),
             Map.entry("@Nullable String @Nullable []", true));
-    expected.forEach(
-        (printed, nullable) ->
-            assertWithMessage("top-level @Nullable of %s", printed)
-                .that(MismatchMessageTestBase.isTopLevelNullable(printed))
-                .isEqualTo(nullable));
+    Map<String, Boolean> actual = new HashMap<>();
+    for (String printed : expected.keySet()) {
+      actual.put(printed, MismatchMessageTestBase.isTopLevelNullable(printed));
+    }
+    assertWithMessage("top-level nullness by printed type")
+        .that(actual)
+        .containsExactlyEntriesIn(expected);
   }
 }

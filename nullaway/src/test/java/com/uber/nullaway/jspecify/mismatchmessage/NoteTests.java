@@ -426,18 +426,20 @@ public class NoteTests extends MismatchMessageTestBase {
         static class NonNullArgument<X extends @Nullable Object, T extends @Nullable List<@NonNull X>> {}
         static class NullableArgument<X extends @Nullable Object, T extends @Nullable List<@Nullable X>> {}
         static class NullableBound<X extends @Nullable Object, T extends @Nullable X> {}
-        void test(
-            NonNullBound<@Nullable String, ?> a,
-            NonNullArgument<@Nullable String, ?> b,
-            NullableArgument<String, ?> c,
-            NullableBound<String, ?> d) {
+        void nonNullDependentBound(NonNullBound<@Nullable String, ?> source) {
           // BUG: Diagnostic matches: NONNULL_DEPENDENT_BOUND
-          NonNullBound<@Nullable String, ? extends String> at = a;
+          NonNullBound<@Nullable String, ? extends String> target = source;
+        }
+        void nonNullArgument(NonNullArgument<@Nullable String, ?> source) {
           // BUG: Diagnostic matches: NONNULL_ARGUMENT_IN_BOUND
-          NonNullArgument<@Nullable String, ? extends List<String>> bt = b;
+          NonNullArgument<@Nullable String, ? extends List<String>> target = source;
+        }
+        void nullableArgument(NullableArgument<String, ?> source) {
           // BUG: Diagnostic matches: NULLABLE_ARGUMENT_IN_BOUND
-          NullableArgument<String, ? extends List<String>> ct = c;
-          NullableBound<String, ? extends String> compatible = d;
+          NullableArgument<String, ? extends List<String>> target = source;
+        }
+        void compatible(NullableBound<String, ?> source) {
+          NullableBound<String, ? extends String> target = source;
         }
         """);
   }
