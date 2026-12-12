@@ -247,7 +247,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         // an array of @Nullable references is _not_ a subtype of an array of @NonNull references
         if (genericsChecks.isNullableAnnotated(rhsComponentType)
             && !genericsChecks.isNullableAnnotated(lhsComponentType)) {
-          reject(NullabilityMismatches.Relation.SUBTYPE, lhsComponentType, rhsComponentType);
+          reject(NullabilityMismatches.Relation.SUBTYPE, false, lhsComponentType, rhsComponentType);
           return false;
         }
         if (lhsComponentType instanceof Type.ArrayType
@@ -277,9 +277,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   }
 
   /** Records a rejected comparison, where this visitor records them. */
-  private void reject(NullabilityMismatches.Relation relation, Type lhsNode, Type rhsNode) {
+  private void reject(
+      NullabilityMismatches.Relation relation, boolean lhsNullable, Type lhsNode, Type rhsNode) {
     if (mismatches != null) {
-      mismatches.reject(relation, lhsNode, rhsNode);
+      mismatches.reject(relation, lhsNullable, lhsNode, rhsNode);
     }
   }
 
@@ -530,7 +531,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     boolean isLHSNullableAnnotated = genericsChecks.isNullableAnnotated(lhsType);
     boolean isRHSNullableAnnotated = genericsChecks.isNullableAnnotated(rhsType);
     if (isLHSNullableAnnotated != isRHSNullableAnnotated) {
-      reject(NullabilityMismatches.Relation.SAME, lhsType, rhsType);
+      reject(NullabilityMismatches.Relation.SAME, isLHSNullableAnnotated, lhsType, rhsType);
       return false;
     }
     if (mismatches == null) {
@@ -722,7 +723,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     boolean isLHSNullableAnnotated = genericsChecks.isNullableAnnotated(lhsType);
     boolean isRHSNullableAnnotated = genericsChecks.isNullableAnnotated(rhsType);
     if (isRHSNullableAnnotated && !isLHSNullableAnnotated) {
-      reject(NullabilityMismatches.Relation.SUBTYPE, lhsType, rhsType);
+      reject(NullabilityMismatches.Relation.SUBTYPE, false, lhsType, rhsType);
       return false;
     }
     return isSubtype(lhsType, rhsType);

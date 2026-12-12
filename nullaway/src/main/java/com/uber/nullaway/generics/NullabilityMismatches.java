@@ -28,8 +28,8 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>The visitor records the descents leading to rejections and the nodes it rejected. A cached
  * comparison can have more than one incoming descent. The recorder follows distinct tracking states
- * into the printed types and counts a shared rejection once per set of caret positions and
- * comparison direction.
+ * into the printed types and counts each nullness requirement once per direction and position.
+ * Where the source has no caret, its declared supertype supplies the position.
  *
  * <p>Each side is followed in two ways. The steps the check took name the position for the {@code
  * path} line, in the classes it compared. The type the reader wrote is where a caret goes, and the
@@ -147,6 +147,7 @@ final class NullabilityMismatches {
    *
    * @param declared the node of the declared supertype where the comparison stands, for {@code
    *     DECLARED} only
+   * @param origin the slot in the declared supertype that supplies this node, if any
    * @param projectedFrom the declared parent of a type variable followed back to its written
    *     argument. A hidden bound keeps this parent so its captures use the same substitution.
    */
@@ -155,6 +156,7 @@ final class NullabilityMismatches {
       Type node,
       TypePath path,
       @Nullable Type declared,
+      @Nullable DeclaredSlot origin,
       @Nullable Type projectedFrom) {
 
     enum State {
@@ -165,12 +167,12 @@ final class NullabilityMismatches {
     }
 
     static Track located(Type node, TypePath path) {
-      return new Track(State.LOCATED, node, path, null, null);
+      return new Track(State.LOCATED, node, path, null, null, null);
     }
 
     /** Returns the track where the comparison leaves the written type at {@code track}. */
     static Track lost(Track track) {
-      return new Track(State.LOST, track.node(), track.path(), null, null);
+      return new Track(State.LOST, track.node(), track.path(), null, track.origin(), null);
     }
 
     /** Returns where a caret goes for this track, or {@code null} where it gets none. */
@@ -340,26 +342,26 @@ final class NullabilityMismatches {
   }
 
   /** A rejection with its operands in the orientation the visitor used. */
-  private static final class Rejection implements Trace {
-    private final Relation relation;
-    private final Type lhs;
-    private final Type rhs;
-
-    private Rejection(Relation relation, Type lhs, Type rhs) {
-      this.relation = relation;
-      this.lhs = lhs;
-      this.rhs = rhs;
-    }
-
+  private record Rejection(Relation relation, boolean lhsNullable, Type lhs, Type rhs)
+      implements Trace {
     @Override
     public void project(NullabilityMismatches recorder) {
       recorder.recordRejection(this);
     }
   }
 
-  /** One projection of a rejection onto independent caret positions. */
+  /** A child of a cached declaration. Two slots can hold the same javac type. */
+  private record DeclaredSlot(
+      Equivalence.Wrapper<Type> parent, TypePath.Step.Kind kind, int index) {}
+
+  /** The requirement and its positions, independent of how often the visitor checked it. */
   private record RejectedPlacement(
-      Rejection rejection,
+      Relation relation,
+      boolean lhsNullable,
+      Symbol.TypeSymbol lhs,
+      Symbol.TypeSymbol rhs,
+      @Nullable DeclaredSlot origin,
+      Symbol.@Nullable TypeSymbol hiddenFormal,
       @Nullable TypePath target,
       @Nullable TypePath source,
       @Nullable TypePath view,
@@ -525,7 +527,7 @@ final class NullabilityMismatches {
             .orElse(null);
     return view == null
         ? Track.lost(track) // diff-coverage: ignore -- a view is a supertype
-        : new Track(Track.State.DECLARED, track.node(), track.path(), view, null);
+        : new Track(Track.State.DECLARED, track.node(), track.path(), view, null, null);
   }
 
   /** Computes how a declared supertype carries the written arguments. */
@@ -612,8 +614,8 @@ final class NullabilityMismatches {
    * Records that the check rejected {@code rhsNode} where {@code lhsNode} stands, because the right
    * side does not stand in {@code relation} to the left.
    */
-  void reject(Relation relation, Type lhsNode, Type rhsNode) {
-    scope.add(new Rejection(relation, lhsNode, rhsNode));
+  void reject(Relation relation, boolean lhsNullable, Type lhsNode, Type rhsNode) {
+    scope.add(new Rejection(relation, lhsNullable, lhsNode, rhsNode));
   }
 
   /** Projects a rejection once at each distinct placement in the written types. */
@@ -623,8 +625,19 @@ final class NullabilityMismatches {
     TypePath targetCaret = frame.target().caret();
     TypePath sourceCaret = frame.source().caret();
     TypePath viewCaret = sourceCaret == null && view != null ? view.caret() : null;
+    Type.TypeVar formal = frame.sourceFormal();
     if (!rejectedPlacements.add(
-        new RejectedPlacement(rejection, targetCaret, sourceCaret, viewCaret, swapped))) {
+        new RejectedPlacement(
+            rejection.relation,
+            rejection.lhsNullable,
+            rejection.lhs.tsym,
+            rejection.rhs.tsym,
+            frame.source().origin(),
+            frame.hiddenBound() != null && formal != null ? formal.tsym : null,
+            targetCaret,
+            sourceCaret,
+            viewCaret,
+            swapped))) {
       return;
     }
     mismatches.add(
@@ -763,7 +776,7 @@ final class NullabilityMismatches {
         if (!isShown(step)) {
           // the caret stays on the wildcard that hides the bound
           yield new Track(
-              Track.State.HIDDEN, step.child(), track.path(), null, track.projectedFrom());
+              Track.State.HIDDEN, step.child(), track.path(), null, null, track.projectedFrom());
         }
         Track child = childByPosition(track, step);
         yield child != null ? child : Track.lost(track);
@@ -828,8 +841,14 @@ final class NullabilityMismatches {
             ? writtenArgumentFor(typeVariable, (Type.ClassType) track.node(), track.path())
             : null;
     return written != null
-        ? new Track(Track.State.LOCATED, written.node(), written.path(), null, declared)
-        : new Track(Track.State.DECLARED, track.node(), track.path(), child, null);
+        ? new Track(Track.State.LOCATED, written.node(), written.path(), null, null, declared)
+        : new Track(
+            Track.State.DECLARED,
+            track.node(),
+            track.path(),
+            child,
+            new DeclaredSlot(Equivalence.identity().wrap(declared), step.kind(), step.index()),
+            null);
   }
 
   /**

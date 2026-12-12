@@ -522,4 +522,92 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             """))
         .doTest();
   }
+
+  @Test
+  public void unrelatedAnnotationsPreserveSharedAndIndependentPositions() {
+    String box = "type argument for T of Box -> upper bound of wildcard -> ";
+    String a = "type argument for A of Pair";
+    String b = "type argument for B of Pair";
+    String element = " -> type argument for E of List";
+    makeHelper()
+        .expectErrorMessage("SHARED", singlePath(box + a + element))
+        .expectErrorMessage("DEEP_SHARED", singlePath(box + a + element + element))
+        .expectErrorMessage("FIXED", paths(box + a + element, box + b + element))
+        .expectErrorMessage("WRAP", paths(box + a + element + element, box + b + element + element))
+        .expectErrorMessage("PLAIN", paths(box + a, box + b))
+        .expectErrorMessage("LEFT", singlePath(box + a + element))
+        .expectErrorMessage("RIGHT", singlePath(box + b + element))
+        .expectErrorMessage(
+            "FIVE",
+            paths(
+                "type argument for T of Many -> upper bound of wildcard -> " + a + element,
+                "type argument for A of Many",
+                "type argument for B of Many",
+                "type argument for C of Many",
+                "type argument for D of Many"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface Mark {}
+            interface Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+            interface Box<X, Y, T extends Pair<X, Y>> {}
+            interface Dup<X> extends Pair<X, X> {}
+            interface Fixed extends Pair<List<@Nullable String>, List<@Nullable String>> {}
+            interface Wrap extends Pair<List<List<@Nullable String>>, List<List<@Nullable String>>> {}
+            interface Plain extends Pair<@Nullable String, @Nullable String> {}
+            interface Left extends Pair<List<@Nullable String>, List<String>> {}
+            interface Right extends Pair<List<String>, List<@Nullable String>> {}
+            void shared(Box<List<String>, List<String>, Dup<List<@Nullable String>>> s) {
+              // BUG: Diagnostic matches: SHARED
+              Box<List<String>, List<String>, ?> a = s;
+              // BUG: Diagnostic matches: SHARED
+              Box<List<String>, List<@Mark String>, ?> b = s;
+            }
+            void deepShared(Box<List<List<String>>, List<List<String>>, Dup<List<List<@Nullable String>>>> s) {
+              // BUG: Diagnostic matches: DEEP_SHARED
+              Box<List<List<String>>, List<List<String>>, ?> a = s;
+              // BUG: Diagnostic matches: DEEP_SHARED
+              Box<List<List<String>>, List<List<@Mark String>>, ?> b = s;
+            }
+            void independent(Box<List<String>, List<String>, Fixed> s) {
+              // BUG: Diagnostic matches: FIXED
+              Box<List<String>, List<String>, ?> a = s;
+              // BUG: Diagnostic matches: FIXED
+              Box<List<String>, List<@Mark String>, ?> b = s;
+            }
+            void wrapped(Box<List<List<String>>, List<List<String>>, Wrap> s) {
+              // BUG: Diagnostic matches: WRAP
+              Box<List<List<String>>, List<List<String>>, ?> a = s;
+            }
+            void plain(Box<String, String, Plain> s) {
+              // BUG: Diagnostic matches: PLAIN
+              Box<String, String, ?> a = s;
+            }
+            void left(Box<List<String>, List<String>, Left> s) {
+              // BUG: Diagnostic matches: LEFT
+              Box<List<String>, List<String>, ?> a = s;
+            }
+            void right(Box<List<String>, List<String>, Right> s) {
+              // BUG: Diagnostic matches: RIGHT
+              Box<List<String>, List<String>, ?> a = s;
+            }
+            interface Many<X, Y, T extends Pair<X, Y>, A extends @Nullable Object, B extends @Nullable Object,
+                C extends @Nullable Object, D extends @Nullable Object> {}
+            void atLimit(Many<List<String>, List<String>, Dup<List<@Nullable String>>,
+                @Nullable String, @Nullable String, @Nullable String, @Nullable Integer> s) {
+              // BUG: Diagnostic matches: FIVE
+              Many<List<String>, List<String>, ?, String, String, String, Integer> a = s;
+              // BUG: Diagnostic matches: FIVE
+              Many<List<String>, List<@Mark String>, ?, String, String, String, Integer> b = s;
+            }
+            """))
+        .doTest();
+  }
+
+  /** Matches one position inside an implicit bound and no numbered entries. */
+  private static Predicate<String> singlePath(String path) {
+    return message ->
+        !message.contains("other differing position") && message.contains("path: " + path + "\n");
+  }
 }
