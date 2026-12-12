@@ -2433,4 +2433,46 @@ public class NoteTests extends MismatchMessageTestBase {
             """))
         .doTest();
   }
+
+  @Test
+  public void onlyTheRejectionAtTheSharedBoundExplainsTheUnannotatedDefault() {
+    makeHelper()
+        .expectErrorMessage("NESTED_FIRST", message -> explainsDefaultAt(message, 2))
+        .expectErrorMessage("BOUND_FIRST", message -> explainsDefaultAt(message, 1))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Pair<A, B> {}
+            interface Dup<X> extends Pair<X, X> {}
+            @NullUnmarked interface Legacy<T extends List<@Nullable String>> {}
+            void nestedFirst(Dup<Legacy<?>> x) {
+              // BUG: Diagnostic matches: NESTED_FIRST
+              Pair<? extends Legacy<? extends @Nullable List<String>>, ? extends Legacy<? extends Object>> y = x;
+            }
+            void boundFirst(Dup<Legacy<?>> x) {
+              // BUG: Diagnostic matches: BOUND_FIRST
+              Pair<? extends Legacy<? extends Object>, ? extends Legacy<? extends @Nullable List<String>>> y = x;
+            }
+            Pair<? extends Legacy<? extends @Nullable List<String>>, ? extends Legacy<? extends Object>>
+                returnNestedFirst(Dup<Legacy<?>> x) {
+              // BUG: Diagnostic matches: NESTED_FIRST
+              return x;
+            }
+            """))
+        .doTest();
+  }
+
+  /** Checks that the default explanation occurs once, in the entry for the bound itself. */
+  private static boolean explainsDefaultAt(String message, int entry) {
+    String explanation = "the bound is @Nullable because Legacy is unannotated";
+    int note = message.indexOf(explanation);
+    int first = message.indexOf("1. path:");
+    int second = message.indexOf("2. path:");
+    return first >= 0
+        && second > first
+        && note > first
+        && note == message.lastIndexOf(explanation)
+        && (note < second ? 1 : 2) == entry;
+  }
 }
