@@ -474,4 +474,52 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             """))
         .doTest();
   }
+
+  @Test
+  public void recursiveSiblingsKeepBothPositionsInEitherOrder() {
+    String a = "type argument for A of P -> ";
+    String b = "type argument for B of P -> ";
+    String upper = "upper bound of wildcard -> ";
+    String list = "type argument for E of List -> ";
+    String x = "type argument for X of A";
+    String t = "type argument for T of A -> " + upper + a + x;
+    makeHelper()
+        .expectErrorMessage("FIRST", paths(a + upper + x, a + upper + t, b + x, b + t))
+        .expectErrorMessage("LAST", paths(a + x, a + t, b + upper + x, b + upper + t))
+        .expectErrorMessage(
+            "LIST_FIRST",
+            paths(list + a + upper + x, list + a + upper + t, list + b + x, list + b + t))
+        .expectErrorMessage(
+            "LIST_LAST",
+            paths(list + a + x, list + a + t, list + b + upper + x, list + b + upper + t))
+        .expectErrorMessage("PAIR", paths(a + upper + x, a + upper + t, b + a + x, b + a + t))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface P<A extends @Nullable Object, B extends @Nullable Object> {}
+            interface A<X extends @Nullable Object, T extends P<A<X, ?>, String>> {}
+            void wildcardFirst(P<? extends A<@Nullable String, ?>, A<@Nullable String, ?>> s) {
+              // BUG: Diagnostic matches: FIRST
+              P<? extends A<String, ?>, A<String, ?>> t = s;
+            }
+            void wildcardLast(P<A<@Nullable String, ?>, ? extends A<@Nullable String, ?>> s) {
+              // BUG: Diagnostic matches: LAST
+              P<A<String, ?>, ? extends A<String, ?>> t = s;
+            }
+            void listFirst(List<P<? extends A<@Nullable String, ?>, A<@Nullable String, ?>>> s) {
+              // BUG: Diagnostic matches: LIST_FIRST
+              List<P<? extends A<String, ?>, A<String, ?>>> t = s;
+            }
+            void listLast(List<P<A<@Nullable String, ?>, ? extends A<@Nullable String, ?>>> s) {
+              // BUG: Diagnostic matches: LIST_LAST
+              List<P<A<String, ?>, ? extends A<String, ?>>> t = s;
+            }
+            void nestedPair(P<? extends A<@Nullable String, ?>, P<A<@Nullable String, ?>, String>> s) {
+              // BUG: Diagnostic matches: PAIR
+              P<? extends A<String, ?>, P<A<String, ?>, String>> t = s;
+            }
+            """))
+        .doTest();
+  }
 }

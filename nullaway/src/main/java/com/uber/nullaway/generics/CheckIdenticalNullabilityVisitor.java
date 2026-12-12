@@ -59,10 +59,6 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    */
   private @Nullable Set<ContainmentKey> provisionalWildcardComparisons;
 
-  /** Relative diagnostic traces completed during the current outermost wildcard comparison. */
-  private final @Nullable Map<ContainmentKey, NullabilityMismatches.SharedComparison>
-      completedWildcardTraces;
-
   /**
    * Stops recursive bounds from rechecking the same wildcard/RHS pair, using object identity. The
    * {@link ContainmentKey}s used by {@link #successfulWildcardComparisons} and {@link
@@ -102,11 +98,16 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       List<Symbol.TypeSymbol> annotations) {}
 
   /**
-   * Interns class, array, wildcard, and type variable uses with matching components and annotations
-   * during diagnostic recording. Variable keys retain the symbol and attached bound identities, so
-   * separate captures stay distinct. Intersections and other types use object identity.
+   * Shares comparison nodes within one diagnostic. Interns class, array, wildcard, and type
+   * variable uses with matching components and annotations during diagnostic recording. Variable
+   * keys retain the symbol and attached bound identities, so separate captures stay distinct.
+   * Intersections and other types use object identity.
    */
-  private final class RecordingTypeKeys {
+  private final class RecordingGraph {
+    private final Map<ContainmentKey, NullabilityMismatches.WildcardComparison> wildcards =
+        new HashMap<>();
+    private final Map<WildcardPair, NullabilityMismatches.WildcardComparison> active =
+        new HashMap<>();
     private final Map<ConcretePair, CompletedComparison> completed = new HashMap<>();
     private final IdentityHashMap<Type, Object> byIdentity = new IdentityHashMap<>();
     private final Map<Object, Object> keys = new HashMap<>();
@@ -161,12 +162,15 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     }
   }
 
+  /** The identity guard for recursive bounds whose enclosing captures keep changing. */
+  private record WildcardPair(Equivalence.Wrapper<Type> lhs, Equivalence.Wrapper<Type> rhs) {}
+
   private record ConcretePair(Object lhs, Object rhs) {}
 
   private record CompletedComparison(
       boolean result, NullabilityMismatches.SharedComparison trace) {}
 
-  private final @Nullable RecordingTypeKeys recordingTypeKeys;
+  private final @Nullable RecordingGraph recordingGraph;
 
   /** Keys each part of the class parameterization in the current comparison mode. */
   private ParameterizationKey parameterizationKey(Type.ClassType type) {
@@ -178,9 +182,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
 
   /** Uses identity for ordinary checks and the recording keys for diagnostics. */
   private Object typeKey(@Nullable Type type) {
-    return recordingTypeKeys == null
-        ? Equivalence.identity().wrap(type)
-        : recordingTypeKeys.key(type);
+    return recordingGraph == null ? Equivalence.identity().wrap(type) : recordingGraph.key(type);
   }
 
   /**
@@ -204,9 +206,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
 
   /**
    * Creates a visitor that, where {@code mismatches} is not {@code null}, records in it each
-   * comparison it rejects. A wildcard comparison met again within the same outermost comparison can
-   * rely on the first result for the subtype check. A completed comparison's rejections are
-   * recorded at later occurrences too. A comparison in progress gets no further descent.
+   * comparison it rejects. A recording visitor serves a single root comparison. Repeated wildcard
+   * comparisons link to the first visit, including when that visit is still in progress.
    */
   CheckIdenticalNullabilityVisitor(
       VisitorState state,
@@ -219,8 +220,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     this.config = config;
     this.handler = handler;
     this.mismatches = mismatches;
-    this.completedWildcardTraces = mismatches == null ? null : new HashMap<>();
-    this.recordingTypeKeys = mismatches == null ? null : new RecordingTypeKeys();
+    this.recordingGraph = mismatches == null ? null : new RecordingGraph();
   }
 
   /**
@@ -537,7 +537,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       return lhsType.accept(this, rhsType);
     }
     ConcretePair pair = new ConcretePair(typeKey(lhsType), typeKey(rhsType));
-    var completed = castToNonNull(recordingTypeKeys).completed;
+    var completed = castToNonNull(recordingGraph).completed;
     CompletedComparison previous = completed.get(pair);
     if (previous != null) {
       mismatches.reuse(previous.trace());
@@ -580,6 +580,33 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       Type rhsTypeArgument,
       Type rhsUpperBound,
       ContainmentKey key) {
+    if (mismatches != null) {
+      // One recording covers one root check. A repeat contributes its edge to the graph.
+      // The first visit already contributes the result to the root, even if still in progress.
+      var graph = castToNonNull(recordingGraph);
+      var pair =
+          new WildcardPair(
+              Equivalence.identity().wrap(lhsWildcard),
+              Equivalence.identity().wrap(rhsTypeArgument));
+      var previous = graph.active.get(pair);
+      if (previous == null) {
+        previous = graph.wildcards.get(key);
+      }
+      if (previous != null) {
+        mismatches.reuse(previous);
+        return true;
+      }
+      var trace = new NullabilityMismatches.WildcardComparison();
+      graph.wildcards.put(key, trace);
+      graph.active.put(pair, trace);
+      var saved = mismatches.begin(trace);
+      try {
+        return compareBounds(lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound);
+      } finally {
+        mismatches.restore(saved);
+        graph.active.remove(pair);
+      }
+    }
     if (successfulWildcardComparisons != null && successfulWildcardComparisons.contains(key)) {
       return true;
     }
@@ -598,12 +625,6 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       return true;
     }
     if (!provisional.add(key)) {
-      if (completedWildcardTraces != null) {
-        NullabilityMismatches.SharedComparison completed = completedWildcardTraces.get(key);
-        if (completed != null) {
-          castToNonNull(mismatches).reuse(completed);
-        }
-      }
       return true;
     }
     if (activeRhsArguments == null) {
@@ -611,22 +632,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       active.put(lhsWildcard, activeRhsArguments);
     }
     activeRhsArguments.add(rhsTypeArgument);
-    NullabilityMismatches.Scope saved = null;
-    NullabilityMismatches.SharedComparison trace = null;
-    if (mismatches != null) {
-      trace = new NullabilityMismatches.SharedComparison();
-      saved = mismatches.begin(trace);
-    }
     try {
-      boolean result =
-          switch (lhsWildcard.kind) {
-            case UNBOUND, EXTENDS ->
-                upperBoundContains(lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound);
-            case SUPER -> superWildcardContains(lhsWildcard, rhsTypeArgument);
-          };
-      if (trace != null) {
-        castToNonNull(completedWildcardTraces).put(key, trace);
-      }
+      boolean result = compareBounds(lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound);
       // A nested success may rely on an unfinished check. It can be reused outside this comparison
       // only if the outer check passes.
       if (outermost && result) {
@@ -637,18 +644,24 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       }
       return result;
     } finally {
-      restore(saved);
       activeRhsArguments.remove(rhsTypeArgument);
       if (activeRhsArguments.isEmpty()) {
         active.remove(lhsWildcard);
       }
       if (outermost) {
         provisionalWildcardComparisons = null;
-        if (completedWildcardTraces != null) {
-          completedWildcardTraces.clear();
-        }
       }
     }
+  }
+
+  /** Checks the bound selected by the formal wildcard in both visitor modes. */
+  private boolean compareBounds(
+      Type.WildcardType lhsWildcard, Type lhsUpperBound, Type rhsTypeArgument, Type rhsUpperBound) {
+    return switch (lhsWildcard.kind) {
+      case UNBOUND, EXTENDS ->
+          upperBoundContains(lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound);
+      case SUPER -> superWildcardContains(lhsWildcard, rhsTypeArgument);
+    };
   }
 
   /**

@@ -213,7 +213,7 @@ final class NullabilityMismatches {
       @Nullable LowerBoundComparison lowerBound,
       boolean swapped) {}
 
-  /** A rejection or a group of comparisons that leads to at least one rejection. */
+  /** A rejection or a group of comparisons that can reach a rejection. */
   interface Trace {
     /** Records the rejected positions where this trace occurs. */
     void project(NullabilityMismatches recorder);
@@ -231,7 +231,7 @@ final class NullabilityMismatches {
       this.descend = descend;
     }
 
-    /** Adds a child containing a rejection. */
+    /** Adds a descent or a reference to another comparison. */
     private void add(Trace child) {
       if (children == null) {
         children = new ArrayList<>();
@@ -255,8 +255,8 @@ final class NullabilityMismatches {
     }
   }
 
-  /** A completed comparison that may occur at several paths. */
-  static final class SharedComparison extends Scope {
+  /** A comparison that may occur at several paths. */
+  static class SharedComparison extends Scope {
     private @Nullable Set<Projection> placements;
 
     SharedComparison() {
@@ -276,6 +276,20 @@ final class NullabilityMismatches {
       // placement supplies the diagnostic's path and bound provenance.
       if (placements == null || placements.add(Projection.of(recorder.frame))) {
         super.project(recorder);
+      }
+    }
+  }
+
+  /** Stops a recursive bound only while projecting that wildcard on the current path. */
+  static final class WildcardComparison extends SharedComparison {
+    private boolean projecting;
+
+    @Override
+    public void project(NullabilityMismatches recorder) {
+      if (!projecting) {
+        projecting = true;
+        super.project(recorder);
+        projecting = false;
       }
     }
   }
@@ -410,7 +424,7 @@ final class NullabilityMismatches {
     return mismatches;
   }
 
-  /** Puts back the scope saved on descent and keeps the descent if it leads to a rejection. */
+  /** Puts back the scope saved on descent and keeps nonempty descents. */
   void restore(Scope saved) {
     addTo(saved, scope);
     scope = saved;
@@ -423,13 +437,13 @@ final class NullabilityMismatches {
     return saved;
   }
 
-  /** Adds the completed {@code comparison} at the current position. */
+  /** Links to a comparison that may still be collecting its children. */
   void reuse(SharedComparison comparison) {
     comparison.markShared();
-    addTo(scope, comparison);
+    scope.add(comparison);
   }
 
-  /** Attaches {@code child} only if it leads to a rejection. */
+  /** Skips empty scopes when returning from a comparison. */
   private static void addTo(Scope parent, Scope child) {
     if (child.children != null) {
       parent.add(child);
