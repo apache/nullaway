@@ -515,7 +515,8 @@ final class NullabilityMismatchMessage {
    * Maps UTF-16 offsets at code point boundaries to terminal columns. Common East Asian scripts
    * occupy two cells, combining marks occupy none, and other identifier characters occupy one.
    */
-  private static int[] displayColumns(String text) {
+  @VisibleForTesting
+  static int[] displayColumns(String text) {
     int[] columns = new int[text.length() + 1];
     for (int i = 0; i < text.length(); ) {
       int codePoint = text.codePointAt(i);
@@ -540,7 +541,15 @@ final class NullabilityMismatchMessage {
           0;
       default ->
           switch (Character.UnicodeScript.of(codePoint)) {
-            case HAN, HANGUL, HIRAGANA, KATAKANA, BOPOMOFO -> 2;
+            case HAN, HANGUL, HIRAGANA, KATAKANA, BOPOMOFO, YI -> 2;
+            // Japanese iteration and prolonged sound marks can belong to several scripts.
+            case COMMON -> {
+              var block = Character.UnicodeBlock.of(codePoint);
+              yield Character.UnicodeBlock.CJK_SYMBOLS_AND_PUNCTUATION.equals(block)
+                      || Character.UnicodeBlock.KATAKANA.equals(block)
+                  ? 2
+                  : 1;
+            }
             default -> 1;
           };
     };

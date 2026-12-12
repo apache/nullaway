@@ -3,6 +3,7 @@ package com.uber.nullaway.jspecify.mismatchmessage;
 import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.NullAwayTestsBase;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import com.uber.nullaway.generics.MismatchMessageColumns;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -440,9 +441,7 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
             if (row.group(2) != null
                 && (entries > 0
                     || run.end() != run.start() + 1
-                    || !lines[i].startsWith("?", run.start())
-                    || lines[i].startsWith("? ", run.start())
-                    || lines[i].substring(0, run.start()).endsWith("capture of ")
+                    || !MismatchMessageColumns.marksBareWildcard(lines[i], run.start())
                     || label.startsWith("source") != (row.group(3) != null))) {
               violations.add("an implicit bound must follow a caret on a bare ?, got:\n" + message);
             }

@@ -703,6 +703,25 @@ public class CaretTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void sharedKanaMarksOccupyTwoColumnsInBothTypes() {
+    assertMessage(
+        """
+        incompatible nullability in wildcard upper bound for T of スーパー: source has @Nullable Object where target requires Object
+            source: スーパー<?>
+                             ^ implicit upper bound: @Nullable Object (from T of スーパー)
+            target: スーパー<? extends Object>
+                                       ^^^^^^
+        """,
+        """
+        interface スーパー<T extends @Nullable Object> {}
+        void test(スーパー<?> source) {
+          // BUG: Diagnostic matches: MESSAGE
+          スーパー<? extends Object> target = source;
+        }
+        """);
+  }
+
+  @Test
   public void widthVariantsKeepTheCaretUnderTheWildcard() {
     makeHelper()
         .expectErrorMessage(
@@ -718,6 +737,9 @@ public class CaretTests extends MismatchMessageTestBase {
             "KANA",
             message -> message.contains("source: ア<?>\n               ^ implicit upper bound:"))
         .expectErrorMessage(
+            "SHARED",
+            message -> message.contains("source: 〆<?>\n               ^ implicit upper bound:"))
+        .expectErrorMessage(
             "LATIN",
             message -> message.contains("source: É<?>\n              ^ implicit upper bound:"))
         .addSourceLines(
@@ -728,6 +750,7 @@ public class CaretTests extends MismatchMessageTestBase {
             static class ￠￦<T extends @Nullable Object> {}
             static class ｱ<T extends @Nullable Object> {}
             static class ア<T extends @Nullable Object> {}
+            static class 〆<T extends @Nullable Object> {}
             static class É<T extends @Nullable Object> {}
             void fullwidth(Ａ<?> source) {
               // BUG: Diagnostic matches: WIDE
@@ -744,6 +767,10 @@ public class CaretTests extends MismatchMessageTestBase {
             void katakana(ア<?> source) {
               // BUG: Diagnostic matches: KANA
               ア<? extends Object> target = source;
+            }
+            void shared(〆<?> source) {
+              // BUG: Diagnostic matches: SHARED
+              〆<? extends Object> target = source;
             }
             void narrow(É<?> source) {
               // BUG: Diagnostic matches: LATIN
