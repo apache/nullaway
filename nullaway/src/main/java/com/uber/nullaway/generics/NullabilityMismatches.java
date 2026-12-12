@@ -91,8 +91,8 @@ final class NullabilityMismatches {
    * @param targetHiddenBound the compared upper bound hidden by the target caret, or {@code null}
    *     where the comparison followed only explicit target types
    * @param sourceHiddenBound the upper bound the check compared for the wildcard {@code
-   *     sourcePrintedNode} and the steps it took into that bound, where the printer does not show
-   *     that bound; {@code null} otherwise
+   *     sourcePrintedNode}, with its formal and whether the mismatch is at the bound itself, or
+   *     {@code null} when the comparison follows only printed nodes
    * @param lowerBound the outermost lower-bound comparison containing this difference, if any
    */
   record Mismatch(
@@ -110,8 +110,8 @@ final class NullabilityMismatches {
       @Nullable LowerBoundComparison lowerBound) {}
 
   /**
-   * The input types compared for {@code ? super}: values of the target lower bound must fit the
-   * source lower bound, or the source type argument itself when it is concrete.
+   * The target lower bound must be a subtype of the source lower bound, or of the source argument
+   * itself when that argument is concrete.
    */
   record LowerBoundComparison(Type targetInput, Type sourceInput) {}
 
@@ -179,9 +179,9 @@ final class NullabilityMismatches {
    *     no such view
    * @param sourceShown the deepest node of the compared source a printer would show: below a bound
    *     the printer does not show, the wildcard that hides it
-   * @param hiddenBound the bound below {@code sourceShown} the comparison went into, and the steps
-   *     it took there, or {@code null} where it has not gone below such a bound; once set, no later
-   *     step moves {@code sourceShown}
+   * @param hiddenBound the first hidden bound below {@code sourceShown}, or {@code null} while the
+   *     comparison follows printed nodes. Once set, subsequent steps leave {@code sourceShown} at
+   *     the wildcard.
    * @param sourceFormal the type parameter of the class the check compared that the source's last
    *     step reached, where that step went into a type argument; {@code null} after any other step
    * @param lowerBound the first lower-bound comparison on this path, in the written orientation
@@ -469,11 +469,11 @@ final class NullabilityMismatches {
 
   /**
    * Returns {@code track} for a comparison that views {@code rhs}, the node {@code track} stands
-   * at, as {@code rhsView}: where that is another class, the comparison goes on in the supertype of
-   * {@code rhsView}'s class that the written class declares. A track that stands in a declared
-   * supertype at a node of the class of {@code rhs} goes on in that node's own supertype, so a view
-   * nested inside another, as {@code ArrayList<T>} viewed as {@code List} inside {@code Sub<T>
-   * implements Base<ArrayList<T>>}, still reaches the type argument the reader wrote.
+   * at, as {@code rhsView}. When their classes differ, follow the declaration of the written class
+   * up to the class of {@code rhsView}. A track that stands in a declared supertype at a node of
+   * the class of {@code rhs} goes on in that node's own supertype, so a view nested inside another,
+   * as {@code ArrayList<T>} viewed as {@code List} inside {@code Sub<T> implements
+   * Base<ArrayList<T>>}, still reaches the type argument the reader wrote.
    */
   private Track viewedAs(Track track, Type rhs, Type rhsView) {
     if (rhs.tsym.equals(rhsView.tsym) || !(rhsView.tsym instanceof Symbol.ClassSymbol viewClass)) {

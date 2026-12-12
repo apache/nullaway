@@ -32,7 +32,8 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>A visitor given a {@link NullabilityMismatches} records every comparison it rejects there, and
  * goes on comparing after a rejection rather than returning at the first, so that a diagnostic can
- * name each position the check rejects. Its result is the same as without one.
+ * name each position the check rejects. Completed nested comparisons share a trace across repeated
+ * occurrences. Its result is the same as without a recorder.
  */
 public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<Boolean, Type> {
   @VisibleForTesting static volatile @Nullable Consumer<Type> shapeListener;
@@ -264,8 +265,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   }
 
   /**
-   * Returns whether the type arguments of {@code lhsType} and {@code rhsType} have identical
-   * nullability, without comparing the nullness of the two types themselves.
+   * Checks whether the nested nullness of {@code rhsType} is compatible with {@code lhsType}.
+   * Wildcards use directional containment. This skips the nullness of the types themselves.
    */
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // deliberate reference equality check
   private boolean haveIdenticalNestedNullability(Type lhsType, Type rhsType) {

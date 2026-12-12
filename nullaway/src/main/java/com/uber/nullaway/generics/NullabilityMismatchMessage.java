@@ -112,16 +112,15 @@ import org.jspecify.annotations.Nullable;
  * first column of its run, and where it would run into the number before it, it goes on another row
  * below, still above the carets of the next level.
  *
- * <p>When a single mismatch marks a bare {@code ?}, the caret can state the implicit upper bound
- * the check compared if it matches the bound of the printed wildcard. Otherwise a target note says
- * which bound NullAway used. In a numbered message, the first listed difference with a printable
- * bound gives that bound for each marked target wildcard.
+ * <p>A single bare wildcard can carry a label when its printable declared bound agrees with the
+ * comparison. A source label also names the type parameter. Other printable target bounds get
+ * separate notes. Each distinct explanation appears once per marked position. A bound that still
+ * contains a compiler capture gets no label or note.
  *
- * <p>A source caret on a bare wildcard names the type parameter that supplies its bound, on either
- * the written type or the {@code source supertype} line. A separate wildcard note also prints the
- * enclosing class, replacing other arguments that contain {@code ?} or {@code <} with {@code ...}.
- * Both forms substitute the stated arguments of the class and its enclosing types into the bound. A
- * type parameter filled by a wildcard keeps its name when the comparison created a capture for it.
+ * <p>A source wildcard note can name the enclosing class, replacing other arguments that contain
+ * {@code ?} or {@code <} with {@code ...}. Labels and notes substitute concrete arguments of that
+ * class and its enclosing types. A wildcard or capture keeps its formal name where the comparison
+ * establishes the correspondence.
  *
  * <p>A note explains why the bound is {@code @Nullable} when the class of the compared type
  * parameter is unannotated and three conditions hold. The types differ at the bound itself, not
@@ -130,9 +129,8 @@ import org.jspecify.annotations.Nullable;
  * for {@code B extends A}. The bound of the type parameter the note names is {@code @Nullable} the
  * same way. A bound with a nullness annotation of its own gets no such ending.
  *
- * <p>Where the wildcard is marked on neither printed type, as below the root of a supertype view,
- * the type parameter belongs to a declaration this message never prints, and the note states the
- * bound and stops.
+ * <p>Where the wildcard is marked on neither printed type, as below the root of a supertype view, a
+ * note can state the printable bound without attributing it to a declaration.
  *
  * <p>The check takes the wildcard's bound from the type parameter at its position in the class the
  * check compared there, which is the class the target type names, not the class that holds the
@@ -149,11 +147,8 @@ import org.jspecify.annotations.Nullable;
  * from a {@code List<?>} passed to {@code <T> Map<T, T> duplicate(List<T>)}, each capture
  * instantiates {@code E} of {@code List} while the caret's step is {@code K} or {@code V} of {@code
  * Map}, so the note names no type parameter. The note requires every capture in the bound to be
- * printable as a type parameter. If the bound refers to a type parameter of the capture's holder or
- * an enclosing class, the note must identify the holder. Type parameters from other classes can
- * appear by name. Where the node is one a side does not print, as with the bound an unbounded
- * wildcard leaves implicit, the caret rises to the deepest node that side does print, and for the
- * source a {@code note} says what the reader cannot see there.
+ * printable as a type parameter. When a bound remains hidden, the path can supply the location that
+ * the caret alone cannot show.
  */
 final class NullabilityMismatchMessage {
 
@@ -659,8 +654,8 @@ final class NullabilityMismatchMessage {
   /**
    * Returns where {@code mismatch} is marked on the {@code source supertype} line that prints
    * {@code printedView}, or {@code null} where it is not marked there. A mismatch with a caret in
-   * the written source is marked on the {@code source} line only, so each mismatch is marked on one
-   * source line, and its note describes the node marked there.
+   * the written source has no second mark in the view. Neither line carries a mark when the
+   * differing node is absent from both printed types.
    */
   private @Nullable TypePath printedViewCaret(
       NullabilityMismatches.Mismatch mismatch, @Nullable Type printedView) {
@@ -737,9 +732,8 @@ final class NullabilityMismatchMessage {
    * parameter at the wildcard's position on the printed type that marks it, which for a capture
    * must also be the one the capture instantiates. Where the class's default explains the
    * difference, as {@link #boundOrigin} decides, the note says that the bound is {@code @Nullable}
-   * because the class is unannotated: that is the one thing about the situation a reader can go and
-   * change. Unannotated is NullAway's own sense of the word: a class outside {@code @NullMarked}
-   * code, and also one the configuration names as unannotated.
+   * because NullAway treats the class as unannotated. That decision accounts for package
+   * configuration and library models as well as source annotations.
    *
    * @param sourceType the source type the {@code source} line prints
    * @param printedView the view of the source the {@code source supertype} line prints, or {@code
@@ -843,10 +837,7 @@ final class NullabilityMismatchMessage {
     // TypePath.childAt only descends into a type argument of a class type.
     Type.ClassType holder = (Type.ClassType) Objects.requireNonNull(parent);
     return new PrintedHolder(
-        holder,
-        step.index(),
-        step.formal(),
-        boundWithStatedArgumentsSubstituted(holder, step.index()));
+        holder, step.index(), step.formal(), boundWithConcreteArguments(holder, step.index()));
   }
 
   /**
@@ -1183,10 +1174,10 @@ final class NullabilityMismatchMessage {
   }
 
   /**
-   * Returns the declared upper bound at {@code index} with the stated arguments of {@code holder}
-   * and its enclosing types substituted.
+   * Substitutes the concrete arguments of {@code holder} and its enclosing types into the upper
+   * bound at {@code index}. Wildcards and captures retain the corresponding formal variable.
    */
-  private Type boundWithStatedArgumentsSubstituted(Type.ClassType holder, int index) {
+  private Type boundWithConcreteArguments(Type.ClassType holder, int index) {
     Type declared =
         GenericsUtils.declaredUpperBound(
             (Type.TypeVar) holder.tsym.type.getTypeArguments().get(index), state, config, handler);

@@ -4,11 +4,11 @@ import java.util.Map;
 import org.junit.Test;
 
 /**
- * A target wildcard shows the bound used at a marked {@code ?}. A source explanation says where the
- * source takes a nullness its printed form does not show: the upper bound an unbounded or
- * lower-bounded wildcard takes from its type parameter, or the upper bound of a captured wildcard.
- * A single bare wildcard can show its bound at the caret. Longer notes elide other type arguments
- * that contain {@code ?} or {@code <}. A source that prints its own nullness gets no note.
+ * A marked wildcard can show a printable implicit bound. A source explanation says where the source
+ * takes a nullness its printed form does not show: the upper bound an unbounded or lower-bounded
+ * wildcard takes from its type parameter, or the upper bound of a captured wildcard. A single bare
+ * wildcard can show its bound at the caret. Longer notes elide other type arguments that contain
+ * {@code ?} or {@code <}. A source that prints its own nullness gets no note.
  */
 public class NoteTests extends MismatchMessageTestBase {
 
