@@ -286,13 +286,14 @@ final class NullabilityMismatchMessage {
     }
     appendImplicitBound(message, sourceBounds.get(0).implicitBound());
     message.append(target.lines());
-    Map<Integer, String> targetBounds = targetWildcardBounds(target, listed);
+    omitRepeatedSourceNotes(source, listed, sourceBounds);
+    if (view != null) {
+      omitRepeatedSourceNotes(view, listed, sourceBounds);
+    }
+    Map<Integer, String> targetBounds = new HashMap<>();
+    String targetLabel = explainTargetBounds(targetType, target, listed, recorded, targetBounds);
     if (!numbered) {
-      String targetLabel = null;
-      if (targetBounds.containsKey(0) && matchesTargetBound(targetType, first)) {
-        targetLabel = targetBounds.remove(0);
-        appendImplicitBound(message, targetLabel);
-      }
+      appendImplicitBound(message, targetLabel);
       if (summary.nested()
           && !caretsLocateDifference(
               first, markedSource, target, sourceBounds.get(0), targetLabel)) {
@@ -564,38 +565,78 @@ final class NullabilityMismatchMessage {
     }
   }
 
-  /**
-   * Checks the bound of the printed target wildcard after substituting its other arguments. Inside
-   * {@code ? super}, NullAway can view the target as a supertype with a different bound.
-   */
-  private boolean matchesTargetBound(Type targetType, NullabilityMismatches.Mismatch mismatch) {
-    PrintedHolder holder = printedHolder(targetType, mismatch.targetCaret());
-    return holder != null // diff-coverage: ignore -- a marked bare ? always has a class holder
-        && new BoundTypeComparison(null)
-            .matches(holder.declaredBound(), Objects.requireNonNull(mismatch.targetHiddenBound()));
-  }
-
-  /**
-   * Maps the first listed mismatch with a printable upper bound at each target wildcard to its
-   * bound.
-   */
-  private Map<Integer, String> targetWildcardBounds(
-      MarkedType target, List<NullabilityMismatches.Mismatch> listed) {
-    Map<Integer, String> bounds = new HashMap<>();
-    for (MarkSpan span : target.spans()) {
+  /** Retains one note per distinct bound at a single printed source position. */
+  private void omitRepeatedSourceNotes(
+      MarkedType row,
+      List<NullabilityMismatches.Mismatch> listed,
+      List<SourceBoundExplanation> explanations) {
+    for (MarkSpan span : row.spans()) {
+      List<Integer> explained = new ArrayList<>();
       for (int number : span.indices()) {
         int index = number - 1;
-        Type bound = listed.get(index).targetHiddenBound();
-        if (bound != null && span.bareWildcard()) {
-          String printed = printableBound(bound);
-          if (printed != null) {
-            bounds.put(index, printed);
-            break;
-          }
+        String note = explanations.get(index).note();
+        if (note == null) {
+          continue;
+        }
+        var hidden = Objects.requireNonNull(listed.get(index).sourceHiddenBound());
+        boolean repeated =
+            explained.stream()
+                .anyMatch(
+                    previous ->
+                        note.equals(explanations.get(previous).note())
+                            && new BoundTypeComparison(null)
+                                .matches(
+                                    Objects.requireNonNull(listed.get(previous).sourceHiddenBound())
+                                        .bound(),
+                                    hidden.bound()));
+        if (repeated) {
+          explanations.set(index, SourceBoundExplanation.NONE);
+        } else {
+          explained.add(index);
         }
       }
     }
-    return bounds;
+  }
+
+  /**
+   * Returns the inline label for a single bare target wildcard. Other printable bounds get one note
+   * per distinct bound at each caret, including a caret under a lower-bounded wildcard.
+   */
+  private @Nullable String explainTargetBounds(
+      Type targetType,
+      MarkedType target,
+      List<NullabilityMismatches.Mismatch> listed,
+      NullabilityMismatches recorded,
+      Map<Integer, String> notes) {
+    for (MarkSpan span : target.spans()) {
+      List<Type> explained = new ArrayList<>();
+      for (int number : span.indices()) {
+        int index = number - 1;
+        var mismatch = listed.get(index);
+        Type bound = mismatch.targetHiddenBound();
+        if (bound == null
+            || explained.stream()
+                .anyMatch(previous -> new BoundTypeComparison(null).matches(previous, bound))) {
+          continue;
+        }
+        PrintedHolder holder = printedHolder(targetType, mismatch.targetCaret());
+        String label = holder == null ? null : verifiedBound(holder, bound, recorded);
+        if (label != null && listed.size() == 1 && span.bareWildcard()) {
+          return label;
+        }
+        String printed = label == null ? printableBound(bound) : label;
+        if (printed != null) {
+          explained.add(bound);
+          notes.put(
+              index,
+              "for the marked "
+                  + (span.bareWildcard() ? "?" : "wildcard")
+                  + " in the target, NullAway uses the upper bound "
+                  + printed);
+        }
+      }
+    }
+    return null;
   }
 
   /** Pads {@code line} with spaces up to {@code column}, so the next run starts there. */
@@ -652,11 +693,7 @@ final class NullabilityMismatchMessage {
       detail.append("\n").append(body).append("note: ").append(sourceNote);
     }
     if (targetBound != null) {
-      detail
-          .append("\n")
-          .append(body)
-          .append("note: for the marked ? in the target, NullAway uses the upper bound ")
-          .append(targetBound);
+      detail.append("\n").append(body).append("note: ").append(targetBound);
     }
     var lowerBound = mismatch.lowerBound();
     if (lowerBound != null && explainedLowerBounds.add(lowerBound)) {

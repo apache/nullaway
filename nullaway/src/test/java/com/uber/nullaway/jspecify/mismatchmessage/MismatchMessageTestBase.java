@@ -168,7 +168,10 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
       if (caret.matches() && caret.group(2) != null) {
         (caret.group(3) == null ? targetBounds : sourceBounds).add(caret.group(2));
       } else if (note.matches()) {
-        String text = note.group(1);
+        String text =
+            note.group(1)
+                .replace(
+                    "for the marked wildcard in the target,", "for the marked ? in the target,");
         if (text.startsWith(TARGET_BOUND)) {
           targetBounds.add(text.substring(TARGET_BOUND.length()));
         } else if (!UNANNOTATED_CLASS.matcher(text).matches()) {

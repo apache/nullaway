@@ -135,7 +135,7 @@ public class NoteTests extends MismatchMessageTestBase {
   }
 
   @Test
-  public void targetWildcardWithAnExplicitLowerBoundGetsNoBareWildcardNote() {
+  public void targetWildcardWithAnExplicitLowerBoundExplainsItsImplicitUpperBound() {
     assertMessage(
         """
         incompatible nullability in nested wildcard upper bound for E of List: source has Object where target requires a supertype of @Nullable Object
@@ -144,6 +144,7 @@ public class NoteTests extends MismatchMessageTestBase {
             target: List<? super List<? super String>>
                                       ^^^^^^^^^^^^^^
             path: type argument for E of List -> lower bound of wildcard -> type argument for E of List -> upper bound of wildcard
+            note: for the marked wildcard in the target, NullAway uses the upper bound @Nullable Object
             reason: the target's ? super bound List<? super String> must be a subtype of List<? extends Object>.
         """,
         """
@@ -156,14 +157,14 @@ public class NoteTests extends MismatchMessageTestBase {
   }
 
   @Test
-  public void targetWildcardWhoseUpperBoundContainsACaptureGetsNoNote() {
+  public void targetBoundUsesTheFormalForACaptureCreatedByTheComparison() {
     assertMessage(
         """
         incompatible nullability in nested type argument for B of Pair: source has @Nullable String where target requires String
             source: Box<Integer, Pair<Integer, @Nullable String>>
                                                ^^^^^^^^^^^^^^^^
             target: Box<?, ?>
-                           ^
+                           ^ implicit upper bound: Pair<X, String>
             path: type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair
         """,
         """
@@ -2179,5 +2180,115 @@ public class NoteTests extends MismatchMessageTestBase {
           Parent<? extends Pair<String>> y = x;
         }
         """);
+  }
+
+  @Test
+  public void aSharedTargetCaretExplainsBothComparedBounds() {
+    makeHelper()
+        .expectErrorMessage(
+            "BOTH",
+            message ->
+                message.contains("and 1 other differing position:")
+                    && message.contains(
+                        "in the target, NullAway uses the upper bound @Nullable Object")
+                    && message.contains(
+                        "in the target, NullAway uses the upper bound List<@Nullable String>")
+                    && message.contains("reason: the target's ? super bound Same<?>"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Pair<A extends @Nullable Object, B extends List<@Nullable String>> {}
+            interface Same<T extends ArrayList<@Nullable String>> extends Pair<T, T> {}
+            void shared(List<? super Pair<? extends Object, ? extends Iterable<String>>> source) {
+              // BUG: Diagnostic matches: BOTH
+              List<? super Same<?>> target = source;
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
+  public void reversedComparisonNamesTheTargetCaptureByItsFormal() {
+    makeHelper()
+        .expectErrorMessage(
+            "SELF",
+            message ->
+                message.contains("implicit upper bound: @Nullable Pair<T, T>")
+                    && message.contains("reason: the target's ? super bound Shared<?>"))
+        .expectErrorMessage(
+            "DEPENDENT",
+            message ->
+                message.contains("implicit upper bound: @Nullable List<A>")
+                    && message.contains("reason: the target's ? super bound Box<?, ?>"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Pair<A, B> {}
+            interface Shared<T extends @Nullable Pair<T, T>> {}
+            interface Box<A, B extends @Nullable List<A>> {}
+            void recursive(List<? super Shared<? extends Pair<?, ?>>> source) {
+              // BUG: Diagnostic matches: SELF
+              List<? super Shared<?>> target = source;
+            }
+            void dependent(Map<String, List<? super Box<?, ? extends List<?>>>> source) {
+              // BUG: Diagnostic matches: DEPENDENT
+              Map<String, List<? super Box<?, ?>>> target = source;
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
+  public void aSharedSupertypeCaretExplainsTheSourceBoundOnce() {
+    makeHelper()
+        .expectErrorMessage(
+            "VIEW",
+            message ->
+                message.contains("source supertype: Base<Foo<?>>")
+                    && message.contains("and 1 other differing position:")
+                    && message
+                            .lines()
+                            .filter(
+                                line -> line.contains("note: the unbounded wildcard ? in Foo<?>"))
+                            .count()
+                        == 1)
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            static class Foo<T extends Map<@Nullable String, @Nullable String>> {}
+            static class Base<X> {}
+            static class Hidden extends Base<Foo<?>> {}
+            void supertype(Hidden source) {
+              // BUG: Diagnostic matches: VIEW
+              Base<? extends Foo<? extends Map<String, String>>> target = source;
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
+  public void aNumberedTargetNoteNamesTheCapturedParameter() {
+    makeHelper()
+        .expectErrorMessage(
+            "NUMBERED",
+            message ->
+                message.contains("and 1 other differing position:")
+                    && message.contains(
+                        "in the target, NullAway uses the upper bound Pair<X, String>"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Pair<A, B extends @Nullable Object> {}
+            interface Box<X, T extends Pair<X, String>> {}
+            void numbered(Map<@Nullable String, Box<Integer, Pair<Integer, @Nullable String>>> source) {
+              // BUG: Diagnostic matches: NUMBERED
+              Map<String, ? extends Box<?, ?>> target = source;
+            }
+            """))
+        .doTest();
   }
 }
