@@ -972,29 +972,35 @@ final class NullabilityMismatchMessage {
     if (named.tsym.equals(compared.tsym)) {
       return true;
     }
-    Types types = state.getTypes();
     Type namedBound = GenericsUtils.declaredUpperBound(named, state, config, handler);
     Type comparedBound = GenericsUtils.declaredUpperBound(compared, state, config, handler);
     if (compared.tsym.owner instanceof Symbol.ClassSymbol comparedClass
         && named.tsym.owner instanceof Symbol.ClassSymbol namedClass) {
-      Type passed = TypeSubstitutionUtils.asSuper(types, namedClass.type, comparedClass, config);
-      if (passed != null) {
-        comparedBound = substituteArguments(comparedBound, passed, false);
-      }
+      comparedBound = inDeclaration(comparedBound, comparedClass, namedClass);
     }
     return new BoundTypeComparison(null).matches(namedBound, comparedBound);
+  }
+
+  /** Expresses a supertype's bound or formal in the type variables of the printed class. */
+  private Type inDeclaration(Type type, Symbol.ClassSymbol owner, Symbol.TypeSymbol printed) {
+    if (owner.equals(printed)) {
+      return type;
+    }
+    Type passed = TypeSubstitutionUtils.asSuper(state.getTypes(), printed.type, owner, config);
+    return passed == null ? type : substituteArguments(type, passed, false);
   }
 
   /**
    * Compares bound structure, declaration identity, and nullness without expanding type variables.
    */
   private final class BoundTypeComparison {
-    private final @Nullable NullabilityMismatches recorded;
+    private final @Nullable Function<Type.CapturedType, Symbol.TypeSymbol> declarationOf;
     private final IdentityHashMap<Type, Set<Type>> visited = new IdentityHashMap<>();
     private final Set<Symbol.TypeSymbol> checkedProjections = new HashSet<>();
 
-    private BoundTypeComparison(@Nullable NullabilityMismatches recorded) {
-      this.recorded = recorded;
+    private BoundTypeComparison(
+        @Nullable Function<Type.CapturedType, Symbol.TypeSymbol> declarationOf) {
+      this.declarationOf = declarationOf;
     }
 
     /**
@@ -1066,14 +1072,11 @@ final class NullabilityMismatchMessage {
 
     /** Resolves a recorded capture to its declaration when the note uses a type parameter. */
     private Symbol.@Nullable TypeSymbol comparedDeclaration(Type declared, Type compared) {
-      if (recorded != null
+      if (declarationOf != null
           && declared instanceof Type.TypeVar
           && !(declared instanceof Type.CapturedType)
           && compared instanceof Type.CapturedType capture) {
-        Type.TypeVar formal = recorded.formalOfCapture(capture);
-        if (formal != null) {
-          return formal.tsym;
-        }
+        return declarationOf.apply(capture);
       }
       return compared.tsym;
     }
@@ -1118,9 +1121,16 @@ final class NullabilityMismatchMessage {
         printsTypeVariable(compared, Type.CapturedType.class::isInstance)
             ? substituteArguments(declared, holder.type(), true)
             : declared;
-    return new BoundTypeComparison(recorded).matches(instantiated, compared)
-        ? printableBound(declared)
-        : null;
+    BoundTypeComparison comparison =
+        new BoundTypeComparison(
+            capture -> {
+              Type.TypeVar formal = recorded.formalOfCapture(capture);
+              if (formal == null || !(formal.tsym.owner instanceof Symbol.ClassSymbol owner)) {
+                return capture.tsym;
+              }
+              return inDeclaration(formal, owner, holder.type().tsym).tsym;
+            });
+    return comparison.matches(instantiated, compared) ? printableBound(declared) : null;
   }
 
   /** Returns the bound only if all its type variables have printable names. */

@@ -2211,6 +2211,50 @@ public class NoteTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void inheritedCapturesNameTheFormalsOfThePrintedClass() {
+    makeHelper()
+        .expectErrorMessage(
+            "SOURCE_SELF",
+            message ->
+                message.contains("implicit upper bound: @Nullable Comparable<U> (from U of Child)"))
+        .expectErrorMessage(
+            "TARGET_SELF",
+            message -> message.contains("implicit upper bound: @Nullable Comparable<U>\n"))
+        .expectErrorMessage(
+            "SOURCE_SIBLING",
+            message -> message.contains("implicit upper bound: @Nullable List<X> (from Y of Sub)"))
+        .expectErrorMessage(
+            "TARGET_SIBLING",
+            message -> message.contains("implicit upper bound: @Nullable List<X>\n"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Parent<T extends @Nullable Comparable<T>> {}
+            interface Child<U extends @Nullable Comparable<U>> extends Parent<U> {}
+            interface Box<A, B extends @Nullable List<A>> {}
+            interface Sub<Y extends @Nullable List<X>, X> extends Box<X, Y> {}
+            void self(Child<?> source) {
+              // BUG: Diagnostic matches: SOURCE_SELF
+              Parent<? extends Comparable<?>> target = source;
+            }
+            void reversedSelf(List<? super Parent<? extends Comparable<?>>> source) {
+              // BUG: Diagnostic matches: TARGET_SELF
+              List<? super Child<?>> target = source;
+            }
+            void sibling(Sub<?, ?> source) {
+              // BUG: Diagnostic matches: SOURCE_SIBLING
+              Box<?, ? extends List<?>> target = source;
+            }
+            void reversedSibling(List<? super Box<?, ? extends List<?>>> source) {
+              // BUG: Diagnostic matches: TARGET_SIBLING
+              List<? super Sub<?, ?>> target = source;
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
   public void reversedComparisonNamesTheTargetCaptureByItsFormal() {
     makeHelper()
         .expectErrorMessage(
