@@ -2224,6 +2224,29 @@ public class NoteTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void theSourceSupertypeKeepsItsNestedWildcardDeclaration() {
+    assertMessage(
+        """
+        incompatible nullability in nested wildcard upper bound for T of Parent: source has @Nullable Comparable<capture of ?> where target requires Comparable<?>
+            source:           Hidden
+            source supertype: Base<Child<?>>
+                                         ^ implicit upper bound: @Nullable Comparable<U> (from U of Child)
+            target:           Base<? extends Parent<? extends Comparable<?>>>
+                                                              ^^^^^^^^^^^^^
+        """,
+        """
+        interface Parent<T extends @Nullable Comparable<T>> {}
+        interface Base<B> {}
+        interface Child<U extends @Nullable Comparable<U>> extends Parent<U> {}
+        interface Hidden extends Base<Child<?>> {}
+        void test(Hidden source) {
+          // BUG: Diagnostic matches: MESSAGE
+          Base<? extends Parent<? extends Comparable<?>>> target = source;
+        }
+        """);
+  }
+
+  @Test
   public void aWildcardKeepsTheDeclarationAlongTheComparedPath() {
     makeHelper()
         .expectErrorMessage(
