@@ -2059,7 +2059,7 @@ public class NoteTests extends MismatchMessageTestBase {
         """);
   }
 
-  /** Requires each marked conversion to fail without attributing a bound to the source. */
+  /** Requires each marked conversion to fail without a bound label or note. */
   private void assertNoBoundAttribution(String members) {
     makeHelper()
         .expectErrorMessage(
@@ -2208,6 +2208,19 @@ public class NoteTests extends MismatchMessageTestBase {
             }
             """))
         .doTest();
+  }
+
+  @Test
+  public void aDifferentRecursiveTargetBoundCannotNameTheComparedCapture() {
+    assertNoBoundAttribution(
+        """
+        interface Parent<T extends @Nullable Comparable<T>> {}
+        interface Child<U extends Comparable<U>> extends Parent<U> {}
+        void reversed(List<? super Parent<? extends Comparable<?>>> source) {
+          // BUG: Diagnostic matches: NO_BOUND
+          List<? super Child<?>> target = source;
+        }
+        """);
   }
 
   @Test
