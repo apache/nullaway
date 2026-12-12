@@ -51,6 +51,9 @@ final class NullabilityMismatches {
   @VisibleForTesting
   static volatile @Nullable BiConsumer<Symbol.TypeSymbol, Symbol.ClassSymbol> declaredViewListener;
 
+  /** Runs once per scan of the parameters supplying a projected wildcard bound. */
+  @VisibleForTesting static volatile @Nullable Runnable projectionListener;
+
   /** What the check required of the source node at a rejected position. */
   enum Relation {
     /** The same nullness as the target node, as for a type argument the source states outright. */
@@ -395,6 +398,8 @@ final class NullabilityMismatches {
   private final Set<RejectedPlacement> rejectedPlacements = new HashSet<>();
   private final Map<ArgumentPosition, Object> argumentPositions = new HashMap<>();
   private final Map<CaretStep, TypePath> caretPaths = new HashMap<>();
+  private final IdentityHashMap<Type, Map<Symbol.TypeSymbol, Type>> projectedVariables =
+      new IdentityHashMap<>(0);
   private final Map<DeclaredView, Optional<Type>> declaredViews = new HashMap<>();
 
   private final Scope root = new Scope(null);
@@ -786,7 +791,11 @@ final class NullabilityMismatches {
    * retains the enclosing substitution.
    */
   private record SymbolicSource(
-      Type node, @Nullable Type holder, @Nullable Object enclosing, @Nullable Track argument) {
+      Type node,
+      @Nullable Type holder,
+      @Nullable Object enclosing,
+      @Nullable Track argument,
+      Map<Symbol.TypeSymbol, Type> suppliers) {
     /** A wildcard can depend on the other arguments of its holder. */
     Type keyType() {
       return holder == null ? node : holder;
@@ -794,17 +803,25 @@ final class NullabilityMismatches {
 
     /** Starts following the actual argument when the declaration reaches a variable. */
     static SymbolicSource at(
-        Type node, @Nullable Type holder, @Nullable Object enclosing, Type actual) {
-      return new SymbolicSource(
-          node,
-          holder,
-          enclosing,
-          node instanceof Type.TypeVar ? Track.located(actual, TypePath.root()) : null);
+        Type node,
+        @Nullable Type holder,
+        @Nullable Object enclosing,
+        Type actual,
+        Map<Symbol.TypeSymbol, Type> suppliers) {
+      if (node instanceof Type.TypeVar) {
+        return new SymbolicSource(
+            suppliers.getOrDefault(node.tsym, node),
+            holder,
+            enclosing,
+            Track.located(actual, TypePath.root()),
+            suppliers);
+      }
+      return new SymbolicSource(node, holder, enclosing, null, suppliers);
     }
 
     /** Keeps the variable while following a step or a class view within its value. */
     SymbolicSource inArgument(Track value) {
-      return new SymbolicSource(node, null, enclosing, value);
+      return new SymbolicSource(node, null, enclosing, value, suppliers);
     }
 
     /** Identifies the same supplier for projection reuse and rejection counting. */
@@ -815,6 +832,32 @@ final class NullabilityMismatches {
     }
   }
 
+  /** A nullness annotation on a variable supplies its own position in the declaration. */
+  private boolean forwardsArgument(Type.TypeVar variable) {
+    return !(variable instanceof Type.CapturedType)
+        && !GenericsUtils.hasNullnessAnnotation(variable, config);
+  }
+
+  /**
+   * Renames variables in a bound through the declaration that supplied its wildcard. A concrete
+   * argument belongs to its own slot even when another slot has the same type.
+   */
+  private Map<Symbol.TypeSymbol, Type> indexProjectedVariables(Type projection) {
+    var listener = projectionListener;
+    if (listener != null) {
+      listener.run();
+    }
+    Map<Symbol.TypeSymbol, Type> suppliers = new HashMap<>();
+    Iterator<Type> arguments = projection.getTypeArguments().iterator();
+    for (Type formal : projection.tsym.type.getTypeArguments()) {
+      Type argument = arguments.next();
+      if (argument instanceof Type.TypeVar variable && forwardsArgument(variable)) {
+        suppliers.put(formal.tsym, argument);
+      }
+    }
+    return suppliers;
+  }
+
   /** Follows an explicit step or opens the declaration of a nested implicit bound. */
   private @Nullable SymbolicSource followSymbolicSource(
       @Nullable SymbolicSource current, Type.@Nullable TypeVar formal, ComparisonStep step) {
@@ -822,13 +865,18 @@ final class NullabilityMismatches {
     if (!isShown(step) && formal != null) {
       Type bound = formal.getUpperBound();
       Type holder = current == null ? null : current.holder();
+      Track wildcard = current == null ? frame.source() : current.argument();
+      Type projection = wildcard == null ? null : wildcard.projectedFrom();
+      Map<Symbol.TypeSymbol, Type> suppliers = current == null ? Map.of() : current.suppliers();
       if (holder != null && holder.tsym.equals(formal.tsym.owner)) {
         bound = types.subst(bound, holder.tsym.type.getTypeArguments(), holder.getTypeArguments());
+      } else if (projection != null) {
+        suppliers = projectedVariables.computeIfAbsent(projection, this::indexProjectedVariables);
       }
       if (current != null && current.position() instanceof ArgumentPosition position) {
         enclosing = argumentPositions.computeIfAbsent(position, unused -> new Object());
       }
-      return SymbolicSource.at(bound, null, enclosing, step.child());
+      return SymbolicSource.at(bound, null, enclosing, step.child(), suppliers);
     }
     if (current == null) {
       return null;
@@ -843,7 +891,8 @@ final class NullabilityMismatches {
             child,
             child instanceof Type.WildcardType ? current.node() : null,
             enclosing,
-            step.child());
+            step.child(),
+            current.suppliers());
   }
 
   /** Names {@code step} for the {@code path} line, in the class the comparison stepped from. */
@@ -942,9 +991,7 @@ final class NullabilityMismatches {
       return Track.lost(track);
     }
     Track written =
-        child instanceof Type.TypeVar typeVariable
-                && !(child instanceof Type.CapturedType)
-                && !GenericsUtils.hasNullnessAnnotation(child, config)
+        child instanceof Type.TypeVar typeVariable && forwardsArgument(typeVariable)
             ? writtenArgumentFor(typeVariable, (Type.ClassType) track.node(), track.path())
             : null;
     return written != null

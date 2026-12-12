@@ -118,6 +118,41 @@ public class MismatchMessageWorkTests {
   }
 
   @Test
+  public void projectedWildcardsShareTheSourceParameterLookup() {
+    AtomicInteger scans = new AtomicInteger();
+    NullabilityMismatches.projectionListener = scans::incrementAndGet;
+    try {
+      CompilationTestHelper.newInstance(NullAway.class, getClass())
+          .setArgs(
+              JSpecifyJavacConfig.withJSpecifyModeArgs(
+                  List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+          .addSourceLines(
+              "Test.java",
+              """
+              import java.util.List;
+              import org.jspecify.annotations.NullMarked;
+              import org.jspecify.annotations.Nullable;
+              @NullMarked
+              class Test {
+                interface Base<X extends @Nullable Object, A extends List<X>, B extends List<X>> {}
+                interface Sub<K extends @Nullable Object, A extends List<K>, B extends List<K>>
+                    extends Base<K, A, B> {}
+                void test(Sub<@Nullable String, ?, ?> s) {
+                  // BUG: Diagnostic contains: and 2 other differing positions
+                  Base<String, ?, ?> t = s;
+                }
+              }
+              """)
+          .doTest();
+    } finally {
+      NullabilityMismatches.projectionListener = null;
+    }
+    assertWithMessage("scans of the same Base declaration for A and B")
+        .that(scans.get())
+        .isEqualTo(1);
+  }
+
+  @Test
   public void eachDescentLinksToThePathItExtends() {
     TypePath path = TypePath.root();
     for (int i = 0; i < 50; i++) {
