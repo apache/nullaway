@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -196,6 +197,8 @@ final class NullabilityMismatches {
    * @param hiddenBound the first hidden bound below {@code sourceShown}, or {@code null} while the
    *     comparison follows printed nodes. Once set, subsequent steps leave {@code sourceShown} at
    *     the wildcard.
+   * @param symbolicSource the position in the implicit source bound with the outer variables left
+   *     symbolic, so two variables instantiated with the same type remain distinct
    * @param sourceFormal the type parameter of the class the check compared that the source's last
    *     step reached, where that step went into a type argument; {@code null} after any other step
    * @param lowerBound the first lower-bound comparison on this path, in the written orientation
@@ -211,6 +214,7 @@ final class NullabilityMismatches {
       @Nullable Track view,
       Type sourceShown,
       @Nullable HiddenBound hiddenBound,
+      @Nullable SymbolicSource symbolicSource,
       Type.@Nullable TypeVar sourceFormal,
       @Nullable LowerBoundComparison lowerBound,
       boolean swapped) {}
@@ -261,8 +265,11 @@ final class NullabilityMismatches {
   static class SharedComparison extends Scope {
     private @Nullable Set<Projection> placements;
 
-    SharedComparison() {
+    private final Function<@Nullable Type, Object> typeKey;
+
+    SharedComparison(Function<@Nullable Type, Object> typeKey) {
       super(null);
+      this.typeKey = typeKey;
     }
 
     /** Enables projection reuse when another occurrence links to this comparison. */
@@ -276,7 +283,7 @@ final class NullabilityMismatches {
     public void project(NullabilityMismatches recorder) {
       // The starting class view is fixed for this comparison. The first occurrence at a
       // placement supplies the diagnostic's path and bound provenance.
-      if (placements == null || placements.add(Projection.of(recorder.frame))) {
+      if (placements == null || placements.add(Projection.of(recorder.frame, typeKey))) {
         super.project(recorder);
       }
     }
@@ -285,6 +292,10 @@ final class NullabilityMismatches {
   /** Stops a recursive bound only while projecting that wildcard on the current path. */
   static final class WildcardComparison extends SharedComparison {
     private boolean projecting;
+
+    WildcardComparison(Function<@Nullable Type, Object> typeKey) {
+      super(typeKey);
+    }
 
     @Override
     public void project(NullabilityMismatches recorder) {
@@ -329,14 +340,16 @@ final class NullabilityMismatches {
       @Nullable TrackPosition target,
       @Nullable TrackPosition source,
       @Nullable TrackPosition view,
+      @Nullable Object symbolicSource,
       boolean swapped) {
 
     /** Returns the projection state for a comparison in {@code frame}. */
-    static Projection of(Frame frame) {
+    static Projection of(Frame frame, Function<@Nullable Type, Object> typeKey) {
       return new Projection(
           TrackPosition.of(frame.target()),
           TrackPosition.of(frame.source()),
           TrackPosition.of(frame.view()),
+          frame.symbolicSource() == null ? null : typeKey.apply(frame.symbolicSource().keyType()),
           frame.swapped());
     }
   }
@@ -362,6 +375,7 @@ final class NullabilityMismatches {
       Symbol.TypeSymbol rhs,
       @Nullable DeclaredSlot origin,
       Symbol.@Nullable TypeSymbol hiddenFormal,
+      Symbol.@Nullable TypeSymbol variable,
       @Nullable TypePath target,
       @Nullable TypePath source,
       @Nullable TypePath view,
@@ -404,6 +418,7 @@ final class NullabilityMismatches {
             null,
             null,
             sourceType,
+            null,
             null,
             null,
             null,
@@ -490,6 +505,7 @@ final class NullabilityMismatches {
             view,
             frame.sourceShown(),
             frame.hiddenBound(),
+            frame.symbolicSource(),
             frame.sourceFormal(),
             frame.lowerBound(),
             frame.swapped());
@@ -634,6 +650,7 @@ final class NullabilityMismatches {
             rejection.rhs.tsym,
             frame.source().origin(),
             frame.hiddenBound() != null && formal != null ? formal.tsym : null,
+            frame.symbolicSource() == null ? null : frame.symbolicSource().variable(),
             targetCaret,
             sourceCaret,
             viewCaret,
@@ -707,8 +724,10 @@ final class NullabilityMismatches {
     Track view = saved.view();
     Type sourceShown = saved.sourceShown();
     HiddenBound hiddenBound = saved.hiddenBound();
+    SymbolicSource symbolicSource = saved.symbolicSource();
     Type.TypeVar sourceFormal = saved.sourceFormal();
     if (sourceStep != null) {
+      symbolicSource = followSymbolicSource(symbolicSource, sourceFormal, sourceStep);
       source = follow(source, sourceStep);
       view = view == null ? null : follow(view, sourceStep);
       if (hiddenBound != null) {
@@ -734,9 +753,43 @@ final class NullabilityMismatches {
             view,
             sourceShown,
             hiddenBound,
+            symbolicSource,
             sourceFormal,
             lowerBound,
             swapped);
+  }
+
+  /** An implicit source bound before substitution of the outer type arguments. */
+  private record SymbolicSource(Type node, @Nullable Type holder) {
+    /** A wildcard can depend on the other arguments of its holder. */
+    Type keyType() {
+      return holder == null ? node : holder;
+    }
+
+    /** Returns the parameter supplying this position, even below a substituted argument. */
+    Symbol.@Nullable TypeSymbol variable() {
+      return node instanceof Type.TypeVar ? node.tsym : null;
+    }
+  }
+
+  /** Follows an explicit step or opens the declaration of a nested implicit bound. */
+  private @Nullable SymbolicSource followSymbolicSource(
+      @Nullable SymbolicSource current, Type.@Nullable TypeVar formal, ComparisonStep step) {
+    if (!isShown(step) && formal != null) {
+      Type bound = formal.getUpperBound();
+      Type holder = current == null ? null : current.holder();
+      if (holder != null && holder.tsym.equals(formal.tsym.owner)) {
+        bound = types.subst(bound, holder.tsym.type.getTypeArguments(), holder.getTypeArguments());
+      }
+      return new SymbolicSource(bound, null);
+    }
+    if (current == null || current.node() instanceof Type.TypeVar) {
+      return current;
+    }
+    Type child = TypePath.childAt(current.node(), step.kind(), step.index());
+    return child == null
+        ? null
+        : new SymbolicSource(child, child instanceof Type.WildcardType ? current.node() : null);
   }
 
   /** Names {@code step} for the {@code path} line, in the class the comparison stepped from. */

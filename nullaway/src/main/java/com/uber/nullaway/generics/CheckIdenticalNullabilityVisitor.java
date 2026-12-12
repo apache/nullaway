@@ -548,7 +548,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     if (listener != null) {
       listener.accept(lhsType);
     }
-    var trace = new NullabilityMismatches.SharedComparison();
+    var trace = new NullabilityMismatches.SharedComparison(this::typeKey);
     var saved = mismatches.begin(trace);
     try {
       boolean result = lhsType.accept(this, rhsType);
@@ -597,7 +597,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         mismatches.reuse(previous);
         return true;
       }
-      var trace = new NullabilityMismatches.WildcardComparison();
+      var trace = new NullabilityMismatches.WildcardComparison(this::typeKey);
       graph.wildcards.put(key, trace);
       graph.active.put(pair, trace);
       var saved = mismatches.begin(trace);

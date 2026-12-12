@@ -417,13 +417,13 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
 
   /** Matches all the numbered paths in order, including their total before truncation. */
   private static Predicate<String> paths(String... expected) {
-    return new NumberedPaths(List.of(expected));
+    return new NumberedPaths(expected.length, List.of(expected));
   }
 
-  private record NumberedPaths(List<String> expected) implements Predicate<String> {
+  private record NumberedPaths(int total, List<String> expected) implements Predicate<String> {
     @Override
     public boolean test(String message) {
-      return message.contains(" and " + (expected.size() - 1) + " other differing position")
+      return message.contains(" and " + (total - 1) + " other differing position")
           && message
               .lines()
               .filter(line -> line.contains(". path: "))
@@ -609,5 +609,97 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   private static Predicate<String> singlePath(String path) {
     return message ->
         !message.contains("other differing position") && message.contains("path: " + path + "\n");
+  }
+
+  @Test
+  public void implicitBoundsDistinguishIndependentParametersOfTheSameNestedType() {
+    String x = "type argument for X of Box";
+    String y = "type argument for Y of Box";
+    String bound = "type argument for T of Box -> upper bound of wildcard -> type argument for ";
+    String element = " of Pair -> type argument for E of List";
+    String nested =
+        "type argument for T of Nested -> upper bound of wildcard -> type argument for ";
+    String cell =
+        " of Pair -> type argument for F of Cell -> upper bound of wildcard -> type argument for E of List";
+    makeHelper()
+        .expectErrorMessage(
+            "LOWER",
+            paths(
+                "type argument for X of Lower",
+                "type argument for Y of Lower",
+                "type argument for T of Lower -> upper bound of wildcard -> type argument for A"
+                    + element
+                    + " -> lower bound of wildcard",
+                "type argument for T of Lower -> upper bound of wildcard -> type argument for B"
+                    + element
+                    + " -> lower bound of wildcard"))
+        .expectErrorMessage(
+            "NESTED",
+            new NumberedPaths(
+                6,
+                List.of(
+                    "type argument for X of Nested",
+                    "type argument for Y of Nested",
+                    nested + "A of Pair -> type argument for E of Cell",
+                    nested + "A" + cell,
+                    nested + "B of Pair -> type argument for E of Cell")))
+        .expectErrorMessage(
+            "ARGUMENTS",
+            paths(
+                "type argument for X of Args -> type argument for E of List",
+                "type argument for Y of Args -> type argument for E of List",
+                "type argument for T of Args -> upper bound of wildcard -> type argument for A"
+                    + element,
+                "type argument for T of Args -> upper bound of wildcard -> type argument for B"
+                    + element))
+        .expectErrorMessage(
+            "INDEPENDENT", paths(x, y, bound + "A" + element, bound + "B" + element))
+        .expectErrorMessage(
+            "SHARED",
+            paths(
+                "type argument for X of Shared",
+                "type argument for T of Shared -> upper bound of wildcard -> type argument for A"
+                    + element))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface Mark {}
+            interface Pair<A, B> {}
+            interface Box<X extends @Nullable Object, Y extends @Nullable Object,
+                T extends Pair<List<X>, List<Y>>> {}
+            interface Shared<X extends @Nullable Object, T extends Pair<List<X>, List<X>>> {}
+            interface Lower<X extends @Nullable Object, Y extends @Nullable Object,
+                T extends Pair<List<? super X>, List<? super Y>>> {}
+            void lower(Lower<String, String, ?> s) {
+              // BUG: Diagnostic matches: LOWER
+              Lower<@Nullable String, @Nullable String, ?> t = s;
+            }
+            interface Args<X, Y, T extends Pair<X, Y>> {}
+            void substitutedLists(Args<List<@Nullable String>, List<@Nullable String>, ?> s) {
+              // BUG: Diagnostic matches: ARGUMENTS
+              Args<List<String>, List<String>, ?> t = s;
+            }
+            interface Cell<E extends @Nullable Object, F extends List<E>> {}
+            interface Nested<X extends @Nullable Object, Y extends @Nullable Object,
+                T extends Pair<Cell<X, ?>, Cell<Y, ?>>> {}
+            void nested(Nested<@Nullable String, @Nullable String, ?> s) {
+              // BUG: Diagnostic matches: NESTED
+              Nested<String, String, ?> t = s;
+            }
+            void separate(Box<@Nullable String, @Nullable String, ?> s) {
+              // BUG: Diagnostic matches: INDEPENDENT
+              Box<String, String, ?> t = s;
+            }
+            void unrelatedMarker(Box<@Nullable String, @Nullable String, ?> s) {
+              // BUG: Diagnostic matches: INDEPENDENT
+              Box<String, @Mark String, ?> t = s;
+            }
+            void shared(Shared<@Nullable String, ?> s) {
+              // BUG: Diagnostic matches: SHARED
+              Shared<String, ?> t = s;
+            }
+            """))
+        .doTest();
   }
 }
