@@ -17,7 +17,7 @@ public class CaretTests extends MismatchMessageTestBase {
   public void onlyTheInnermostDifferingNodeIsMarkedInsideAWildcardBound() {
     assertMessage(
         """
-        incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
             source: List<? extends List<@Nullable String>>
                                         ^^^^^^^^^^^^^^^^
             target: List<? extends List<String>>
@@ -38,20 +38,21 @@ public class CaretTests extends MismatchMessageTestBase {
         Map.of(
             "WRITTEN",
             """
-            incompatible nullability in type argument for T of Box -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: Box<?>
-                            ^
+                            ^ implicit upper bound: ArrayList<@Nullable String> (from T of Box)
                 target: Box<? extends List<String>>
                                            ^^^^^^
-                note: the unbounded wildcard ? in Box<?> has the upper bound of type parameter T of Box, which is ArrayList<@Nullable String> (JLS 5.1.10)
+                path: type argument for T of Box -> upper bound of wildcard -> type argument for E of List
             """,
             "CAPTURED",
             """
-            incompatible nullability in type argument for T of Box -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: Box<capture of ?>
                             ^^^^^^^^^^^^
                 target: Box<? extends List<String>>
                                            ^^^^^^
+                path: type argument for T of Box -> upper bound of wildcard -> type argument for E of List
                 note: capture of ? is the captured type argument for T of Box, whose upper bound is ArrayList<@Nullable String> (JLS 5.1.10)
             """),
         """
@@ -75,7 +76,7 @@ public class CaretTests extends MismatchMessageTestBase {
   public void caretSkipsATypeArgumentTheTargetAccepts() {
     assertMessage(
         """
-        incompatible nullability in type argument for V of Map -> upper bound of wildcard: source has @Nullable Object where target requires Object
+        incompatible nullability in wildcard upper bound for V of Map: source has @Nullable Object where target requires Object
             source: Map<? extends String, ? extends @Nullable Object>
                                                     ^^^^^^^^^^^^^^^^
             target: Map<? extends Object, ? extends Object>
@@ -159,7 +160,7 @@ public class CaretTests extends MismatchMessageTestBase {
   public void bothPositionsAreMarkedWhereOneInstanceFillsTwoTypeArguments() {
     assertMessage(
         """
-        incompatible nullability in type argument for K of Map -> upper bound of wildcard and 1 other differing position: source has @Nullable Object where target requires Object
+        incompatible nullability in wildcard upper bound for K of Map and 1 other differing position: source has @Nullable Object where target requires Object
             source: Map<capture of ?, capture of ?>
                         ^^^^^^^^^^^^  ^^^^^^^^^^^^
                         1             2
@@ -193,7 +194,7 @@ public class CaretTests extends MismatchMessageTestBase {
   public void aMismatchInsideAnArrayElementTypeArgumentIsMarked() {
     assertMessage(
         """
-        incompatible nullability in component type -> type argument for E of List: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
             source: List<@Nullable String> []
                          ^^^^^^^^^^^^^^^^
             target: List<String> []
@@ -212,7 +213,7 @@ public class CaretTests extends MismatchMessageTestBase {
   public void aNullableArrayComponentTypeIsMarkedInsideATypeArgument() {
     assertMessage(
         """
-        incompatible nullability in type argument for E of List -> component type: source has @Nullable String where target requires String
+        incompatible nullability in nested array component type: source has @Nullable String where target requires String
             source: List<@Nullable String []>
                          ^^^^^^^^^^^^^^^^
             target: List<String []>
@@ -250,7 +251,7 @@ public class CaretTests extends MismatchMessageTestBase {
   public void twoMismatchesUnderOneWildcardShareItsCaret() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Foo -> upper bound of wildcard -> type argument for K of Map and 1 other differing position: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for K of Map and 1 other differing position: source has @Nullable String where target requires String
             source: Foo<?>
                         ^
                         1,2
@@ -282,7 +283,7 @@ public class CaretTests extends MismatchMessageTestBase {
   public void twoMismatchesUnderOneNestedWildcardShareItsCaret() {
     assertMessage(
         """
-        incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for T of Foo -> upper bound of wildcard -> type argument for K of Map and 1 other differing position: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for K of Map and 1 other differing position: source has @Nullable String where target requires String
             source: List<Foo<?>>
                              ^
                              1,2
@@ -322,22 +323,20 @@ public class CaretTests extends MismatchMessageTestBase {
                     "-XepOpt:NullAway:CustomNullableAnnotations=Test.CanBeNull,p.Nullable")));
     String withoutAnnotation =
         """
-        incompatible nullability in type argument for K of Map -> upper bound of wildcard: source has @Nullable Object where target requires Object
+        incompatible nullability in wildcard upper bound for K of Map: source has @Nullable Object where target requires Object
             source: Map<?, String>
-                        ^
+                        ^ implicit upper bound: @Nullable Object (from K of Map)
             target: Map<? extends Object, String>
                                   ^^^^^^
-            note: the unbounded wildcard ? in Map<?, String> has the upper bound of type parameter K of Map, which is @Nullable Object (JLS 5.1.10)
         """;
     Map.of(
             "NULLABLE_WITH_A_VALUE",
             """
-            incompatible nullability in type argument for K of Map -> upper bound of wildcard: source has @Nullable Object where target requires Object
+            incompatible nullability in wildcard upper bound for K of Map: source has @Nullable Object where target requires Object
                 source: Map<?, @Nullable String>
-                            ^
+                            ^ implicit upper bound: @Nullable Object (from K of Map)
                 target: Map<? extends Object, @Nullable String>
                                       ^^^^^^
-                note: the unbounded wildcard ? in Map<?, @Nullable String> has the upper bound of type parameter K of Map, which is @Nullable Object (JLS 5.1.10)
             """,
             "ANNOTATED_WILDCARD",
             withoutAnnotation,
@@ -347,12 +346,11 @@ public class CaretTests extends MismatchMessageTestBase {
             withoutAnnotation,
             "TAINTED_ARRAY_ELEMENT",
             """
-            incompatible nullability in type argument for K of Map -> upper bound of wildcard: source has @Nullable Object where target requires Object
+            incompatible nullability in wildcard upper bound for K of Map: source has @Nullable Object where target requires Object
                 source: Map<?, String []>
-                            ^
+                            ^ implicit upper bound: @Nullable Object (from K of Map)
                 target: Map<? extends Object, String []>
                                       ^^^^^^
-                note: the unbounded wildcard ? in Map<?, String []> has the upper bound of type parameter K of Map, which is @Nullable Object (JLS 5.1.10)
             """,
             "CUSTOM_NULLABLE",
             withoutAnnotation)
@@ -414,7 +412,7 @@ public class CaretTests extends MismatchMessageTestBase {
         Map.of(
             "COLLIDING",
             """
-            incompatible nullability in type argument for A of ThreeAndTwo -> upper bound of wildcard -> type argument for A of Three and 4 other differing positions: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for A of Three and 4 other differing positions: source has @Nullable String where target requires String
                 source: ThreeAndTwo<?, ?>
                                     ^  ^
                                     1,2,3
@@ -450,7 +448,7 @@ public class CaretTests extends MismatchMessageTestBase {
             """,
             "COLLIDING_INSIDE_A_MARKED_NODE",
             """
-            incompatible nullability in type argument for A of Pair -> upper bound of wildcard and 4 other differing positions: source has @Nullable TwoAndTwo<?, ?> where target requires TwoAndTwo<?, ?>
+            incompatible nullability in wildcard upper bound for A of Pair and 4 other differing positions: source has @Nullable TwoAndTwo<?, ?> where target requires TwoAndTwo<?, ?>
                 source: Same<@Nullable TwoAndTwo<?, ?>>
                              ^^^^^^^^^^^^^^^^^^^^^^^^^
                              1
@@ -487,7 +485,7 @@ public class CaretTests extends MismatchMessageTestBase {
             """,
             "COLLIDING_ABOVE_A_DEEPER_CARET",
             """
-            incompatible nullability in type argument for A of Triple -> upper bound of wildcard -> type argument for A of Three and 4 other differing positions: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for A of Three and 4 other differing positions: source has @Nullable String where target requires String
                 source: ThreeThenSame<?, @Nullable List<@Nullable String>>
                                       ^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                                       1,2,3
@@ -523,7 +521,7 @@ public class CaretTests extends MismatchMessageTestBase {
             """,
             "FITTING",
             """
-            incompatible nullability in type argument for A of OneAndTwo -> upper bound of wildcard -> type argument for A of Two and 2 other differing positions: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for A of Two and 2 other differing positions: source has @Nullable String where target requires String
                 source: OneAndTwo<?, ?>
                                   ^  ^
                                   1  2,3
@@ -585,21 +583,21 @@ public class CaretTests extends MismatchMessageTestBase {
         Map.of(
             "INTERSECTION",
             """
-            incompatible nullability in type argument for E of List -> lower bound of wildcard: source has I1 & I2<String> where target requires a supertype of @Nullable C1
+            incompatible nullability in wildcard lower bound for E of List: source has I1 & I2<String> where target requires a supertype of @Nullable C1
                 source: List<I1 & I2<String>>
                              ^^^^^^^^^^^^^^^
                 target: List<? super @Nullable C1>
                                      ^^^^^^^^^^^^
-                reason: the target's ? super bound allows @Nullable C1 as input here. The source only guarantees it can accept I1 & I2<String>.
+                reason: the target's ? super bound @Nullable C1 must be a subtype of I1 & I2<String>.
             """,
             "INTERSECTION_BELOW_ANOTHER_TYPE_ARGUMENT",
             """
-            incompatible nullability in type argument for V of Map -> lower bound of wildcard: source has I1 & I2<String> where target requires a supertype of @Nullable C1
+            incompatible nullability in wildcard lower bound for V of Map: source has I1 & I2<String> where target requires a supertype of @Nullable C1
                 source: Map<String, I1 & I2<String>>
                                     ^^^^^^^^^^^^^^^
                 target: Map<String, ? super @Nullable C1>
                                             ^^^^^^^^^^^^
-                reason: the target's ? super bound allows @Nullable C1 as input here. The source only guarantees it can accept I1 & I2<String>.
+                reason: the target's ? super bound @Nullable C1 must be a subtype of I1 & I2<String>.
             """),
         """
         interface I1 {}

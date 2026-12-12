@@ -634,9 +634,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 box.get().a().get(0).length();
                 A<List<@Nullable String>> nullableA = box.get();
                 B<List<String>> nonNullB = box.get();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for X of A -> type argument for E of List: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 A<List<String>> nonNullA = box.get();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for X of B -> type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 B<List<@Nullable String>> nullableB = box.get();
               }
 
@@ -652,9 +652,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 box.get().a().get(0).length();
                 A<List<@Nullable String>> nullableA = box.get();
                 B<List<String>> nonNullB = box.get();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for X of A -> type argument for E of List: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 A<List<String>> nonNullA = box.get();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for X of B -> type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 B<List<@Nullable String>> nullableB = box.get();
               }
 
@@ -670,9 +670,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 box.get().a().get(0).length();
                 A<List<@Nullable String>> nullableA = box.get();
                 B<List<String>> nonNullB = box.get();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for X of A -> type argument for E of List: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 A<List<String>> nonNullA = box.get();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for X of B -> type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 B<List<@Nullable String>> nullableB = box.get();
               }
 
@@ -688,9 +688,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 box.get().a().get(0).length();
                 A<List<@Nullable String>> nullableA = box.get();
                 B<List<String>> nonNullB = box.get();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for X of A -> type argument for E of List: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 A<List<String>> nonNullA = box.get();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for X of B -> type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 B<List<@Nullable String>> nullableB = box.get();
               }
             }
@@ -1100,7 +1100,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
               }
               static void test(Foo<Void, Void> f) {
                 Foo<Integer, ArrayList<String>> fooNonNull_1 = f.nonNullTest();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for V of Foo -> type argument for E of ArrayList: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of ArrayList: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 Foo<Integer, ArrayList<@Nullable String>> fooNonNull_2 = f.nonNullTest();
                 // BUG: Diagnostic contains: incompatible nullability in type argument for K of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Integer where target requires @Nullable Integer
                 Foo<@Nullable Integer, ArrayList<String>> fooNonNull_3 = f.nonNullTest();
@@ -1144,7 +1144,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     Foo<Foo<Object>[]> f3 = Foo.test1Null(null);
                     Foo<Foo<@Nullable Object>[]> f4 = Foo.test1Null(null);
                     Foo<Foo<Object>[]> f5 = Foo.test1Nonnull(new Object());
-                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Foo -> component type -> type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
+                    // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                     Foo<Foo<@Nullable Object>[]> f6 = Foo.test1Nonnull(new Object());
                     // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                     Foo<Foo<Object>[]> f7 = Foo.test1Nonnull(null);
@@ -1156,7 +1156,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     Foo<Object>[] f11 = Foo.test2Null(null);
                     Foo<@Nullable Object>[] f12 = Foo.test2Null(null);
                     Foo<Object>[] f13 = Foo.test2Nonnull(new Object());
-                    // BUG: Diagnostic contains: incompatible nullability in component type -> type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
+                    // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                     Foo<@Nullable Object>[] f14 = Foo.test2Nonnull(new Object());
                     // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                     Foo<Object>[] f15 = Foo.test2Nonnull(null);
@@ -1180,7 +1180,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 static class Bar<T extends @Nullable Object> {}
                 abstract <U> Bar<U> make(Bar<U> other);
                 void test(Bar<Bar<String>> other) {
-                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Bar -> type argument for T of Bar: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                    // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Bar: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                     Bar<Bar<@Nullable String>> unused = make(other);
                 }
             }
@@ -1928,7 +1928,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 }
                 Foo<String> foo1 = make(new String[] { "hello", "world" });
                 Foo<@Nullable String> foo2 = make(new @Nullable String[] { "hello", null, "world" });
-                // BUG: Diagnostic contains: incompatible nullability in component type: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable String where target requires String
                 Foo<String> foo3 = make(new @Nullable String[] { "hello", null, "world" });
                 Foo<@Nullable String> foo4 = make(new String[] { "hello", "world" });
             }
@@ -2030,7 +2030,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 String s2 = f(arr, "hi");
                 // legal
                 s2.hashCode();
-                // BUG: Diagnostic contains: incompatible nullability in component type: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable String where target requires String
                 stringField = f(arr2, "hi");
               }
             }
@@ -2242,11 +2242,11 @@ public class GenericMethodTests extends NullAwayTestsBase {
             message ->
                 message.contains(
                     """
-                    incompatible nullability in type argument for T of Foo -> upper bound of wildcard: source has @Nullable Object where target requires Object
+                    incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable Object where target requires Object
                         source: Foo<capture of ?>
                                     ^^^^^^^^^^^^
                         target: Foo<?>
-                                    ^
+                                    ^ implicit upper bound: Object
                         note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
                     """))
         .addSourceLines(
@@ -2290,7 +2290,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
             message ->
                 message.contains(
                     """
-                    incompatible nullability in type argument for T of Foo -> upper bound of wildcard: source has @Nullable Object where target requires Object
+                    incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable Object where target requires Object
                         source: Foo<@Nullable capture of ?>
                                     ^^^^^^^^^^^^^^^^^^^^^^
                         target: Foo<? extends Object>
@@ -3346,9 +3346,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 return x;
               }
               void nullableQualifier(Outer<@Nullable String> o) {
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for O of Outer: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for O of Outer: source has @Nullable String where target requires String
                 id(o.new Inner(""));
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for O of Outer: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for O of Outer: source has @Nullable String where target requires String
                 id(o.new GInner<String>(""));
               }
               void nonNullQualifier(Outer<String> o) {

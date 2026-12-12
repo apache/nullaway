@@ -288,17 +288,17 @@ public class GenericsTests extends NullAwayTestsBase {
               static void param(Wrapper<String>.@Nullable Fn<String> p) {}
               static void positiveParam() {
                 Wrapper<@Nullable String>.Fn<String> x = null;
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for P of Wrapper: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for P of Wrapper: source has @Nullable String where target requires String
                 param(x);
               }
               static void positiveAssign() {
                 Wrapper<@Nullable String>.Fn<String> p1 = null;
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for P of Wrapper: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for P of Wrapper: source has @Nullable String where target requires String
                 Wrapper<String>.Fn<String> p2 = p1;
               }
               static Wrapper<String>.@Nullable Fn<String> positiveReturn() {
                 Wrapper<@Nullable String>.Fn<String> p1 = null;
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for P of Wrapper: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for P of Wrapper: source has @Nullable String where target requires String
                 return p1;
               }
               static void negativeParam() {
@@ -503,7 +503,7 @@ public class GenericsTests extends NullAwayTestsBase {
               static class SampleClass<E extends @Nullable Object> {}
               static class SampleClassMultipleArguments<E1 extends @Nullable Object, E2> {}
               static void testPositive() {
-                // BUG: Diagnostic contains: incompatible nullability in type argument for E1 of SampleClassMultipleArguments -> type argument for E of SampleClass -> type argument for E of SampleClass: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of SampleClass: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 SampleClassMultipleArguments<SampleClass<SampleClass<@Nullable String>>, String> t1 =
                     new SampleClassMultipleArguments<SampleClass<SampleClass<String>>, String>();
               }
@@ -656,7 +656,7 @@ public class GenericsTests extends NullAwayTestsBase {
               class C<P extends @Nullable Object> {}
               class A<T extends C<P>, P extends @Nullable Object> {}
               void testPositive() {
-                // BUG: Diagnostic contains: incompatible nullability in type argument for P of D -> type argument for P of C: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for P of C: source has @Nullable String where target requires String
                 D<C<String>> f1 = new B<C<@Nullable String>>();
                 // BUG: Diagnostic contains: incompatible nullability in type argument for P of A: source has @Nullable String where target requires String
                 A<C<String>, String> f2 = new A<C<String>, @Nullable String>();
@@ -1225,11 +1225,11 @@ public class GenericsTests extends NullAwayTestsBase {
               static void sampleMethod3(A<@Nullable String> a1) {
               }
               static void testPositive1(A<A<@Nullable String>> a1, A<String> a2) {
-                // BUG: Diagnostic contains: incompatible nullability in type argument for T of A -> type argument for T of A: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of A: source has @Nullable String where target requires String
                 A<String> a = sampleMethod1(a1, a2);
               }
               static void testPositive2(A<A<String>> a1, A<String> a2) {
-                // BUG: Diagnostic contains: incompatible nullability in type argument for T of A -> type argument for T of A: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of A: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 A<String> a = sampleMethod2(a1, a2);
               }
               static void testPositive3(A<String> a1) {
@@ -1310,7 +1310,7 @@ public class GenericsTests extends NullAwayTestsBase {
                  return new A<@Nullable String>();
               }
               static void testPositive(A<@Nullable String>[] arr) {
-                 // BUG: Diagnostic contains: incompatible nullability in component type -> type argument for T of A: source has @Nullable String where target requires String
+                 // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of A: source has @Nullable String where target requires String
                  A<@Nullable String> b = sampleMethodWithVarArgs(arr);
               }
               static void testNegative(A<String>[] arr) {
@@ -1391,9 +1391,9 @@ public class GenericsTests extends NullAwayTestsBase {
             class Test {
               static class A<T extends @Nullable Object> { }
               static void testPositive() {
-                // BUG: Diagnostic contains: incompatible nullability in type argument for T of A -> component type -> type argument for T of A: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of A: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 A<A<@Nullable String>[]> var1 = new A<A<String>[]>();
-                // BUG: Diagnostic contains: incompatible nullability in type argument for T of A -> component type -> type argument for T of A: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of A: source has @Nullable String where target requires String
                 A<A<String>[]> var2 = new A<A<@Nullable String>[]>();
               }
               static void testNegative() {
@@ -1416,7 +1416,7 @@ public class GenericsTests extends NullAwayTestsBase {
             class Test {
               static class A<T extends @Nullable Object> { }
               static void testPositive() {
-                // BUG: Diagnostic contains: incompatible nullability in type argument for T of A -> component type -> type argument for T of A: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of A: source has @Nullable String where target requires String
                 A<A<String>[]> var2 = new A<A<@Nullable String>[]>();
               }
             }
@@ -1793,7 +1793,7 @@ public class GenericsTests extends NullAwayTestsBase {
               void test() {
                 C<@Nullable String> c1 = new C<>();
                 A<@Nullable String>.B<@Nullable String> ok1 = c1.new D<@Nullable String>();
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for X of A: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for X of A: source has @Nullable String where target requires String
                 A<String>.B<@Nullable String> bad = c1.new D<@Nullable String>();
                 C<String> c2 = new C<>();
                 A<String>.B<@Nullable String> ok2 = c2.new D<@Nullable String>();
@@ -2057,28 +2057,28 @@ public class GenericsTests extends NullAwayTestsBase {
                 Outer<@Nullable String>.Inner result = input;
               }
               void staticSubclassWithNullableOuterMismatches(NullableInner input) {
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for T of Outer: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Outer: source has @Nullable String where target requires String
                 Outer<String>.Inner result = input;
               }
               void staticSubclassWithNonNullOuterMatches(NonNullInner input) {
                 Outer<String>.Inner result = input;
               }
               void staticSubclassWithNonNullOuterMismatches(NonNullInner input) {
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for T of Outer: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Outer: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 Outer<@Nullable String>.Inner result = input;
               }
               void unrelatedEnclosingTypeMatches(Unrelated<String>.Derived input) {
                 Outer<@Nullable String>.Inner result = input;
               }
               void unrelatedEnclosingTypeMismatches(Unrelated<String>.Derived input) {
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for T of Outer: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Outer: source has @Nullable String where target requires String
                 Outer<String>.Inner result = input;
               }
               void lexicalOuterMismatchDoesNotRejectMatchingSupertype(Cross<String>.Derived input) {
                 Outer<@Nullable String>.Inner result = input;
               }
               void lexicalOuterMatchDoesNotAcceptMismatchingSupertype(Cross<String>.Derived input) {
-                // BUG: Diagnostic contains: incompatible nullability in enclosing type -> type argument for T of Outer: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Outer: source has @Nullable String where target requires String
                 Outer<String>.Inner result = input;
               }
             }
@@ -3146,7 +3146,7 @@ public class GenericsTests extends NullAwayTestsBase {
                     takesArray(f);
                 }
                 void testPositiveArray(Function<V, V>[] f) {
-                    // BUG: Diagnostic contains: incompatible nullability in component type -> type argument for T of Function and 1 other differing position: a non-wildcard type argument must have the same nullability in source and target; source has V where target requires @Nullable V
+                    // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Function and 1 other differing position: a non-wildcard type argument must have the same nullability in source and target; source has V where target requires @Nullable V
                     takesArray(f);
                 }
             }

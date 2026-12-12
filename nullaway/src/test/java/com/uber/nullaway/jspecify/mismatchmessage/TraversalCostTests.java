@@ -63,7 +63,7 @@ public class TraversalCostTests extends MismatchMessageTestBase {
   public void aSharedBoundBesideANestedMismatchIsWalkedOnce() {
     assertMessage(
         """
-        incompatible nullability in type argument for E of List -> type argument for B of Box: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for B of Box: source has @Nullable String where target requires String
             source: List<Box<L24<?>, @Nullable String>>
                                      ^^^^^^^^^^^^^^^^
             target: List<Box<L24<?>, String>>
