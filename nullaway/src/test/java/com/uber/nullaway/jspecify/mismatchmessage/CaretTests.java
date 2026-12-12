@@ -703,6 +703,57 @@ public class CaretTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void widthVariantsKeepTheCaretUnderTheWildcard() {
+    makeHelper()
+        .expectErrorMessage(
+            "WIDE",
+            message -> message.contains("source: Ａ<?>\n               ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "CURRENCY",
+            message -> message.contains("source: ￥<?>\n               ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "NARROW",
+            message -> message.contains("source: ｱ<?>\n              ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "KANA",
+            message -> message.contains("source: ア<?>\n               ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "LATIN",
+            message -> message.contains("source: É<?>\n              ^ implicit upper bound:"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            static class Ａ<T extends @Nullable Object> {}
+            static class ￥<T extends @Nullable Object> {}
+            static class ｱ<T extends @Nullable Object> {}
+            static class ア<T extends @Nullable Object> {}
+            static class É<T extends @Nullable Object> {}
+            void fullwidth(Ａ<?> source) {
+              // BUG: Diagnostic matches: WIDE
+              Ａ<? extends Object> target = source;
+            }
+            void currency(￥<?> source) {
+              // BUG: Diagnostic matches: CURRENCY
+              ￥<? extends Object> target = source;
+            }
+            void halfwidth(ｱ<?> source) {
+              // BUG: Diagnostic matches: NARROW
+              ｱ<? extends Object> target = source;
+            }
+            void katakana(ア<?> source) {
+              // BUG: Diagnostic matches: KANA
+              ア<? extends Object> target = source;
+            }
+            void narrow(É<?> source) {
+              // BUG: Diagnostic matches: LATIN
+              É<? extends Object> target = source;
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
   public void caretsUseDisplayColumnsForWideAndSupplementaryIdentifiers() {
     makeHelper()
         .expectErrorMessage(

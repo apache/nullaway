@@ -537,13 +537,17 @@ final class NullabilityMismatchMessage {
     if (codePoint < 128) {
       return 1;
     }
+    if (Character.UnicodeBlock.HALFWIDTH_AND_FULLWIDTH_FORMS.equals(
+        Character.UnicodeBlock.of(codePoint))) {
+      return codePoint <= 0xff60 || (codePoint >= 0xffe0 && codePoint <= 0xffe6) ? 2 : 1;
+    }
     return switch (Character.getType(codePoint)) {
       case Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK ->
           0;
       default ->
           switch (Character.UnicodeScript.of(codePoint)) {
             case HAN, HANGUL, HIRAGANA, KATAKANA, BOPOMOFO -> 2;
-            default -> codePoint >= 0xff01 && codePoint <= 0xff60 ? 2 : 1;
+            default -> 1;
           };
     };
   }
