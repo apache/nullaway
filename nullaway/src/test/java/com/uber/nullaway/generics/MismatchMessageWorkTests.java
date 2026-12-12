@@ -8,6 +8,7 @@ import com.uber.nullaway.NullAway;
 import java.lang.management.ManagementFactory;
 import java.lang.ref.Reference;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
@@ -37,9 +38,10 @@ public class MismatchMessageWorkTests {
                       "-XepOpt:NullAway:ExcludedClassAnnotations=Test.Excluded")))
           .addSourceLines(
               "Test.java",
-              """
+"""
               import java.util.Collection;
-              import java.util.List;
+              import java.util.IdentityHashMap;
+import java.util.List;
               import org.jspecify.annotations.NullMarked;
               @NullMarked
               class Test {
@@ -175,5 +177,115 @@ public class MismatchMessageWorkTests {
       Reference.reachabilityFence(measuredPath);
       measuredPath = TypePath.root();
     }
+  }
+
+  @Test
+  public void repeatedTypesBuildOneKeyPerJavacObject() {
+    var shapes = new IdentityHashMap<com.sun.tools.javac.code.Type, Integer>();
+    CheckIdenticalNullabilityVisitor.shapeListener = type -> shapes.merge(type, 1, Integer::sum);
+    try {
+      compileMismatch(
+          """
+          interface Pair<A, B> {}
+          interface Box<T> {}
+          interface W<E extends @Nullable Object> {}
+          static <X> void take(Box<? extends Pair<? extends X, ? extends X>> value) {}
+          void test(Box<Pair<W<List<String>>, W<@Nullable List<String>>>> source) {
+            // BUG: Diagnostic contains: incompatible nullability
+            Test.<W<? extends List<String>>>take(source);
+          }
+          """);
+    } finally {
+      CheckIdenticalNullabilityVisitor.shapeListener = null;
+    }
+    assertWithMessage("key constructions per javac type")
+        .that(shapes.values())
+        .containsExactlyElementsIn(java.util.Collections.nCopies(shapes.size(), 1));
+    assertWithMessage("types keyed during the diagnostic").that(shapes).isNotEmpty();
+  }
+
+  @Test
+  public void failingConcretePairsAreComparedOncePerLevel() {
+    assertSharedPairWork(
+        "P<X, X>",
+        """
+        void assignment(L8<@Nullable String, ?> value) {
+          // BUG: Diagnostic contains: incompatible nullability
+          L8<String, ?> result = value;
+        }
+        """);
+  }
+
+  @Test
+  public void repeatedArrayComponentsAreComparedOncePerLevel() {
+    assertSharedPairWork(
+        "P<X[], X[]>",
+        """
+        L8<String, ?> returned(L8<@Nullable String, ?> value) {
+          // BUG: Diagnostic contains: incompatible nullability
+          return value;
+        }
+        """);
+  }
+
+  @Test
+  public void compatibleConcretePairsBesideAMismatchAreComparedOncePerLevel() {
+    assertSharedPairWork(
+        "P<X, X>",
+        """
+        void take(P<String, L8<String, ?>> target) {}
+        void argument(P<@Nullable String, L8<String, ?>> value) {
+          // BUG: Diagnostic contains: incompatible nullability
+          take(value);
+        }
+        """);
+  }
+
+  /** Counts descents into the eight different instantiations of P in the implicit bounds. */
+  private void assertSharedPairWork(String pair, String members) {
+    StringBuilder source =
+        new StringBuilder(
+            """
+        interface P<A extends @Nullable Object, B extends @Nullable Object> {}
+        interface L0<X extends @Nullable Object, T> {}
+        """);
+    for (int i = 1; i <= 8; i++) {
+      source.append(
+          "interface L%d<X extends @Nullable Object, T extends L%d<%s, ?>> {}%n"
+              .formatted(i, i - 1, pair));
+    }
+    AtomicInteger pairs = new AtomicInteger();
+    CheckIdenticalNullabilityVisitor.concreteListener =
+        type -> {
+          if (type.tsym.getSimpleName().contentEquals("P")) {
+            pairs.incrementAndGet();
+          }
+        };
+    try {
+      compileMismatch(source.append(members).toString());
+    } finally {
+      CheckIdenticalNullabilityVisitor.concreteListener = null;
+    }
+    assertWithMessage("comparisons of %s in eight shared bounds", pair)
+        .that(pairs.get())
+        .isEqualTo(8);
+  }
+
+  /** Compiles a generic conversion while the test measures diagnostic work. */
+  private void compileMismatch(String members) {
+    CompilationTestHelper.newInstance(NullAway.class, getClass())
+        .setArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.*;
+            import org.jspecify.annotations.*;
+            @NullMarked class Test {
+            %s}
+            """
+                .formatted(members))
+        .doTest();
   }
 }

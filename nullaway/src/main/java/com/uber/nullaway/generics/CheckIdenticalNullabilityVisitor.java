@@ -2,6 +2,7 @@ package com.uber.nullaway.generics;
 
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Equivalence;
 import com.google.errorprone.VisitorState;
 import com.sun.tools.javac.code.BoundKind;
@@ -17,6 +18,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import javax.lang.model.type.NullType;
 import javax.lang.model.type.TypeKind;
 import org.jspecify.annotations.Nullable;
@@ -33,6 +35,9 @@ import org.jspecify.annotations.Nullable;
  * name each position the check rejects. Its result is the same as without one.
  */
 public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<Boolean, Type> {
+  @VisibleForTesting static volatile @Nullable Consumer<Type> shapeListener;
+  @VisibleForTesting static volatile @Nullable Consumer<Type> concreteListener;
+
   private final VisitorState state;
   private final GenericsChecks genericsChecks;
   private final Config config;
@@ -101,6 +106,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * separate captures stay distinct. Intersections and other types use object identity.
    */
   private final class RecordingTypeKeys {
+    private final Map<ConcretePair, CompletedComparison> completed = new HashMap<>();
     private final IdentityHashMap<Type, Object> byIdentity = new IdentityHashMap<>();
     private final Map<Object, Object> keys = new HashMap<>();
 
@@ -120,6 +126,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
 
     /** Returns the components of a recording key, or the type identity for other types. */
     private Object shape(Type type) {
+      var listener = shapeListener;
+      if (listener != null) {
+        listener.accept(type);
+      }
       if (type instanceof Type.ClassType classType && !classType.isIntersection()) {
         return new ClassTypeKey(
             parameterizationKey(classType), classType.isRaw(), annotations(classType));
@@ -150,6 +160,11 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     }
   }
 
+  private record ConcretePair(Object lhs, Object rhs) {}
+
+  private record CompletedComparison(
+      boolean result, NullabilityMismatches.SharedComparison trace) {}
+
   private final @Nullable RecordingTypeKeys recordingTypeKeys;
 
   /** Keys each part of the class parameterization in the current comparison mode. */
@@ -175,7 +190,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * in the type, e.g., if we have {@code Pair<T extends @Nullable Object, U extends T>}.
    */
   private record ContainmentKey(
-      Equivalence.Wrapper<Type.WildcardType> lhsWildcard,
+      Object lhsWildcard,
       Object rhsArgument,
       int argumentIndex,
       ParameterizationKey lhsParameterization,
@@ -487,7 +502,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
             rhsTypeArgument,
             rhsUpperBound,
             new ContainmentKey(
-                Equivalence.identity().wrap(lhsWildcard),
+                typeKey(lhsWildcard),
                 typeKey(rhsTypeArgument),
                 argumentIndex,
                 castToNonNull(lhsParameterization),
@@ -517,7 +532,29 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       reject(NullabilityMismatches.Relation.SAME, lhsType, rhsType);
       return false;
     }
-    return lhsType.accept(this, rhsType);
+    if (mismatches == null) {
+      return lhsType.accept(this, rhsType);
+    }
+    ConcretePair pair = new ConcretePair(typeKey(lhsType), typeKey(rhsType));
+    var completed = castToNonNull(recordingTypeKeys).completed;
+    CompletedComparison previous = completed.get(pair);
+    if (previous != null) {
+      mismatches.reuse(previous.trace());
+      return previous.result();
+    }
+    var listener = concreteListener;
+    if (listener != null) {
+      listener.accept(lhsType);
+    }
+    var trace = new NullabilityMismatches.SharedComparison();
+    var saved = mismatches.begin(trace);
+    try {
+      boolean result = lhsType.accept(this, rhsType);
+      completed.put(pair, new CompletedComparison(result, trace));
+      return result;
+    } finally {
+      mismatches.restore(saved);
+    }
   }
 
   /**

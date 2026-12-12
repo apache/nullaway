@@ -303,4 +303,109 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
         }
         """);
   }
+
+  @Test
+  public void explicitAndSubstitutedWildcardsIdentifyOneHiddenPosition() {
+    String message =
+        """
+        incompatible nullability in nested wildcard upper bound for X of W: source has @Nullable Object where target requires Object
+            source: Box<W<? extends Object>, W<? extends Object>, Dup<W<?>>>
+                                                                        ^ implicit upper bound: @Nullable Object (from X of W)
+            target: Box<W<? extends Object>, W<? extends Object>, ?>
+                                                                  ^ implicit upper bound: Pair<W<? extends Object>, W<? extends Object>>
+            path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for X of W -> upper bound of wildcard
+        """;
+    assertMessages(
+        Map.of("SUBSTITUTED", message, "WRITTEN", message, "ASSIGNMENT", message),
+        """
+        interface W<X extends @Nullable Object> {}
+        interface Pair<A, B> {}
+        interface Dup<X> extends Pair<X, X> {}
+        interface Box<X, Y, T extends Pair<X, Y>> {}
+        static <Z> void take(Box<Z, Z, ?> target) {}
+        static void written(Box<W<? extends Object>, W<? extends Object>, ?> target) {}
+        void substituted(Box<W<? extends Object>, W<? extends Object>, Dup<W<?>>> source) {
+          // BUG: Diagnostic matches: SUBSTITUTED
+          Test.<W<? extends Object>>take(source);
+        }
+        void explicit(Box<W<? extends Object>, W<? extends Object>, Dup<W<?>>> source) {
+          // BUG: Diagnostic matches: WRITTEN
+          written(source);
+        }
+        void assignment(Box<W<? extends Object>, W<? extends Object>, Dup<W<?>>> source) {
+          // BUG: Diagnostic matches: ASSIGNMENT
+          Box<W<? extends Object>, W<? extends Object>, ?> target = source;
+        }
+        """);
+  }
+
+  @Test
+  public void nestedWildcardConstraintsSeparateOtherwiseIdenticalArguments() {
+    assertMessages(
+        Map.of(
+            "SECOND",
+                """
+        incompatible nullability in nested wildcard upper bound for E of W: source has @Nullable String where target requires String
+            source: Box<Pair<W<? extends String>, W<? extends @Nullable String>>>
+                                                              ^^^^^^^^^^^^^^^^
+            target: Box<? extends Pair<? extends W<? extends String>, ? extends W<? extends String>>>
+                                                                                            ^^^^^^
+        """,
+            "FIRST",
+                """
+        incompatible nullability in nested wildcard upper bound for E of W: source has @Nullable String where target requires String
+            source: Box<Pair<W<? extends @Nullable String>, W<? extends String>>>
+                                         ^^^^^^^^^^^^^^^^
+            target: Box<? extends Pair<? extends W<? extends String>, ? extends W<? extends String>>>
+                                                             ^^^^^^
+        """),
+        """
+        interface Pair<A, B> {}
+        interface Box<T> {}
+        interface W<E extends @Nullable Object> {}
+        static <X> void take(Box<? extends Pair<? extends X, ? extends X>> value) {}
+        void nullableSecond(Box<Pair<W<? extends String>, W<? extends @Nullable String>>> source) {
+          // BUG: Diagnostic matches: SECOND
+          Test.<W<? extends String>>take(source);
+        }
+        void nullableFirst(Box<Pair<W<? extends @Nullable String>, W<? extends String>>> source) {
+          // BUG: Diagnostic matches: FIRST
+          Test.<W<? extends String>>take(source);
+        }
+        """);
+  }
+
+  @Test
+  public void concreteLowerBoundComparisonsKeepBothReasons() {
+    makeHelper()
+        .expectErrorMessage(
+            "BOTH",
+            diagnostic -> {
+              com.google.common.truth.Truth.assertThat(diagnostic)
+                  .contains("and 1 other differing position:");
+              com.google.common.truth.Truth.assertThat(
+                      diagnostic
+                          .lines()
+                          .filter(
+                              line ->
+                                  line.contains(
+                                      "reason: the target's ? super bound List<?> must be a subtype of List<? extends Object>."))
+                          .count())
+                  .isEqualTo(2);
+              return true;
+            })
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+        interface Pair<A, B> {}
+        interface Box<T> {}
+        static <X> void take(Box<? extends Pair<? extends X, ? extends X>> b) {}
+        void concrete(Box<Pair<List<List<? extends Object>>, List<List<? extends Object>>>> value) {
+          // BUG: Diagnostic matches: BOTH
+          Test.<List<? super List<?>>>take(value);
+        }
+        """))
+        .doTest();
+  }
 }

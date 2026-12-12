@@ -110,7 +110,7 @@ public class TraversalCostTests extends MismatchMessageTestBase {
   public void aRejectedComparisonReachedAlongManyPathsIsWalkedOnce() {
     assertMessage(
         """
-        incompatible nullability in type argument for X of L24 and 94 other differing positions: source has @Nullable String where target requires String
+        incompatible nullability in type argument for X of L24 and 24 other differing positions: source has @Nullable String where target requires String
             source: L24<@Nullable String, ?>
                         ^^^^^^^^^^^^^^^^  ^
                         1                 2,3,4,5
@@ -143,7 +143,7 @@ public class TraversalCostTests extends MismatchMessageTestBase {
                target: String
                note: the unbounded wildcard ? in L24<@Nullable String, ?> has the upper bound of type parameter T of L24, which is P<L23<@Nullable String, ?>, L23<@Nullable String, ?>> (JLS 5.1.10)
          \s
-            and 90 more differing positions, not listed
+            and 20 more differing positions, not listed
         """,
         """
         interface P<A extends @Nullable Object, B> {}
@@ -182,15 +182,15 @@ public class TraversalCostTests extends MismatchMessageTestBase {
   @Test(timeout = 30_000)
   public void equivalentTypesRebuiltBySubstitutionShareAComparison() {
     for (int depth : new int[] {4, 20}) {
-      assertRebuiltTypeArgumentSharesAComparison(depth, "List<X>", 4 * depth - 1);
-      assertRebuiltTypeArgumentSharesAComparison(depth, "List<X>[]", 4 * depth - 1);
+      assertRebuiltTypeArgumentSharesAComparison(depth, "List<X>", 2);
+      assertRebuiltTypeArgumentSharesAComparison(depth, "List<X>[]", 2);
     }
   }
 
   @Test(timeout = 30_000)
   public void equivalentTypesRebuiltWithNestedWildcardsShareAComparison() {
-    assertRebuiltTypeArgumentSharesAComparison(4, "List<? extends X>", 3);
-    assertRebuiltTypeArgumentSharesAComparison(20, "List<? extends X>", 3);
+    assertRebuiltTypeArgumentSharesAComparison(4, "List<? extends X>", 2);
+    assertRebuiltTypeArgumentSharesAComparison(20, "List<? extends X>", 2);
   }
 
   @Test(timeout = 30_000)
@@ -204,7 +204,7 @@ public class TraversalCostTests extends MismatchMessageTestBase {
   public void annotatedCopiesOfACaptureShareAComparisonAfterSubstitution() {
     for (int depth : new int[] {4, 20}) {
       assertMismatchCount(
-          4 * depth - 1,
+          depth + 1,
           repeatedVariableBounds(depth, "@NonNull X")
               + """
               interface Source<X extends @Nullable Object> { L%d<X, @Nullable String, ?> asL(); }
@@ -220,7 +220,7 @@ public class TraversalCostTests extends MismatchMessageTestBase {
   /** Checks the hidden mismatch count when each bound reuses a use of the method type variable. */
   private void assertTypeVariableUsesShareAComparison(int depth, String argument) {
     assertMismatchCount(
-        4 * depth - 1,
+        depth + 1,
         repeatedVariableBounds(depth, argument)
             + """
             <X extends @Nullable Object> void test(L%d<X, @Nullable String, ?> source) {
@@ -305,7 +305,7 @@ public class TraversalCostTests extends MismatchMessageTestBase {
           }
           """
               .formatted(depth, depth));
-      assertMismatchCount(2, members.toString());
+      assertMismatchCount(1, members.toString());
     }
   }
 
@@ -313,7 +313,7 @@ public class TraversalCostTests extends MismatchMessageTestBase {
   public void aSharedBoundCanBeProjectedIntoASupertypeViewWithoutAWrittenCaret() {
     int depth = 20;
     assertMismatchCount(
-        4 * depth - 1,
+        depth + 1,
         """
         interface P<A, B> {}
         interface Box<T> {}
@@ -351,6 +351,12 @@ public class TraversalCostTests extends MismatchMessageTestBase {
         diagnostic -> {
           String firstLine = diagnostic.lines().findFirst().orElseThrow();
           int others = positions - 1;
+          if (others == 0) {
+            assertWithMessage("diagnostic for:\n%s", members)
+                .that(firstLine)
+                .contains("of L0: source has @Nullable String where target requires Object");
+            return true;
+          }
           assertWithMessage("diagnostic for:\n%s", members)
               .that(firstLine)
               .contains(
