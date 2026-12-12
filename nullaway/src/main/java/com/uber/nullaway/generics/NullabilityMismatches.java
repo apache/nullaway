@@ -801,24 +801,6 @@ final class NullabilityMismatches {
       return holder == null ? node : holder;
     }
 
-    /** Starts following the actual argument when the declaration reaches a variable. */
-    static SymbolicSource at(
-        Type node,
-        @Nullable Type holder,
-        @Nullable Object enclosing,
-        Type actual,
-        Map<Symbol.TypeSymbol, Type> suppliers) {
-      if (node instanceof Type.TypeVar) {
-        return new SymbolicSource(
-            suppliers.getOrDefault(node.tsym, node),
-            holder,
-            enclosing,
-            Track.located(actual, TypePath.root()),
-            suppliers);
-      }
-      return new SymbolicSource(node, holder, enclosing, null, suppliers);
-    }
-
     /** Keeps the variable while following a step or a class view within its value. */
     SymbolicSource inArgument(Track value) {
       return new SymbolicSource(node, null, enclosing, value, suppliers);
@@ -832,16 +814,48 @@ final class NullabilityMismatches {
     }
   }
 
+  /**
+   * Follows the argument that a supertype declaration supplies for a variable in the bound. The
+   * variable's own slot identifies concrete positions until the declaration reaches a forwarded
+   * parameter, which may lie inside the argument.
+   */
+  private SymbolicSource symbolicAt(
+      Type node,
+      @Nullable Type holder,
+      @Nullable Object enclosing,
+      Type actual,
+      Map<Symbol.TypeSymbol, Type> suppliers) {
+    if (!(node instanceof Type.TypeVar)) {
+      return new SymbolicSource(node, holder, enclosing, null, suppliers);
+    }
+    Type declared = suppliers.get(node.tsym);
+    Track argument = Track.located(declared == null ? actual : declared, TypePath.root());
+    return resolveSupplier(node, enclosing, argument, actual, suppliers);
+  }
+
+  /** Continues from the actual value once a declared argument reaches a forwarded variable. */
+  private SymbolicSource resolveSupplier(
+      Type node,
+      @Nullable Object enclosing,
+      Track argument,
+      Type actual,
+      Map<Symbol.TypeSymbol, Type> suppliers) {
+    if (argument.node() instanceof Type.TypeVar variable
+        && suppliers.containsKey(node.tsym)
+        && forwardsArgument(variable)) {
+      return new SymbolicSource(
+          variable, null, enclosing, Track.located(actual, TypePath.root()), Map.of());
+    }
+    return new SymbolicSource(node, null, enclosing, argument, suppliers);
+  }
+
   /** A nullness annotation on a variable supplies its own position in the declaration. */
   private boolean forwardsArgument(Type.TypeVar variable) {
     return !(variable instanceof Type.CapturedType)
         && !GenericsUtils.hasNullnessAnnotation(variable, config);
   }
 
-  /**
-   * Renames variables in a bound through the declaration that supplied its wildcard. A concrete
-   * argument belongs to its own slot even when another slot has the same type.
-   */
+  /** Indexes the declared arguments once for all wildcard bounds in this supertype view. */
   private Map<Symbol.TypeSymbol, Type> indexProjectedVariables(Type projection) {
     var listener = projectionListener;
     if (listener != null) {
@@ -850,10 +864,7 @@ final class NullabilityMismatches {
     Map<Symbol.TypeSymbol, Type> suppliers = new HashMap<>();
     Iterator<Type> arguments = projection.getTypeArguments().iterator();
     for (Type formal : projection.tsym.type.getTypeArguments()) {
-      Type argument = arguments.next();
-      if (argument instanceof Type.TypeVar variable && forwardsArgument(variable)) {
-        suppliers.put(formal.tsym, argument);
-      }
+      suppliers.put(formal.tsym, arguments.next());
     }
     return suppliers;
   }
@@ -876,18 +887,23 @@ final class NullabilityMismatches {
       if (current != null && current.position() instanceof ArgumentPosition position) {
         enclosing = argumentPositions.computeIfAbsent(position, unused -> new Object());
       }
-      return SymbolicSource.at(bound, null, enclosing, step.child(), suppliers);
+      return symbolicAt(bound, null, enclosing, step.child(), suppliers);
     }
     if (current == null) {
       return null;
     }
     if (current.argument() != null) {
-      return current.inArgument(follow(current.argument(), step));
+      return resolveSupplier(
+          current.node(),
+          enclosing,
+          follow(current.argument(), step),
+          step.child(),
+          current.suppliers());
     }
     Type child = TypePath.childAt(current.node(), step.kind(), step.index());
     return child == null
         ? null
-        : SymbolicSource.at(
+        : symbolicAt(
             child,
             child instanceof Type.WildcardType ? current.node() : null,
             enclosing,

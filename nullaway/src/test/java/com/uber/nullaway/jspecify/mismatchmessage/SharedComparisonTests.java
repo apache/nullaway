@@ -838,7 +838,17 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
     String visible = "type argument for V of Direct -> upper bound of wildcard -> ";
     String implicit = "type argument for W of Direct -> upper bound of wildcard -> ";
     String first = hidden + "A" + element;
+    String cell =
+        "type argument for T of Nested -> upper bound of wildcard -> type argument for A of Pair -> ";
     makeHelper()
+        .expectErrorMessage(
+            "CELL",
+            paths(
+                "type argument for X of Nested",
+                "type argument for Y of Nested",
+                cell + "type argument for E of Cell",
+                cell
+                    + "type argument for F of Cell -> upper bound of wildcard -> type argument for E of List"))
         .expectErrorMessage(
             "NESTED",
             paths(visible + x, visible + y, visible + first, implicit + x, implicit + first))
@@ -858,6 +868,15 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
                 T extends Pair<List<K>, List<V>>> extends Box<K, V, T> {}
             interface Fixed<T extends Pair<List<@Nullable String>, List<@Nullable String>>>
                 extends Box<@Nullable String, @Nullable String, T> {}
+            interface Cell<E extends @Nullable Object, F extends List<E>> {}
+            interface Nested<X extends @Nullable Object, Y extends @Nullable Object,
+                T extends Pair<Cell<X, ?>, Cell<Y, ?>>> {}
+            interface Cells<K extends @Nullable Object, T extends Pair<Cell<K, ?>, Cell<K, ?>>>
+                extends Nested<K, K, T> {}
+            void cells(Cells<@Nullable String, ?> s) {
+              // BUG: Diagnostic matches: CELL
+              Nested<String, String, ?> t = s;
+            }
             interface Direct<V, W extends V> {}
             void nested(Direct<Sub<@Nullable String, ?>, ?> s) {
               // BUG: Diagnostic matches: NESTED
@@ -882,6 +901,45 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             void fixed(Fixed<?> s) {
               // BUG: Diagnostic matches: SEPARATE
               Box<String, String, ?> t = s;
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
+  public void projectedArgumentsKeepTheirVariablesInsideWrappers() {
+    String element = " -> type argument for E of List";
+    String x = "type argument for X of Box" + element;
+    String y = "type argument for Y of Box" + element;
+    String hidden = "type argument for T of Box -> upper bound of wildcard -> type argument for ";
+    String a = hidden + "A of Pair" + element;
+    String b = hidden + "B of Pair" + element;
+    makeHelper()
+        .expectErrorMessage("SHARED", paths(x, y, a))
+        .expectErrorMessage("SEPARATE", paths(x, y, a, b))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Pair<A, B> {}
+            interface Box<X, Y, T extends Pair<X, Y>> {}
+            interface Sub<K extends @Nullable Object, T extends Pair<List<K>, List<K>>>
+                extends Box<List<K>, List<K>, T> {}
+            interface Separate<K extends @Nullable Object, V extends @Nullable Object,
+                T extends Pair<List<K>, List<V>>> extends Box<List<K>, List<V>, T> {}
+            interface Fixed<T extends Pair<List<@Nullable String>, List<@Nullable String>>>
+                extends Box<List<@Nullable String>, List<@Nullable String>, T> {}
+            void shared(Sub<@Nullable String, ?> s) {
+              // BUG: Diagnostic matches: SHARED
+              Box<List<String>, List<String>, ?> t = s;
+            }
+            void independent(Separate<@Nullable String, @Nullable String, ?> s) {
+              // BUG: Diagnostic matches: SEPARATE
+              Box<List<String>, List<String>, ?> t = s;
+            }
+            void fixed(Fixed<?> s) {
+              // BUG: Diagnostic matches: SEPARATE
+              Box<List<String>, List<String>, ?> t = s;
             }
             """))
         .doTest();
