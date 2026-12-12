@@ -243,7 +243,7 @@ final class NullabilityMismatches {
     }
   }
 
-  /** A completed wildcard comparison that may occur at several paths. */
+  /** A completed comparison that may occur at several paths. */
   static final class SharedComparison extends Scope {
     private @Nullable Set<Projection> placements;
 
@@ -773,11 +773,11 @@ final class NullabilityMismatches {
 
   /**
    * Follows {@code step} in the supertype the written class of {@code track} declares. Where the
-   * step reaches one of the class's own type variables, written without an annotation, the view
-   * holds the written type argument for it, and the track is located there. A type variable written
-   * with an annotation, as in {@code Base<List<@Nullable T>>}, keeps the track in the declared
-   * supertype, since the annotation is not written at the argument; a step below it, or a class
-   * comparison at it ({@link #viewedAs}), goes on from the written type argument.
+   * step reaches one of the class's own type variables without a nullness annotation, the track
+   * moves to the written type argument. A nullness annotation on the variable, as in {@code
+   * Base<List<@Nullable T>>}, keeps the track in the declared supertype because that is where the
+   * annotation appears. A step below the variable or a class comparison at it ({@link #viewedAs})
+   * goes on from the written type argument.
    */
   private Track followDeclared(Track track, ComparisonStep step) {
     Track argument = writtenArgumentAt(track);
