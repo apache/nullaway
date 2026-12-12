@@ -532,27 +532,29 @@ final class NullabilityMismatchMessage {
     if (codePoint < 128) {
       return 1;
     }
-    if (Character.UnicodeBlock.HALFWIDTH_AND_FULLWIDTH_FORMS.equals(
-        Character.UnicodeBlock.of(codePoint))) {
-      return codePoint <= 0xff60 || (codePoint >= 0xffe0 && codePoint <= 0xffe6) ? 2 : 1;
+    int kind = Character.getType(codePoint);
+    if (kind == Character.NON_SPACING_MARK
+        || kind == Character.ENCLOSING_MARK
+        || kind == Character.COMBINING_SPACING_MARK) {
+      return 0;
     }
-    return switch (Character.getType(codePoint)) {
-      case Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK ->
-          0;
-      default ->
-          switch (Character.UnicodeScript.of(codePoint)) {
-            case HAN, HANGUL, HIRAGANA, KATAKANA, BOPOMOFO, YI -> 2;
-            // Japanese iteration and prolonged sound marks can belong to several scripts.
-            case COMMON -> {
-              var block = Character.UnicodeBlock.of(codePoint);
-              yield Character.UnicodeBlock.CJK_SYMBOLS_AND_PUNCTUATION.equals(block)
-                      || Character.UnicodeBlock.KATAKANA.equals(block)
-                  ? 2
-                  : 1;
-            }
-            default -> 1;
-          };
-    };
+    // Only the leading jamo contributes to a decomposed Hangul syllable.
+    if (codePoint >= 0x1100 && codePoint <= 0x11ff) {
+      return codePoint < 0x1160 ? 2 : 0;
+    }
+    // Common wide ranges in Java identifiers. Leave halfwidth forms at one cell.
+    return (codePoint >= 0x2e80 && codePoint <= 0xa4cf)
+            || (codePoint >= 0xa960 && codePoint <= 0xa97f)
+            || (codePoint >= 0xac00 && codePoint <= 0xd7a3)
+            || (codePoint >= 0xf900 && codePoint <= 0xfaff)
+            || (codePoint >= 0xfe30 && codePoint <= 0xfe6f)
+            || (codePoint >= 0xff01 && codePoint <= 0xff60)
+            || (codePoint >= 0xffe0 && codePoint <= 0xffe6)
+            || (codePoint >= 0x16fe0 && codePoint <= 0x18dff)
+            || (codePoint >= 0x1aff0 && codePoint <= 0x1b2ff)
+            || (codePoint >= 0x20000 && codePoint <= 0x3fffd)
+        ? 2
+        : 1;
   }
 
   /**

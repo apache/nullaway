@@ -703,6 +703,63 @@ public class CaretTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void hangulSyllablesAndWidePunctuationUseTerminalColumns() {
+    makeHelper()
+        .expectErrorMessage(
+            "COMPOSED",
+            message -> message.contains("source: 가<?>\n               ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "DECOMPOSED",
+            message ->
+                message.contains("source: 가<?>\n               ^ implicit upper bound:")
+                    && message.contains(
+                        "target: 가<? extends Object>\n                         ^^^^^^"))
+        .expectErrorMessage(
+            "JAMO",
+            message ->
+                message.contains("source: A\u1160\u11ff<?>\n              ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "PREFIX",
+            message ->
+                message.contains("source: ︳﹍﹩<?>\n                   ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "MARKED",
+            message ->
+                message.contains(
+                    "source: List<@Nullable ︳﹍﹩<String>>\n                 ^^^^^^^^^^^^^^^^^^^^^^^^\n"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface 가<T extends @Nullable Object> {}
+            interface 가<T extends @Nullable Object> {}
+            interface A\u1160\u11ff<T extends @Nullable Object> {}
+            interface ︳﹍﹩<T extends @Nullable Object> {}
+            void composed(가<?> source) {
+              // BUG: Diagnostic matches: COMPOSED
+              가<? extends Object> target = source;
+            }
+            void decomposed(가<?> source) {
+              // BUG: Diagnostic matches: DECOMPOSED
+              가<? extends Object> target = source;
+            }
+            void jamo(A\u1160\u11ff<?> source) {
+              // BUG: Diagnostic matches: JAMO
+              A\u1160\u11ff<? extends Object> target = source;
+            }
+            void prefix(︳﹍﹩<?> source) {
+              // BUG: Diagnostic matches: PREFIX
+              ︳﹍﹩<? extends Object> target = source;
+            }
+            void marked(List<@Nullable ︳﹍﹩<String>> source) {
+              // BUG: Diagnostic matches: MARKED
+              List<︳﹍﹩<String>> target = source;
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
   public void sharedKanaMarksOccupyTwoColumnsInBothTypes() {
     assertMessage(
         """
