@@ -194,6 +194,18 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
                   typed.hashCode();
                 }
                 @SuppressWarnings("rawtypes")
+                void nullableComponent(@Nullable List<String>[] source) {
+                  List[] raw = source;
+                  // BUG: Diagnostic contains: incompatible nullability in array component type
+                  List<String>[] typed = source;
+                }
+                @SuppressWarnings("rawtypes")
+                void nestedNullableComponent(@Nullable List<String>[][] source) {
+                  List[][] raw = source;
+                  // BUG: Diagnostic contains: incompatible nullability in nested array component type
+                  List<String>[][] typed = source;
+                }
+                @SuppressWarnings("rawtypes")
                 void rawArrayTarget(List<@Nullable String>[] typed) {
                   List[] raw = typed;
                   raw.hashCode();
