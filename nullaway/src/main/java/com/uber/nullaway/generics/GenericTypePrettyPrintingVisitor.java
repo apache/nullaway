@@ -9,6 +9,7 @@ import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
+import com.uber.nullaway.Config;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -44,6 +45,7 @@ final class GenericTypePrettyPrintingVisitor
   static final char MARK_END = '\u0002';
 
   private final VisitorState state;
+  private final @Nullable Config config;
 
   /** How many paths a printer may mark: an index is printed as one digit. */
   static final int MAX_MARKED_PATHS = 10;
@@ -67,16 +69,18 @@ final class GenericTypePrettyPrintingVisitor
   private boolean printingPart = false;
 
   GenericTypePrettyPrintingVisitor(VisitorState state) {
-    this(state, List.of());
+    this(state, List.of(), null);
   }
 
-  GenericTypePrettyPrintingVisitor(VisitorState state, List<@Nullable TypePath> markedPaths) {
+  GenericTypePrettyPrintingVisitor(
+      VisitorState state, List<@Nullable TypePath> markedPaths, @Nullable Config config) {
     Preconditions.checkArgument(
         markedPaths.size() <= MAX_MARKED_PATHS,
         "%s marked paths; a mark index is printed as one digit, so at most %s are supported",
         markedPaths.size(),
         MAX_MARKED_PATHS);
     this.state = state;
+    this.config = config;
     this.markedPaths = markedPaths;
   }
 
@@ -149,16 +153,19 @@ final class GenericTypePrettyPrintingVisitor
       return mark(prettyIntersectionType((Type.IntersectionClassType) t));
     }
     if (t.tsym.isAnonymous()) {
-      // eventually, we could probably do even better formatting here, but this provides all the
-      // needed information for now
-      return mark(t.toString());
+      StringBuilder name = new StringBuilder();
+      appendNullness(t, name);
+      Types types = state.getTypes();
+      var interfaces = types.interfaces(t);
+      Type base = interfaces.isEmpty() ? types.supertype(t) : interfaces.head;
+      return mark(name.append("<anonymous ").append(printPart(base)).append('>').toString());
     }
     StringBuilder sb = new StringBuilder();
     Type enclosingType = t.getEnclosingType();
     if (!ASTHelpers.isSameType(enclosingType, Type.noType, state)) {
       sb.append(descend(TypePath.Step.enclosingType(), enclosingType)).append('.');
     }
-    appendNullableAnnotationIfPresent(t, sb);
+    appendNullness(t, sb);
     sb.append(t.tsym.getSimpleName());
     if (t.getTypeArguments().nonEmpty()) {
       sb.append('<');
@@ -177,12 +184,15 @@ final class GenericTypePrettyPrintingVisitor
     return mark(sb.toString());
   }
 
-  /**
-   * Appends {@code "@Nullable "} to {@code sb} if {@code t} has a type-use annotation whose simple
-   * name is {@code Nullable}. We ignore all other type use annotations, including {@code @NonNull}
-   * as it is the default
-   */
-  private void appendNullableAnnotationIfPresent(Type t, StringBuilder sb) {
+  /** Prints non-null projections on variables, where omitting the qualifier changes the type. */
+  private void appendNullness(Type t, StringBuilder sb) {
+    if (config != null
+        && t instanceof Type.TypeVar
+        && !(t instanceof Type.CapturedType)
+        && GenericsUtils.isAnnotatedAsNonNull(t, config)) {
+      sb.append("@NonNull ");
+      return;
+    }
     for (Attribute.TypeCompound compound : t.getAnnotationMirrors()) {
       if (compound.type.tsym.getSimpleName().contentEquals("Nullable")) {
         sb.append("@Nullable ");
@@ -194,7 +204,7 @@ final class GenericTypePrettyPrintingVisitor
   @Override
   public String visitTypeVar(Type.TypeVar t, @Nullable Void unused) {
     StringBuilder sb = new StringBuilder();
-    appendNullableAnnotationIfPresent(t, sb);
+    appendNullness(t, sb);
     sb.append(t.tsym.getSimpleName());
     return mark(sb.toString());
   }
@@ -206,7 +216,7 @@ final class GenericTypePrettyPrintingVisitor
   @Override
   public String visitCapturedType(Type.CapturedType t, @Nullable Void s) {
     StringBuilder sb = new StringBuilder();
-    appendNullableAnnotationIfPresent(t, sb);
+    appendNullness(t, sb);
     sb.append("capture of ");
     // no step: a captured wildcard and the wildcard it captured are one node, which is also how
     // GenericsUtils.asWildcard reads them, so the two agree on what a path addresses. The bracket
@@ -220,7 +230,7 @@ final class GenericTypePrettyPrintingVisitor
     StringBuilder sb = new StringBuilder();
     sb.append(descend(TypePath.Step.arrayElement(), t.elemtype));
     sb.append(' ');
-    appendNullableAnnotationIfPresent(t, sb);
+    appendNullness(t, sb);
     return mark(sb.append("[]").toString());
   }
 

@@ -612,4 +612,93 @@ public class CaretTests extends MismatchMessageTestBase {
         }
         """);
   }
+
+  @Test
+  public void aProjectedVariableKeepsItsQualifierInTheSummaryAndBound() {
+    makeHelper()
+        .expectErrorMessage(
+            "BOUND",
+            message ->
+                message.contains("source has @NonNull X where target requires @Nullable X")
+                    && message.contains(
+                        "implicit upper bound: List<@NonNull X> (from T of Holder)"))
+        .expectErrorMessage(
+            "MAP",
+            message ->
+                message.contains("source has @NonNull X where target requires @Nullable X")
+                    && message.contains("source: Map<@NonNull X, X>\n                ^^^^^^^^^^"))
+        .expectErrorMessage(
+            "ARRAY",
+            message -> message.contains("source: List<@NonNull X []>\n                 ^^^^^^^^^^"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+          static class Outer<X extends @Nullable Object> {
+            class Holder<T extends List<@NonNull X>> {}
+            void take(Holder<? extends List<@Nullable X>> target) {}
+            void bound(Holder<?> source) {
+              // BUG: Diagnostic matches: BOUND
+              take(source);
+            }
+            void direct(Map<@NonNull X, X> source) {
+              // BUG: Diagnostic matches: MAP
+              Map<@Nullable X, X> target = source;
+            }
+            void array(List<@NonNull X[]> source) {
+              // BUG: Diagnostic matches: ARRAY
+              List<@Nullable X[]> target = source;
+            }
+          }
+          """))
+        .doTest();
+  }
+
+  @Test
+  public void anonymousTypesNameTheirSuperclassOrInterface() {
+    makeHelper()
+        .expectErrorMessage(
+            "OBJECT",
+            message ->
+                message.contains(
+                        "source has @Nullable <anonymous Object> where target requires Object")
+                    && message.contains(
+                        "source: Box<@Nullable <anonymous Object>>\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^"))
+        .expectErrorMessage(
+            "INTERFACE",
+            message ->
+                message.contains(
+                        "source has @Nullable <anonymous Runnable> where target requires Runnable")
+                    && message.contains("source: Box<@Nullable <anonymous Runnable>>"))
+        .expectErrorMessage(
+            "NEIGHBOR",
+            message ->
+                message.contains(
+                    "source: Pair<<anonymous Runnable>, @Nullable String>\n                                       ^^^^^^^^^^^^^^^^"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Box<T extends @Nullable Object> {}
+            interface Pair<T, R extends @Nullable Object> {}
+            <T> Box<@Nullable T> box(T x) { throw new Error(); }
+            <T> Pair<T, @Nullable String> pair(T x) { throw new Error(); }
+            void superclass() {
+              var a = box(new Object() {});
+              // BUG: Diagnostic matches: OBJECT
+              Box<? extends Object> target = a;
+            }
+            void implemented() {
+              var a = box(new Runnable() { public void run() {} });
+              // BUG: Diagnostic matches: INTERFACE
+              Box<? extends Runnable> target = a;
+            }
+            void adjacent() {
+              var a = pair(new Runnable() { public void run() {} });
+              // BUG: Diagnostic matches: NEIGHBOR
+              Pair<?, String> target = a;
+            }
+            """))
+        .doTest();
+  }
 }

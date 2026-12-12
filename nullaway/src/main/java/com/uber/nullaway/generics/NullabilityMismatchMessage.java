@@ -348,6 +348,11 @@ final class NullabilityMismatchMessage {
                 .reachesSameNodeAs(Objects.requireNonNull(mismatch.targetCaret())));
   }
 
+  /** Prints a diagnostic operand with the same qualifiers as the marked type lines. */
+  private String prettyType(Type type) {
+    return type.accept(new GenericTypePrettyPrintingVisitor(state, List.of(), config), null);
+  }
+
   /**
    * The line a reader sees first, and the only one some tools show, so it stands alone: it names
    * where the first difference sits, how many other positions differ, and the pair at the first.
@@ -369,7 +374,7 @@ final class NullabilityMismatchMessage {
         "incompatible nullability in %s: %ssource has %s where target requires %s",
         where,
         requirement == null ? "" : requirement + "; ",
-        GenericsChecks.prettyTypeForError(first.sourceNode(), state),
+        prettyType(first.sourceNode()),
         targetRequirement(first));
   }
 
@@ -397,7 +402,7 @@ final class NullabilityMismatchMessage {
    * comparison in the original direction names the target node itself.
    */
   private String targetRequirement(NullabilityMismatches.Mismatch mismatch) {
-    String target = GenericsChecks.prettyTypeForError(mismatch.targetNode(), state);
+    String target = prettyType(mismatch.targetNode());
     return mismatch.relation() == NullabilityMismatches.Relation.SUPERTYPE
         ? "a supertype of " + target
         : target;
@@ -450,7 +455,7 @@ final class NullabilityMismatchMessage {
     if (listener != null) {
       listener.accept(label);
     }
-    String printed = type.accept(new GenericTypePrettyPrintingVisitor(state, paths), null);
+    String printed = type.accept(new GenericTypePrettyPrintingVisitor(state, paths, config), null);
     StringBuilder stripped = new StringBuilder();
     // marks nest where a marked node holds another, so each open mark waits on a stack for its end
     ArrayDeque<OpenMark> open = new ArrayDeque<>();
@@ -681,7 +686,7 @@ final class NullabilityMismatchMessage {
     if (number != 0) {
       detail.append("\n\n").append(header).append("path: ").append(mismatch.path().describe());
       detail.append("\n").append(body).append(SOURCE_LABEL).append(": ");
-      detail.append(GenericsChecks.prettyTypeForError(mismatch.sourceNode(), state));
+      detail.append(prettyType(mismatch.sourceNode()));
       detail.append("\n").append(body).append(TARGET_LABEL).append(": ");
       detail.append(targetRequirement(mismatch));
       String requirement = equalityRequirement(mismatch);
@@ -701,9 +706,9 @@ final class NullabilityMismatchMessage {
           .append("\n")
           .append(body)
           .append("reason: the target's ? super bound ")
-          .append(GenericsChecks.prettyTypeForError(lowerBound.targetInput(), state))
+          .append(prettyType(lowerBound.targetInput()))
           .append(" must be a subtype of ")
-          .append(GenericsChecks.prettyTypeForError(lowerBound.sourceInput(), state))
+          .append(prettyType(lowerBound.sourceInput()))
           .append('.');
     }
     return detail.toString();
@@ -795,7 +800,7 @@ final class NullabilityMismatchMessage {
     String source =
         unbounded
             ? "the unbounded wildcard ?"
-            : "the wildcard ? super " + GenericsChecks.prettyTypeForError(wildcard.type, state);
+            : "the wildcard ? super " + prettyType(wildcard.type);
     String hasBound =
         unbounded ? " has the upper bound" : " has no upper bound of its own; its upper bound is";
     if (origin == null) {
@@ -1089,7 +1094,7 @@ final class NullabilityMismatchMessage {
   /** Describes the capture using the verified declaration or an unnamed printable bound. */
   private String capturedWildcardNote(
       Type.WildcardType wildcard, @Nullable BoundOrigin origin, String bound) {
-    String captured = "capture of " + GenericsChecks.prettyTypeForError(wildcard, state);
+    String captured = "capture of " + prettyType(wildcard);
     return origin == null
         ? String.format(
             "%s is a captured wildcard whose upper bound is %s (JLS 5.1.10)", captured, bound)
@@ -1118,7 +1123,7 @@ final class NullabilityMismatchMessage {
   private @Nullable String printableBound(Type bound) {
     return printsTypeVariable(bound, Type.CapturedType.class::isInstance)
         ? null
-        : GenericsChecks.prettyTypeForError(bound, state);
+        : prettyType(bound);
   }
 
   /**
@@ -1236,7 +1241,7 @@ final class NullabilityMismatchMessage {
   private String withOtherTypeArgumentsElided(Type.ClassType holder, int index) {
     List<String> printed = new ArrayList<>();
     for (Type typeArgument : holder.getTypeArguments()) {
-      String argument = GenericsChecks.prettyTypeForError(typeArgument, state);
+      String argument = prettyType(typeArgument);
       printed.add(
           printed.size() == index || (argument.indexOf('<') < 0 && argument.indexOf('?') < 0)
               ? argument
