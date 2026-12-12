@@ -79,7 +79,7 @@ public class ParameterAssignmentTests extends NullAwayTestsBase {
                 p = q;
               }
               void arrayElementMismatchIsReported(String[] p, @Nullable String[] q) {
-                // BUG: Diagnostic contains: incompatible nullability in component type: source has @Nullable String where target requires String
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable String where target requires String
                 p = q;
               }
               void matchingArrayElementTypesAreAllowed(@Nullable String[] p, @Nullable String[] q) {

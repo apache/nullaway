@@ -62,7 +62,7 @@ public class MismatchMessageWorkTests {
                   }
                 }
                 void reported() {
-                  // BUG: Diagnostic contains: incompatible nullability in type argument for E of Collection
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection
                   take(make());
                 }
               }

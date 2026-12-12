@@ -83,21 +83,50 @@ final class TypePath {
      */
     String describe() {
       return switch (kind) {
-        case TYPE_ARGUMENT -> {
-          if (formal == null) {
-            yield "type argument " + (index + 1); // diff-coverage: ignore -- the recorder sets it
-          }
-          yield "type argument for "
-              + formal.tsym.getSimpleName()
-              + " of "
-              + formal.tsym.owner.getSimpleName();
-        }
+        case TYPE_ARGUMENT -> describeArgument("type argument for ");
         case WILDCARD_UPPER_BOUND -> "upper bound of wildcard";
         case WILDCARD_LOWER_BOUND -> "lower bound of wildcard";
         case ARRAY_ELEMENT -> "component type";
         case ENCLOSING_TYPE -> "enclosing type";
       };
     }
+
+    /** Names the parameter and its owner, or the argument by number if no formal is available. */
+    private String describeArgument(String prefix) {
+      return formal == null
+          ? "type argument " + (index + 1)
+          : prefix + formal.tsym.getSimpleName() + " of " + formal.tsym.owner.getSimpleName();
+    }
+  }
+
+  /**
+   * The location on the first line. When {@code nested} is true, the carets or a separate path
+   * supply the omitted prefix.
+   */
+  record Summary(String location, boolean nested) {}
+
+  /** Names the last step and, for a wildcard bound, the argument that immediately contains it. */
+  Summary summary() {
+    if (last == null) {
+      return new Summary("", false);
+    }
+    TypePath prefix = Objects.requireNonNull(parent);
+    String location;
+    switch (last.kind()) {
+      case WILDCARD_UPPER_BOUND, WILDCARD_LOWER_BOUND -> {
+        location =
+            last.kind() == Step.Kind.WILDCARD_UPPER_BOUND
+                ? "wildcard upper bound"
+                : "wildcard lower bound";
+        if (prefix.last != null && prefix.last.kind() == Step.Kind.TYPE_ARGUMENT) {
+          location += " for " + prefix.last.describeArgument("");
+          prefix = Objects.requireNonNull(prefix.parent);
+        }
+      }
+      case ARRAY_ELEMENT -> location = "array component type";
+      default -> location = last.describe();
+    }
+    return prefix.isRoot() ? new Summary(location, false) : new Summary("nested " + location, true);
   }
 
   /**

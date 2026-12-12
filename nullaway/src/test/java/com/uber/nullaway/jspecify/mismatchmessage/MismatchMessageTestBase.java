@@ -115,14 +115,28 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
    */
   static List<String> checkInvariants(String message) {
     List<String> violations = new ArrayList<>(checkNotes(message));
+    if (message.startsWith("incompatible nullability") && !FIRST_LINE.matcher(message).find()) {
+      violations.add("cannot identify the location and compared nodes in the summary:\n" + message);
+    }
     violations.addAll(checkUnannotatedClassWasCompared(message));
     violations.addAll(checkCarets(message));
     return violations;
   }
 
-  /** The first line of a message: the path to the mismatch and the type the source has there. */
+  /** The location and both compared nodes on the first line. */
   private static final Pattern FIRST_LINE =
-      Pattern.compile("incompatible nullability in (.*?): source has (.*?) where target requires");
+      Pattern.compile(
+          "^incompatible nullability in (.*?)(?: and \\d+ other differing positions?)?: "
+              + "(?:.*?; )?source has (.*?) where target requires (?:a supertype of )?(.+)");
+
+  /** Expands the two steps a wildcard summary combines so the path checks also apply to it. */
+  private static String summaryPath(Matcher first) {
+    return first
+        .group(1)
+        .replaceFirst(
+            "^(?:nested )?wildcard upper bound( for .+)?$",
+            "type argument$1 -> upper bound of wildcard");
+  }
 
   /** A {@code note:} line, without its indentation. */
   private static final Pattern NOTE = Pattern.compile("(?m)^\\s*note: (.*)$");
@@ -134,65 +148,84 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
   private static final String CITATION = " (JLS 5.1.10)";
 
   /**
-   * Returns why {@code message} breaks the invariants below, or an empty list where it holds them:
-   * wildcard notes give bounds without captured types, and source notes cite JLS 5.1.10. Where the
-   * message has one source note and the check compared the source's wildcard bound itself, the last
-   * step of the first line's path, the bound the note states must have the top-level nullness the
-   * first line gives the source.
-   *
-   * @param message the text of one diagnostic, without the {@code [NullAway]} prefix and the link
-   *     line
+   * Rejects captures in bounds on either side. A full source note also cites JLS 5.1.10. When the
+   * summary compares a single wildcard bound directly, its nullness must agree with the explanation
+   * on the corresponding side.
    */
   static List<String> checkNotes(String message) {
     List<String> violations = new ArrayList<>();
-    Matcher notes = NOTE.matcher(message);
-    int noteCount = 0;
-    String lastBound = null;
-    while (notes.find()) {
-      String note = notes.group(1);
-      if (note.startsWith(TARGET_BOUND)) {
-        if (note.substring(TARGET_BOUND.length()).contains("capture of")) {
-          violations.add(
-              "the target wildcard bound must not contain a captured type, got:\n" + message);
+    List<String> sourceBounds = new ArrayList<>();
+    List<String> targetBounds = new ArrayList<>();
+    boolean numbered = false;
+    String fullPath = null;
+    for (String line : message.split("\n")) {
+      numbered |= ENTRY_PATH.matcher(line).matches();
+      if (line.startsWith(PATH_PREFIX)) {
+        fullPath = line.substring(PATH_PREFIX.length());
+      }
+      Matcher caret = CARET_ROW.matcher(line);
+      Matcher note = NOTE.matcher(line);
+      if (caret.matches() && caret.group(2) != null) {
+        (caret.group(3) == null ? targetBounds : sourceBounds).add(caret.group(2));
+      } else if (note.matches()) {
+        String text = note.group(1);
+        if (text.startsWith(TARGET_BOUND)) {
+          targetBounds.add(text.substring(TARGET_BOUND.length()));
+        } else if (!UNANNOTATED_CLASS.matcher(text).matches()) {
+          String bound = statedBound(text);
+          if (bound == null) {
+            violations.add(
+                "a source note must state the bound and cite JLS 5.1.10, got:\n" + message);
+          } else {
+            sourceBounds.add(bound);
+          }
         }
-        continue;
       }
-      noteCount++;
-      int citation = note.indexOf(CITATION);
-      String bound = citation < 0 ? null : statedBound(note.substring(0, citation));
-      if (bound == null) {
-        violations.add("a note must state the upper bound and cite JLS 5.1.10, got:\n" + message);
-        continue;
-      }
-      if (bound.contains("capture of")) {
-        violations.add(
-            "the bound a note states must not contain a captured type, got:\n" + message);
-      }
-      lastBound = bound;
     }
-    Matcher firstLine = FIRST_LINE.matcher(message);
-    if (noteCount != 1 || lastBound == null || !firstLine.find()) {
-      return violations;
+    Matcher first = FIRST_LINE.matcher(message);
+    boolean direct = false;
+    if (!numbered && first.find()) {
+      // An earlier implicit bound can hide the upper bound the summary names. In that case
+      // the caret describes the outer bound and its nullness may differ from the inner one's.
+      String path = fullPath != null ? fullPath : summaryPath(first);
+      List<String> steps = List.of(path.split(" -> "));
+      direct = steps.indexOf("upper bound of wildcard") == steps.size() - 1;
     }
-    List<String> path = List.of(firstLine.group(1).split(" -> "));
-    if (!path.get(path.size() - 1).equals("upper bound of wildcard")
-        || path.indexOf("upper bound of wildcard") != path.size() - 1) {
-      return violations;
-    }
-    boolean sourceNullable = isTopLevelNullable(firstLine.group(2));
-    if (isTopLevelNullable(lastBound) != sourceNullable) {
-      violations.add(
-          "the bound a note states must have the nullness the first line gives the source, got:\n"
-              + message);
-    }
+    checkBounds(message, "source", sourceBounds, direct ? first.group(2) : null, violations);
+    checkBounds(message, "target", targetBounds, direct ? first.group(3) : null, violations);
     return violations;
+  }
+
+  /** Checks every printed bound even when the summary omits the path or compares a nested type. */
+  private static void checkBounds(
+      String message,
+      String side,
+      List<String> bounds,
+      @Nullable String compared,
+      List<String> violations) {
+    for (String bound : bounds) {
+      if (bound.contains("capture of")) {
+        violations.add("the " + side + " bound must not contain a captured type, got:\n" + message);
+      }
+    }
+    if (compared != null
+        && bounds.size() == 1
+        && isTopLevelNullable(bounds.get(0)) != isTopLevelNullable(compared)) {
+      violations.add(
+          "the " + side + " bound must agree with the summary's nullness, got:\n" + message);
+    }
   }
 
   /**
    * Returns the upper bound a note states before its citation, or {@code null} where it states
    * none.
    */
-  private static @Nullable String statedBound(String beforeCitation) {
+  private static @Nullable String statedBound(String note) {
+    int citation = note.indexOf(CITATION);
+    if (citation < 0) {
+      return null;
+    }
+    String beforeCitation = note.substring(0, citation);
     for (String lead : List.of(", which is ", "upper bound is ", "has the upper bound ")) {
       int at = beforeCitation.lastIndexOf(lead);
       if (at >= 0) {
@@ -202,10 +235,7 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
     return null;
   }
 
-  /** The path the first line names, without the count of the other differing positions. */
-  private static final Pattern FIRST_LINE_PATH =
-      Pattern.compile(
-          "^incompatible nullability in (.*?)(?: and \\d+ other differing positions?)?: ");
+  private static final String PATH_PREFIX = "    path: ";
 
   /** The {@code path:} line of a numbered entry. */
   private static final Pattern ENTRY_PATH = Pattern.compile("^\\s*\\d+\\. path: (.*)$");
@@ -226,8 +256,8 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
    * where the note follows the rule. The mismatch must be at the final upper-bound step and the
    * note must blame the class of the type parameter reached immediately before that step. The
    * comparison aligns the source and target classes before entering their type arguments, even when
-   * the source's printed class differs. The note must state a top-level {@code @Nullable} bound. A
-   * numbered note is checked against its own entry's path.
+   * the source's printed class differs. The note or its source caret must state a top-level
+   * {@code @Nullable} bound. A numbered note is checked against its own entry's path.
    *
    * @param message the text of one diagnostic, without the {@code [NullAway]} prefix and the link
    *     line
@@ -235,17 +265,34 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
   static List<String> checkUnannotatedClassWasCompared(String message) {
     List<String> violations = new ArrayList<>();
     String[] lines = message.split("\n", -1);
-    Matcher first = FIRST_LINE_PATH.matcher(lines[0]);
-    String path = first.find() ? first.group(1) : "";
+    Matcher first = FIRST_LINE.matcher(lines[0]);
+    String path = first.find() ? summaryPath(first) : "";
+    String sourceBound = null;
     for (String line : lines) {
+      Matcher caret = CARET_ROW.matcher(line);
+      if (caret.matches()) {
+        if (UNANNOTATED_CLASS.matcher(line).find()) {
+          violations.add("an unannotated class needs a separate note, got:\n" + message);
+        }
+        if (caret.group(3) != null) {
+          sourceBound = caret.group(2);
+        }
+      }
+      if (line.startsWith(PATH_PREFIX)) {
+        path = line.substring(PATH_PREFIX.length());
+      }
       Matcher entry = ENTRY_PATH.matcher(line);
       if (entry.matches()) {
         path = entry.group(1);
+        sourceBound = null;
         continue;
       }
       Matcher note = NOTE.matcher(line);
-      Matcher blamed = UNANNOTATED_CLASS.matcher(line);
-      if (!note.matches() || !blamed.find()) {
+      if (!note.matches()) {
+        continue;
+      }
+      Matcher blamed = UNANNOTATED_CLASS.matcher(note.group(1));
+      if (!blamed.find()) {
         continue;
       }
       Matcher compared = FINAL_BOUND_OWNER.matcher(path);
@@ -260,8 +307,7 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
                 "a note must blame the class of the final wildcard bound, %s, but blames %s:%n%s",
                 compared.group(1), blamed.group(1), message));
       }
-      int citation = note.group(1).indexOf(CITATION);
-      String bound = citation < 0 ? null : statedBound(note.group(1).substring(0, citation));
+      String bound = blamed.start() == 0 ? sourceBound : statedBound(note.group(1));
       if (bound == null || !isTopLevelNullable(bound)) {
         violations.add(
             "a note that says the bound is @Nullable must state a @Nullable bound, got:\n"
@@ -325,8 +371,11 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
   private static final Pattern TYPE_LINE =
       Pattern.compile("^    (source supertype|source|target): ");
 
-  /** A row of carets under a type line. */
-  private static final Pattern CARET_ROW = Pattern.compile("^ +[\\^ ]*\\^[\\^ ]*$");
+  /** The carets, optional bound, and optional source attribution under a type line. */
+  private static final Pattern CARET_ROW =
+      Pattern.compile(
+          "^( +[\\^ ]*\\^[\\^ ]*?)(?: implicit upper bound: (.+?)"
+              + "(?: \\(from (\\p{javaJavaIdentifierPart}+ of \\p{javaJavaIdentifierPart}+)\\))?)?$");
 
   /** A row of mismatch numbers under a row of carets. */
   private static final Pattern NUMBER_ROW = Pattern.compile("^ +[0-9][0-9, ]*$");
@@ -345,6 +394,8 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
    *   <li>a message with one mismatch puts at most one caret run under each type line, and in a
    *       numbered message each number appears at most once under each type line, and at most once
    *       under the two source lines together, so one position gets one mark;
+   *   <li>an implicit bound follows a single caret on a bare wildcard, with the type parameter
+   *       named only on the source side;
    *   <li>a numbered message has a {@code target} type line and a mark under it for each entry.
    *       Each group of numbers starts at the same column as a caret run in the preceding caret
    *       row. An intersection target requires the type line and has no marks yet (#2202).
@@ -376,12 +427,22 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
       Set<Integer> caretColumns = new LinkedHashSet<>();
       Set<String> markedNumbers = new LinkedHashSet<>();
       for (int j = i + 1; j < lines.length; j++) {
-        if (CARET_ROW.matcher(lines[j]).matches()) {
-          Matcher run = CARET_RUN.matcher(lines[j]);
+        Matcher row = CARET_ROW.matcher(lines[j]);
+        if (row.matches()) {
+          Matcher run = CARET_RUN.matcher(row.group(1));
           caretColumns.clear();
           while (run.find()) {
             runs++;
             caretColumns.add(run.start());
+            if (row.group(2) != null
+                && (entries > 0
+                    || run.end() != run.start() + 1
+                    || !lines[i].startsWith("?", run.start())
+                    || lines[i].startsWith("? ", run.start())
+                    || lines[i].substring(0, run.start()).endsWith("capture of ")
+                    || label.startsWith("source") != (row.group(3) != null))) {
+              violations.add("an implicit bound must follow a caret on a bare ?, got:\n" + message);
+            }
           }
         } else if (NUMBER_ROW.matcher(lines[j]).matches()) {
           Matcher group = CARET_NUMBERS.matcher(lines[j]);

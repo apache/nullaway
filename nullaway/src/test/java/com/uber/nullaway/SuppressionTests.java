@@ -44,11 +44,11 @@ public class SuppressionTests extends NullAwayTestsBase {
                   }
                 }
                 Collection<? extends Object> reported(List<?> values) {
-                  // BUG: Diagnostic contains: incompatible nullability in type argument
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection
                   Collection<? extends Object> assigned = values;
-                  // BUG: Diagnostic contains: incompatible nullability in type argument
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection
                   take(values);
-                  // BUG: Diagnostic contains: incompatible nullability in type argument
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection
                   return values;
                 }
                 Collection<? extends Object> compatible(List<Object> values) {

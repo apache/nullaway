@@ -17,7 +17,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void aCarriedOverNodeInsideAWildcardBoundIsMarkedOnTheWrittenSource() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Base -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
             source: Sub<? extends List<@Nullable String>>
                                        ^^^^^^^^^^^^^^^^
             target: Base<? extends List<String>>
@@ -38,7 +38,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void aCarriedOverNodeInsideAnArrayElementIsMarkedOnTheWrittenSource() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Base -> component type: source has @Nullable String where target requires String
+        incompatible nullability in nested array component type: source has @Nullable String where target requires String
             source: Sub<@Nullable String []>
                         ^^^^^^^^^^^^^^^^
             target: Base<String []>
@@ -59,7 +59,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void aCarriedOverCaptureIsMarkedOnTheWrittenSourceAndKeepsItsProvenance() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Base -> upper bound of wildcard: source has @Nullable Object where target requires Object
+        incompatible nullability in wildcard upper bound for T of Base: source has @Nullable Object where target requires Object
             source: Sub<capture of ?>
                         ^^^^^^^^^^^^
             target: Base<? extends Object>
@@ -84,7 +84,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void aNodeFromTheSubclassDeclarationIsMarkedOnTheViewedSource() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Base -> type argument for E of List: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
             source:           Sub
             source supertype: Base<List<@Nullable String>>
                                         ^^^^^^^^^^^^^^^^
@@ -147,7 +147,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
         Map.of(
             "WRITTEN_ELEMENT",
             """
-            incompatible nullability in type argument for T of Box -> component type: source has @Nullable String where target requires String
+            incompatible nullability in nested array component type: source has @Nullable String where target requires String
                 source:           Strings
                 source supertype: Box<@Nullable String []>
                                       ^^^^^^^^^^^^^^^^
@@ -156,7 +156,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "PASSED_ELEMENT",
             """
-            incompatible nullability in type argument for T of Box -> component type: source has @Nullable String where target requires String
+            incompatible nullability in nested array component type: source has @Nullable String where target requires String
                 source: Elements<@Nullable String>
                                  ^^^^^^^^^^^^^^^^
                 target: Box<String []>
@@ -184,7 +184,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
         Map.of(
             "PASSED",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: Sub<@Nullable String>
                             ^^^^^^^^^^^^^^^^
                 target: Base<? extends List<String>>
@@ -192,7 +192,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "BELOW_ANNOTATED",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: Annotated<List<@Nullable String>>
                                        ^^^^^^^^^^^^^^^^
                 target: Base<? extends List<@Nullable List<String>>>
@@ -200,7 +200,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "VIEWED_BELOW_ANNOTATED",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: Annotated<ArrayList<@Nullable String>>
                                             ^^^^^^^^^^^^^^^^
                 target: Base<? extends List<? extends @Nullable List<String>>>
@@ -208,7 +208,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "WRITTEN",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source:           Strings
                 source supertype: Base<ArrayList<@Nullable String>>
                                                  ^^^^^^^^^^^^^^^^
@@ -248,7 +248,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
         Map.of(
             "UPPER_BOUND",
             """
-            incompatible nullability in type argument for B of Base -> type argument for E of List -> upper bound of wildcard -> type argument for X of Box: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for X of Box: source has @Nullable String where target requires String
                 source: Sub<@Nullable String>
                             ^^^^^^^^^^^^^^^^
                 target: Base<List<? extends Box<String>>>
@@ -256,16 +256,16 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "LOWER_BOUND",
             """
-            incompatible nullability in type argument for B of Base -> type argument for E of List -> lower bound of wildcard -> type argument for X of Box: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for X of Box: source has @Nullable String where target requires String
                 source: SuperSub<@Nullable String>
                                  ^^^^^^^^^^^^^^^^
                 target: Base<List<? super Box<String>>>
                                               ^^^^^^
-                reason: the target's ? super bound allows Box<String> as input here. The source only guarantees it can accept Box<@Nullable String>.
+                reason: the target's ? super bound Box<String> must be a subtype of Box<@Nullable String>.
             """,
             "WRITTEN",
             """
-            incompatible nullability in type argument for B of Base -> type argument for E of List -> upper bound of wildcard -> type argument for X of Box: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for X of Box: source has @Nullable String where target requires String
                 source:           Strings
                 source supertype: Base<List<? extends Box<@Nullable String>>>
                                                           ^^^^^^^^^^^^^^^^
@@ -352,7 +352,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "SPLIT_ONE_LEVEL_DOWN",
             """
-            incompatible nullability in type argument for A of Pair -> type argument for E of List and 1 other differing position: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List and 1 other differing position: source has @Nullable String where target requires String
                 source:           ListSub<@Nullable String>
                                           ^^^^^^^^^^^^^^^^
                                           1
@@ -481,75 +481,77 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
         Map.of(
             "LIST",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard: source has @Nullable Object where target requires Object
+            incompatible nullability in nested wildcard upper bound for E of List: source has @Nullable Object where target requires Object
                 source:           ListSub
                 source supertype: Base<List<?>>
-                                            ^
+                                            ^ implicit upper bound: @Nullable Object (from E of List)
                 target:           Base<? extends List<? extends Object>>
                                                                 ^^^^^^
-                note: the unbounded wildcard ? in List<?> has the upper bound of type parameter E of List, which is @Nullable Object (JLS 5.1.10)
             """,
             "MAP",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for V of Map -> upper bound of wildcard: source has @Nullable Object where target requires Object
+            incompatible nullability in nested wildcard upper bound for V of Map: source has @Nullable Object where target requires Object
                 source:           MapSub
                 source supertype: Base<Map<String, ?>>
-                                                   ^
+                                                   ^ implicit upper bound: @Nullable Object (from V of Map)
                 target:           Base<? extends Map<String, ? extends Object>>
                                                                        ^^^^^^
-                note: the unbounded wildcard ? in Map<String, ?> has the upper bound of type parameter V of Map, which is @Nullable Object (JLS 5.1.10)
             """,
             "BELOW_ROOT",
             """
-            incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard: source has @Nullable Object where target requires Object
+            incompatible nullability in nested wildcard upper bound for E of List: source has @Nullable Object where target requires Object
                 source: List<ListSub>
                 target: List<? extends Base<? extends List<? extends Object>>>
                                                                      ^^^^^^
+                path: type argument for E of List -> upper bound of wildcard -> type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard
                 note: the unbounded wildcard ? in the source has the upper bound @Nullable Object (JLS 5.1.10)
             """,
             "BELOW_THE_IMPLICIT_BOUND",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source:           HolderSub
                 source supertype: Base<Holder<?>>
-                                              ^
+                                              ^ implicit upper bound: List<@Nullable String> (from E of Holder)
                 target:           Base<? extends Holder<? extends List<String>>>
                                                                        ^^^^^^
-                note: the unbounded wildcard ? in Holder<?> has the upper bound of type parameter E of Holder, which is List<@Nullable String> (JLS 5.1.10)
+                path: type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List
             """,
             "BELOW_THE_IMPLICIT_BOUND_INSIDE_A_MAP",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for V of Map -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source:           MapOfHolderSub
                 source supertype: Base<Map<String, Holder<?>>>
-                                                          ^
+                                                          ^ implicit upper bound: List<@Nullable String> (from E of Holder)
                 target:           Base<? extends Map<String, ? extends Holder<? extends List<String>>>>
                                                                                              ^^^^^^
-                note: the unbounded wildcard ? in Holder<?> has the upper bound of type parameter E of Holder, which is List<@Nullable String> (JLS 5.1.10)
+                path: type argument for B of Base -> upper bound of wildcard -> type argument for V of Map -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List
             """,
             "BELOW_THE_IMPLICIT_BOUND_OF_A_SUBCLASS",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source:           NonNullHolderSub
                 source supertype: Base<NonNullHolder<?>>
                                                      ^
                 target:           Base<? extends Holder<? extends List<String>>>
                                                                        ^^^^^^
+                path: type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List
             """,
             "BELOW_ROOT_BELOW_THE_IMPLICIT_BOUND",
             """
-            incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: List<HolderSub>
                 target: List<? extends Base<? extends Holder<? extends List<String>>>>
                                                                             ^^^^^^
+                path: type argument for E of List -> upper bound of wildcard -> type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List
                 note: the unbounded wildcard ? in the source has the upper bound List<@Nullable String> (JLS 5.1.10)
             """,
             "BELOW_ROOT_BELOW_THE_IMPLICIT_BOUND_OF_A_SUBCLASS",
             """
-            incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: List<NonNullHolderSub>
                 target: List<? extends Base<? extends Holder<? extends List<String>>>>
                                                                             ^^^^^^
+                path: type argument for E of List -> upper bound of wildcard -> type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List
             """),
         """
         static class Base<B> {}
@@ -606,12 +608,11 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void aPathAcrossAViewReachesIntoWhateverTheSubclassPassed() {
     assertMessage(
         """
-        incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard: source has @Nullable Object where target requires Object
+        incompatible nullability in nested wildcard upper bound for E of List: source has @Nullable Object where target requires Object
             source: Indirect<?>
-                             ^
+                             ^ implicit upper bound: @Nullable Object (from X of Indirect)
             target: Base<? extends List<? extends Object>>
                                                   ^^^^^^
-            note: the unbounded wildcard ? in Indirect<?> has the upper bound of type parameter X of Indirect, which is @Nullable Object (JLS 5.1.10)
         """,
         """
         static class Base<B> {}
@@ -674,7 +675,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void aReorderingSubclassIsMarkedAtTheArgumentItPassesOn() {
     assertMessage(
         """
-        incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for A of Pair: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for A of Pair: source has @Nullable String where target requires String
             source: List<Swap<String, @Nullable String>>
                                       ^^^^^^^^^^^^^^^^
             target: List<? extends Pair<String, String>>
@@ -695,7 +696,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void aReorderingSubclassInsideAnArrayIsMarkedAtTheArgumentItPassesOn() {
     assertMessage(
         """
-        incompatible nullability in component type -> type argument for A of Pair: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for A of Pair: source has @Nullable String where target requires String
             source: Swap<String, @Nullable String> []
                                  ^^^^^^^^^^^^^^^^
             target: Pair<String, String> []
@@ -716,7 +717,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void aReorderingSubclassTwoLevelsDownIsMarkedAtTheArgumentItPassesOn() {
     assertMessage(
         """
-        incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard -> type argument for A of Pair: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for A of Pair: source has @Nullable String where target requires String
             source: List<List<Swap<String, @Nullable String>>>
                                            ^^^^^^^^^^^^^^^^
             target: List<? extends List<? extends Pair<String, String>>>
@@ -737,7 +738,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
   public void anEnclosingTypeArgumentOfASubclassIsMarkedOnTheWrittenSource() {
     assertMessage(
         """
-        incompatible nullability in enclosing type -> type argument for T of Outer: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for T of Outer: source has @Nullable String where target requires String
             source: Outer<@Nullable String>.SubInner
                           ^^^^^^^^^^^^^^^^
             target: Outer<String>.Inner
@@ -762,7 +763,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
         Map.of(
             "NESTED_PAIR",
             """
-            incompatible nullability in type argument for A of Pair -> upper bound of wildcard and 1 other differing position: source has @Nullable List<@Nullable String> where target requires List<@Nullable String>
+            incompatible nullability in wildcard upper bound for A of Pair and 1 other differing position: source has @Nullable List<@Nullable String> where target requires List<@Nullable String>
                 source: Same<@Nullable List<@Nullable String>>
                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                              1
@@ -782,7 +783,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "SIBLING_AFTER_A_NESTED_PAIR",
             """
-            incompatible nullability in type argument for A of Triple -> upper bound of wildcard and 2 other differing positions: source has @Nullable List<@Nullable String> where target requires List<@Nullable String>
+            incompatible nullability in wildcard upper bound for A of Triple and 2 other differing positions: source has @Nullable List<@Nullable String> where target requires List<@Nullable String>
                 source: SameThenOther<@Nullable List<@Nullable String>, @Nullable String>
                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^
                                       1                                 3
@@ -806,7 +807,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "THREE_DEEP",
             """
-            incompatible nullability in type argument for A of Triple -> upper bound of wildcard and 2 other differing positions: source has @Nullable List<@Nullable List<@Nullable String>> where target requires List<@Nullable List<@Nullable String>>
+            incompatible nullability in wildcard upper bound for A of Triple and 2 other differing positions: source has @Nullable List<@Nullable List<@Nullable String>> where target requires List<@Nullable List<@Nullable String>>
                 source: Thrice<@Nullable List<@Nullable List<@Nullable String>>>
                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                                1
@@ -860,7 +861,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
         Map.of(
             "WRITTEN_NODE_AND_A_NODE_OF_A_NESTED_CLASS",
             """
-            incompatible nullability in type argument for A of Base -> type argument for E of List and 1 other differing position: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List and 1 other differing position: source has @Nullable String where target requires String
                 source: Sub<List<@Nullable String>>
                                  ^^^^^^^^^^^^^^^^
                                  1
@@ -878,21 +879,23 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
             """,
             "ONLY_A_NODE_OF_A_NESTED_CLASS",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for Y of Inner -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: Sub<List<@Nullable String>>
                 target: Base<?, ? extends Inner<List<String>>>
                                                      ^^^^^^
+                path: type argument for B of Base -> upper bound of wildcard -> type argument for Y of Inner -> type argument for E of List
             """,
             "ONLY_A_NODE_OF_A_NESTED_CLASS_BELOW_A_LIST",
             """
-            incompatible nullability in type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard -> type argument for Y of Inner -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source: ListSub<String>
                 target: Base<?, ? extends List<? extends Inner<List<String>>>>
                                                                     ^^^^^^
+                path: type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard -> type argument for Y of Inner -> type argument for E of List
             """,
             "A_NODE_OF_THE_SUBCLASS_DECLARATION",
             """
-            incompatible nullability in type argument for B of Base -> type argument for E of List: source has @Nullable String where target requires String
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 source:           Declared
                 source supertype: Base<String, List<@Nullable String>>
                                                     ^^^^^^^^^^^^^^^^

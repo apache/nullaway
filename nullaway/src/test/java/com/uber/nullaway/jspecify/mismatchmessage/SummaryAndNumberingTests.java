@@ -17,7 +17,7 @@ public class SummaryAndNumberingTests extends MismatchMessageTestBase {
   public void listsAtMostFiveMismatchesAndSaysHowManyMoreThereAre() {
     assertMessageInEnglishAndArabic(
         """
-        incompatible nullability in type argument for A of Args -> upper bound of wildcard and 5 other differing positions: source has @Nullable Object where target requires Object
+        incompatible nullability in wildcard upper bound for A of Args and 5 other differing positions: source has @Nullable Object where target requires Object
             source: Args<?, ?, ?, ?, ?, ?>
                          ^  ^  ^  ^  ^
                          1  2  3  4  5
@@ -66,7 +66,7 @@ public class SummaryAndNumberingTests extends MismatchMessageTestBase {
   public void listsFiveMismatchesWithoutSayingThereAreMore() {
     assertMessage(
         """
-        incompatible nullability in type argument for A of Args -> upper bound of wildcard and 4 other differing positions: source has @Nullable Object where target requires Object
+        incompatible nullability in wildcard upper bound for A of Args and 4 other differing positions: source has @Nullable Object where target requires Object
             source: Args<?, ?, ?, ?, ?>
                          ^  ^  ^  ^  ^
                          1  2  3  4  5
@@ -187,7 +187,7 @@ public class SummaryAndNumberingTests extends MismatchMessageTestBase {
   public void countsSeveralUnlistedMismatchesInThePlural() {
     assertMessage(
         """
-        incompatible nullability in type argument for A of Args -> upper bound of wildcard and 6 other differing positions: source has @Nullable Object where target requires Object
+        incompatible nullability in wildcard upper bound for A of Args and 6 other differing positions: source has @Nullable Object where target requires Object
             source: Args<?, ?, ?, ?, ?, ?, ?>
                          ^  ^  ^  ^  ^
                          1  2  3  4  5

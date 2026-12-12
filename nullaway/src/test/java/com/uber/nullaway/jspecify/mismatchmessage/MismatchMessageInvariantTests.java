@@ -2,6 +2,8 @@ package com.uber.nullaway.jspecify.mismatchmessage;
 
 import static com.google.common.truth.Truth.assertWithMessage;
 import static com.uber.nullaway.jspecify.mismatchmessage.MismatchMessageTestBase.checkCarets;
+import static com.uber.nullaway.jspecify.mismatchmessage.MismatchMessageTestBase.checkInvariants;
+import static com.uber.nullaway.jspecify.mismatchmessage.MismatchMessageTestBase.checkNotes;
 import static com.uber.nullaway.jspecify.mismatchmessage.MismatchMessageTestBase.checkUnannotatedClassWasCompared;
 
 import org.junit.Test;
@@ -131,7 +133,7 @@ public class MismatchMessageInvariantTests {
   public void numberedMarksCanShareOneCaret() {
     String message =
         """
-        incompatible nullability in type argument for T of Box -> upper bound of wildcard -> type argument for K of Map and 1 other differing position: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for K of Map and 1 other differing position: source has @Nullable String where target requires String
             target: Box<?>
                         ^
                         1,2
@@ -144,11 +146,128 @@ public class MismatchMessageInvariantTests {
         .isEmpty();
   }
 
+  private static final String LEGACY_CARET =
+      """
+      incompatible nullability in wildcard upper bound for T of Legacy: source has @Nullable Object where target requires Object
+          source: Child<?>
+                        ^ implicit upper bound: @Nullable Object (from U of Child)
+          target: Legacy<? extends Object>
+                                   ^^^^^^
+          note: the bound is @Nullable because Legacy is unannotated
+      """;
+
+  private static final String TARGET_CARET =
+      """
+      incompatible nullability in nested wildcard upper bound for E of List: source has Object where target requires a supertype of @Nullable Object
+          source: List<? super List<? extends Object>>
+                                              ^^^^^^
+          target: List<? super List<?>>
+                                    ^ implicit upper bound: @Nullable Object
+      """;
+
+  @Test
+  public void aSeparateNoteMustBlameTheComparedClassEvenWhenTheCaretNamesASubclass() {
+    assertWithMessage("%s", LEGACY_CARET).that(checkInvariants(LEGACY_CARET)).isEmpty();
+    String wrongClass = LEGACY_CARET.replace("because Legacy", "because Child");
+    assertWithMessage("%s", wrongClass).that(checkInvariants(wrongClass)).hasSize(1);
+  }
+
+  @Test
+  public void aCaretCannotHideAnUnannotatedClassAttributionInItsBound() {
+    String message =
+        """
+        incompatible nullability
+            source: Child<?>
+                          ^ implicit upper bound: @Nullable Object (from U of Child); the bound is @Nullable because Other is unannotated
+        """;
+    assertWithMessage("%s", message).that(checkUnannotatedClassWasCompared(message)).hasSize(1);
+  }
+
+  @Test
+  public void aSeparateNoteNeedsANullableSourceBound() {
+    String nested =
+        LEGACY_CARET.replace("bound: @Nullable Object", "bound: List<@Nullable Object>");
+    assertWithMessage("%s", nested).that(checkUnannotatedClassWasCompared(nested)).hasSize(1);
+    String missing =
+        LEGACY_CARET.replace(" implicit upper bound: @Nullable Object (from U of Child)", "");
+    assertWithMessage("%s", missing).that(checkUnannotatedClassWasCompared(missing)).hasSize(1);
+  }
+
+  @Test
+  public void theSourceCaretMustAgreeWithTheComparedNullness() {
+    String wrong = LEGACY_CARET.replace("bound: @Nullable Object", "bound: Object");
+    assertWithMessage("%s", wrong).that(checkNotes(wrong)).hasSize(1);
+  }
+
+  @Test
+  public void theTargetCaretMustAgreeWithTheComparedNullnessInsideALowerBound() {
+    assertWithMessage("%s", TARGET_CARET).that(checkInvariants(TARGET_CARET)).isEmpty();
+    String wrong = TARGET_CARET.replace("bound: @Nullable Object", "bound: Object");
+    assertWithMessage("%s", wrong).that(checkNotes(wrong)).hasSize(1);
+  }
+
+  @Test
+  public void caretBoundsCannotPrintCapturesEvenWithoutAPathInTheSummary() {
+    String message =
+        """
+        incompatible nullability
+            source supertype: Base<?>
+                                   ^ implicit upper bound: List<capture of ?> (from T of Base)
+            target:           Base<?>
+                                   ^ implicit upper bound: Map<String, capture of ?>
+        """;
+    assertWithMessage("%s", message).that(checkNotes(message)).hasSize(2);
+  }
+
+  @Test
+  public void aCaretOnAnExplicitBoundCannotDescribeAnImplicitOne() {
+    String explicit = TARGET_CARET.replace("List<?>", "List<? extends Object>");
+    assertWithMessage("%s", explicit).that(checkCarets(explicit)).hasSize(1);
+  }
+
+  @Test
+  public void anUnrecognizedSummaryCannotSkipTheBoundChecks() {
+    String message = TARGET_CARET.replace("source has", "source may be");
+    assertWithMessage("%s", message).that(checkInvariants(message)).hasSize(1);
+  }
+
+  @Test
+  public void aNestedSummaryChecksTheSourceBoundWithoutAPathLine() {
+    String nested = LEGACY_CARET.replace("in wildcard", "in nested wildcard");
+    assertWithMessage("%s", nested).that(checkInvariants(nested)).isEmpty();
+    String wrong = nested.replace("bound: @Nullable Object", "bound: Object");
+    assertWithMessage("%s", wrong).that(checkNotes(wrong)).hasSize(1);
+  }
+
+  @Test
+  public void aHiddenInnerBoundCanDifferFromTheBoundOnTheCaret() {
+    String message =
+        """
+        incompatible nullability in nested wildcard upper bound for E of List: source has @Nullable Object where target requires Object
+            source: Wild<?>
+                         ^ implicit upper bound: List<?> (from T of Wild)
+            target: Wild<? extends List<? extends Object>>
+                                              ^^^^^^
+            path: type argument for T of Wild -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard
+        """;
+    assertWithMessage("%s", message).that(checkInvariants(message)).isEmpty();
+  }
+
+  @Test
+  public void aSinglePathStillChecksTheComparedTargetBound() {
+    String message =
+        TARGET_CARET
+            + "    path: type argument for E of List -> lower bound of wildcard -> type argument for E of List -> upper bound of wildcard\n";
+    String wrong = message.replace("bound: @Nullable Object", "bound: Object");
+    assertWithMessage("%s", wrong).that(checkNotes(wrong)).hasSize(1);
+  }
+
   @Test
   public void aSingleNoteMustBlameTheFinalWildcardHolder() {
     String message =
         """
-        incompatible nullability in %s: source has @Nullable Object where target requires Object
+        incompatible nullability in nested wildcard upper bound for T of Legacy: source has @Nullable Object where target requires Object
+            path: %s
             %s
         """
             .formatted(NESTED_BOUND_PATH, LEGACY_NOTE);

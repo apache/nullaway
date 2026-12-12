@@ -33,11 +33,12 @@ public class CapturedIntersectionNoteTests extends MismatchMessageTestBase {
   public void anIntersectionBoundWithAnUnresolvedCaptureGetsNoNote() {
     assertMessage(
         """
-        incompatible nullability in type argument for E of Box -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard: source has @Nullable Object where target requires Object
+        incompatible nullability in nested wildcard upper bound for E of List: source has @Nullable Object where target requires Object
             source: capture of ?
                     ^^^^^^^^^^^^
             target: Box<? extends List<? extends Object>>
                                                  ^^^^^^
+            path: type argument for E of Box -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard
         """,
         """
         interface Marker {}

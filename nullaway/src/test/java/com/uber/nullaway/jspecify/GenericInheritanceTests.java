@@ -361,7 +361,7 @@ public class GenericInheritanceTests extends NullAwayTestsBase {
               }
 
               static <V extends @Nullable Object> MyFuture<List<V>> invalid() {
-                // BUG: Diagnostic contains: incompatible nullability in type argument for T of MyFuture -> type argument for E of List: source has @Nullable V where target requires V
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable V where target requires V
                 return new ListFuture<V>();
               }
             }

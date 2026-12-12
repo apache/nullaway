@@ -10,7 +10,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   public void repeatedTypeArgumentsMarkBothPositions() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List -> upper bound of wildcard and 1 other differing position: source has @Nullable Object where target requires Object
+        incompatible nullability in nested wildcard upper bound for E of List and 1 other differing position: source has @Nullable Object where target requires Object
             source: Box<Pair<List<?>, List<?>>>
                                   ^        ^
                                   1        2
@@ -44,7 +44,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   public void aSharedLowerBoundExplainsEachTargetPosition() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List -> lower bound of wildcard and 1 other differing position: source has String where target requires a supertype of @Nullable String
+        incompatible nullability in nested wildcard lower bound for E of List and 1 other differing position: source has String where target requires a supertype of @Nullable String
             source: Box<Pair<List<? super String>, List<? super String>>>
                                           ^^^^^^                ^^^^^^
                                           1                     2
@@ -55,12 +55,12 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             1. path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List -> lower bound of wildcard
                source: String
                target: a supertype of @Nullable String
-               reason: the target's ? super bound allows @Nullable String as input here. The source only guarantees it can accept String.
+               reason: the target's ? super bound @Nullable String must be a subtype of String.
          \s
             2. path: type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair -> type argument for E of List -> lower bound of wildcard
                source: String
                target: a supertype of @Nullable String
-               reason: the target's ? super bound allows @Nullable String as input here. The source only guarantees it can accept String.
+               reason: the target's ? super bound @Nullable String must be a subtype of String.
         """,
         """
         interface Pair<A, B> {}
@@ -78,7 +78,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   public void rebuiltTypesWithDifferentNullnessDoNotShareAComparison() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair -> upper bound of wildcard -> type argument for E of W -> upper bound of wildcard: source has @Nullable List<String> where target requires List<String>
+        incompatible nullability in nested wildcard upper bound for E of W: source has @Nullable List<String> where target requires List<String>
             source: Box<Pair<W<List<String>>, W<@Nullable List<String>>>>
                                                 ^^^^^^^^^^^^^^^^^^^^^^
             target: Box<? extends Pair<? extends W<? extends List<String>>, ? extends W<? extends List<String>>>>
@@ -100,7 +100,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   public void repeatedArgumentsInsideAWildcardBoundMarkBothPositions() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Envelope -> upper bound of wildcard -> type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List -> upper bound of wildcard and 1 other differing position: source has @Nullable Object where target requires Object
+        incompatible nullability in nested wildcard upper bound for E of List and 1 other differing position: source has @Nullable Object where target requires Object
             source: Envelope<Box<Pair<List<?>, List<?>>>>
                                            ^        ^
                                            1        2
@@ -135,7 +135,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   public void bothSourcePositionsAreMarkedWhenTheTargetHidesTheBound() {
     assertMessage(
         """
-        incompatible nullability in type argument for X of Box -> type argument for E of W -> upper bound of wildcard and 2 other differing positions: source has @Nullable String where target requires String
+        incompatible nullability in nested wildcard upper bound for E of W and 2 other differing positions: source has @Nullable String where target requires String
             source: Box<W<? extends @Nullable String>, capture of ? extends Pair<W<? extends @Nullable String>, W<? extends @Nullable String>>>
                                     ^^^^^^^^^^^^^^^^                                         ^^^^^^^^^^^^^^^^               ^^^^^^^^^^^^^^^^
                                     1                                                        2                              3
@@ -173,7 +173,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   public void sharedComparisonMarksTheSameResolvedPositionsOnce() {
     assertMessage(
         """
-        incompatible nullability in type argument for X of Box -> type argument for X of W -> upper bound of wildcard and 1 other differing position: source has @Nullable Object where target requires Object
+        incompatible nullability in nested wildcard upper bound for X of W and 1 other differing position: source has @Nullable Object where target requires Object
             source: Box<W<?>, Dup<W<?>>>
                           ^         ^
                           1         2
@@ -209,11 +209,11 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   public void differentTracksThatLoseTheWrittenSourceMarkCountOnce() {
     assertMessage(
         """
-        incompatible nullability in type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> upper bound of wildcard -> type argument for E of W -> upper bound of wildcard -> type argument for E of List: source has @Nullable String where target requires String
+        incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
             source: Box<W<? extends List<String>>, Pair<Sub<String>, Sub<Integer>>>
             target: Box<W<? extends List<String>>, ?>
-                                                   ^
-            note: for the marked ? in the target, NullAway uses the upper bound Pair<? extends W<? extends List<String>>, ? extends W<? extends List<String>>>
+                                                   ^ implicit upper bound: Pair<? extends W<? extends List<String>>, ? extends W<? extends List<String>>>
+            path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> upper bound of wildcard -> type argument for E of W -> upper bound of wildcard -> type argument for E of List
         """,
         """
         interface Pair<A, B> {}
@@ -232,7 +232,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
   public void substitutedAndWrittenBoundsReportTheSamePositions() {
     String bothPositions =
         """
-        incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for A of Pair -> upper bound of wildcard -> type argument for T of W -> upper bound of wildcard and 1 other differing position: source has @Nullable String where target requires String
+        incompatible nullability in nested wildcard upper bound for T of W and 1 other differing position: source has @Nullable String where target requires String
             source: List<Dup<W<@Nullable String>>>
                                ^^^^^^^^^^^^^^^^
                                1,2
@@ -256,7 +256,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             bothPositions,
             "SECOND_ONLY",
             """
-            incompatible nullability in type argument for E of List -> upper bound of wildcard -> type argument for B of Pair -> upper bound of wildcard -> type argument for T of W -> upper bound of wildcard: source has @Nullable String where target requires String
+            incompatible nullability in nested wildcard upper bound for T of W: source has @Nullable String where target requires String
                 source: List<Dup<W<@Nullable String>>>
                                    ^^^^^^^^^^^^^^^^
                 target: List<? extends Pair<?, ? extends W<? extends String>>>
@@ -264,7 +264,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             """,
             "WRAPPED",
             """
-            incompatible nullability in type argument for V of Map -> upper bound of wildcard -> type argument for A of Pair -> upper bound of wildcard -> type argument for T of W -> upper bound of wildcard and 1 other differing position: source has @Nullable String where target requires String
+            incompatible nullability in nested wildcard upper bound for T of W and 1 other differing position: source has @Nullable String where target requires String
                 source: Map<Integer, Dup<W<@Nullable String>>>
                                            ^^^^^^^^^^^^^^^^
                                            1,2
