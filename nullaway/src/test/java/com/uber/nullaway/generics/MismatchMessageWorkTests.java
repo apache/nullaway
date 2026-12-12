@@ -38,10 +38,9 @@ public class MismatchMessageWorkTests {
                       "-XepOpt:NullAway:ExcludedClassAnnotations=Test.Excluded")))
           .addSourceLines(
               "Test.java",
-"""
+              """
               import java.util.Collection;
-              import java.util.IdentityHashMap;
-import java.util.List;
+              import java.util.List;
               import org.jspecify.annotations.NullMarked;
               @NullMarked
               class Test {
