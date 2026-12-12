@@ -341,6 +341,7 @@ final class NullabilityMismatches {
       @Nullable TrackPosition source,
       @Nullable TrackPosition view,
       @Nullable Object symbolicSource,
+      @Nullable Object argumentPosition,
       boolean swapped) {
 
     /** Returns the projection state for a comparison in {@code frame}. */
@@ -350,6 +351,7 @@ final class NullabilityMismatches {
           TrackPosition.of(frame.source()),
           TrackPosition.of(frame.view()),
           frame.symbolicSource() == null ? null : typeKey.apply(frame.symbolicSource().keyType()),
+          frame.symbolicSource() == null ? null : frame.symbolicSource().argumentPosition(),
           frame.swapped());
     }
   }
@@ -376,6 +378,7 @@ final class NullabilityMismatches {
       @Nullable DeclaredSlot origin,
       Symbol.@Nullable TypeSymbol hiddenFormal,
       Symbol.@Nullable TypeSymbol variable,
+      @Nullable Object argumentPosition,
       @Nullable TypePath target,
       @Nullable TypePath source,
       @Nullable TypePath view,
@@ -391,6 +394,7 @@ final class NullabilityMismatches {
   private final IdentityHashMap<Symbol.TypeSymbol, Type.TypeVar> captureFormals =
       new IdentityHashMap<>(0);
   private final Set<RejectedPlacement> rejectedPlacements = new HashSet<>();
+  private final Map<ArgumentStep, Object> argumentPositions = new HashMap<>();
   private final Map<CaretStep, TypePath> caretPaths = new HashMap<>();
   private final Map<DeclaredView, Optional<Type>> declaredViews = new HashMap<>();
 
@@ -651,6 +655,7 @@ final class NullabilityMismatches {
             frame.source().origin(),
             frame.hiddenBound() != null && formal != null ? formal.tsym : null,
             frame.symbolicSource() == null ? null : frame.symbolicSource().variable(),
+            frame.symbolicSource() == null ? null : frame.symbolicSource().argumentPosition(),
             targetCaret,
             sourceCaret,
             viewCaret,
@@ -759,8 +764,17 @@ final class NullabilityMismatches {
             swapped);
   }
 
-  /** An implicit source bound before substitution of the outer type arguments. */
-  private record SymbolicSource(Type node, @Nullable Type holder) {
+  /** One step within the value of a variable in an implicit bound. */
+  private record ArgumentStep(
+      @Nullable Object parent, Symbol.TypeSymbol variable, TypePath.Step.Kind kind, int index) {}
+
+  /**
+   * A node in the declared bound with the outer variables left symbolic. Once the comparison
+   * reaches a variable, argumentPosition follows the steps inside its value. Opening another
+   * implicit bound preserves that position while starting a new declaration.
+   */
+  private record SymbolicSource(
+      Type node, @Nullable Type holder, @Nullable Object argumentPosition) {
     /** A wildcard can depend on the other arguments of its holder. */
     Type keyType() {
       return holder == null ? node : holder;
@@ -775,21 +789,32 @@ final class NullabilityMismatches {
   /** Follows an explicit step or opens the declaration of a nested implicit bound. */
   private @Nullable SymbolicSource followSymbolicSource(
       @Nullable SymbolicSource current, Type.@Nullable TypeVar formal, ComparisonStep step) {
+    Object position = current == null ? null : current.argumentPosition();
+    if (current != null && current.node() instanceof Type.TypeVar variable) {
+      position =
+          argumentPositions.computeIfAbsent(
+              new ArgumentStep(position, variable.tsym, step.kind(), step.index()),
+              unused -> new Object());
+      if (isShown(step)) {
+        return new SymbolicSource(variable, null, position);
+      }
+    }
     if (!isShown(step) && formal != null) {
       Type bound = formal.getUpperBound();
       Type holder = current == null ? null : current.holder();
       if (holder != null && holder.tsym.equals(formal.tsym.owner)) {
         bound = types.subst(bound, holder.tsym.type.getTypeArguments(), holder.getTypeArguments());
       }
-      return new SymbolicSource(bound, null);
+      return new SymbolicSource(bound, null, position);
     }
-    if (current == null || current.node() instanceof Type.TypeVar) {
-      return current;
+    if (current == null) {
+      return null;
     }
     Type child = TypePath.childAt(current.node(), step.kind(), step.index());
     return child == null
         ? null
-        : new SymbolicSource(child, child instanceof Type.WildcardType ? current.node() : null);
+        : new SymbolicSource(
+            child, child instanceof Type.WildcardType ? current.node() : null, position);
   }
 
   /** Names {@code step} for the {@code path} line, in the class the comparison stepped from. */

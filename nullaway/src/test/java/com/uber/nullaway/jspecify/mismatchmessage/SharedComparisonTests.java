@@ -702,4 +702,59 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             """))
         .doTest();
   }
+
+  @Test
+  public void substitutedArgumentsKeepTheirOwnPositionsInsideImplicitBounds() {
+    String pair = "type argument for ";
+    String element = " of Pair -> type argument for E of List";
+    String direct = "type argument for X of Direct -> ";
+    String hidden = "type argument for T of Direct -> upper bound of wildcard -> ";
+    String x = "type argument for X of Args -> ";
+    String y = "type argument for Y of Args -> ";
+    String e = "type argument for E of Cell";
+    String f =
+        "type argument for F of Cell -> upper bound of wildcard -> type argument for E of List";
+    makeHelper()
+        .expectErrorMessage(
+            "DIRECT",
+            paths(
+                direct + pair + "A" + element,
+                direct + pair + "B" + element,
+                hidden + pair + "A" + element,
+                hidden + pair + "B" + element))
+        .expectErrorMessage(
+            "CELLS",
+            new NumberedPaths(
+                8,
+                List.of(
+                    x + e,
+                    x + f,
+                    y + e,
+                    y + f,
+                    "type argument for T of Args -> upper bound of wildcard -> type argument for A of Pair -> "
+                        + e)))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface Mark {}
+            interface Pair<A, B> {}
+            interface Direct<X, T extends X> {}
+            void pair(Direct<Pair<List<@Nullable String>, List<@Nullable String>>, ?> s) {
+              // BUG: Diagnostic matches: DIRECT
+              Direct<Pair<List<String>, List<String>>, ?> t = s;
+              // BUG: Diagnostic matches: DIRECT
+              Direct<Pair<List<String>, List<@Mark String>>, ?> marked = s;
+            }
+            interface Cell<E extends @Nullable Object, F extends List<E>> {}
+            interface Args<X, Y, T extends Pair<X, Y>> {}
+            void cells(Args<Cell<@Nullable String, ?>, Cell<@Nullable String, ?>, ?> s) {
+              // BUG: Diagnostic matches: CELLS
+              Args<Cell<String, ?>, Cell<String, ?>, ?> t = s;
+              // BUG: Diagnostic matches: CELLS
+              Args<Cell<String, ?>, Cell<@Mark String, ?>, ?> marked = s;
+            }
+            """))
+        .doTest();
+  }
 }
