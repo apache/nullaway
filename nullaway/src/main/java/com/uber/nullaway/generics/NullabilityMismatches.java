@@ -93,6 +93,9 @@ final class NullabilityMismatches {
    * @param sourceHiddenBound the upper bound the check compared for the wildcard {@code
    *     sourcePrintedNode}, with its formal and whether the mismatch is at the bound itself, or
    *     {@code null} when the comparison follows only printed nodes
+   * @param targetProjection the declared class type that supplied the marked target argument, if
+   *     the comparison followed a type variable back to its written argument
+   * @param sourceProjection the corresponding declared class type on the marked source line
    * @param lowerBound the outermost lower-bound comparison containing this difference, if any
    */
   record Mismatch(
@@ -107,6 +110,8 @@ final class NullabilityMismatches {
       Type sourcePrintedNode,
       @Nullable Type targetHiddenBound,
       @Nullable HiddenBound sourceHiddenBound,
+      @Nullable Type targetProjection,
+      @Nullable Type sourceProjection,
       @Nullable LowerBoundComparison lowerBound) {}
 
   /**
@@ -142,8 +147,15 @@ final class NullabilityMismatches {
    *
    * @param declared the node of the declared supertype where the comparison stands, for {@code
    *     DECLARED} only
+   * @param projectedFrom the declared parent of a type variable followed back to its written
+   *     argument. A hidden bound keeps this parent so its captures use the same substitution.
    */
-  private record Track(State state, Type node, TypePath path, @Nullable Type declared) {
+  private record Track(
+      State state,
+      Type node,
+      TypePath path,
+      @Nullable Type declared,
+      @Nullable Type projectedFrom) {
 
     enum State {
       LOCATED,
@@ -153,12 +165,12 @@ final class NullabilityMismatches {
     }
 
     static Track located(Type node, TypePath path) {
-      return new Track(State.LOCATED, node, path, null);
+      return new Track(State.LOCATED, node, path, null, null);
     }
 
     /** Returns the track where the comparison leaves the written type at {@code track}. */
     static Track lost(Track track) {
-      return new Track(State.LOST, track.node(), track.path(), null);
+      return new Track(State.LOST, track.node(), track.path(), null, null);
     }
 
     /** Returns where a caret goes for this track, or {@code null} where it gets none. */
@@ -499,7 +511,7 @@ final class NullabilityMismatches {
             .orElse(null);
     return view == null
         ? Track.lost(track) // diff-coverage: ignore -- a view is a supertype
-        : new Track(Track.State.DECLARED, track.node(), track.path(), view);
+        : new Track(Track.State.DECLARED, track.node(), track.path(), view, null);
   }
 
   /** Computes how a declared supertype carries the written arguments. */
@@ -614,6 +626,8 @@ final class NullabilityMismatches {
             frame.sourceShown(),
             frame.target().state() == Track.State.HIDDEN ? frame.target().node() : null,
             frame.hiddenBound(),
+            frame.target().projectedFrom(),
+            (sourceCaret == null && view != null ? view : frame.source()).projectedFrom(),
             frame.lowerBound()));
   }
 
@@ -734,7 +748,8 @@ final class NullabilityMismatches {
       case LOCATED -> {
         if (!isShown(step)) {
           // the caret stays on the wildcard that hides the bound
-          yield new Track(Track.State.HIDDEN, step.child(), track.path(), null);
+          yield new Track(
+              Track.State.HIDDEN, step.child(), track.path(), null, track.projectedFrom());
         }
         Track child = childByPosition(track, step);
         yield child != null ? child : Track.lost(track);
@@ -799,8 +814,8 @@ final class NullabilityMismatches {
             ? writtenArgumentFor(typeVariable, (Type.ClassType) track.node(), track.path())
             : null;
     return written != null
-        ? written
-        : new Track(Track.State.DECLARED, track.node(), track.path(), child);
+        ? new Track(Track.State.LOCATED, written.node(), written.path(), null, declared)
+        : new Track(Track.State.DECLARED, track.node(), track.path(), child, null);
   }
 
   /**

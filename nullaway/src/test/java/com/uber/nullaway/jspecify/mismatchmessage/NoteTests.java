@@ -2224,6 +2224,66 @@ public class NoteTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void aWildcardKeepsTheDeclarationAlongTheComparedPath() {
+    makeHelper()
+        .expectErrorMessage(
+            "NESTED",
+            message ->
+                message.contains(
+                    "implicit upper bound: @Nullable Comparable<U> (from U of Wrapper)"))
+        .expectErrorMessage(
+            "REVERSED",
+            message -> message.contains("implicit upper bound: @Nullable Comparable<U>\n"))
+        .expectErrorMessage(
+            "ENCLOSING",
+            message ->
+                message.contains("implicit upper bound: @Nullable Comparable<U> (from U of Outer)"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Parent<T extends @Nullable Comparable<T>> {}
+            interface Base<B> {}
+            interface Wrapper<U extends @Nullable Comparable<U>> extends Base<Parent<U>> {}
+            class Outer<U extends @Nullable Comparable<U>> {
+              abstract class Child implements Parent<U> {}
+            }
+            void nested(Wrapper<?> source) {
+              // BUG: Diagnostic matches: NESTED
+              Base<? extends Parent<? extends Comparable<?>>> target = source;
+            }
+            void reversed(List<? super Base<? extends Parent<? extends Comparable<?>>>> source) {
+              // BUG: Diagnostic matches: REVERSED
+              List<? super Wrapper<?>> target = source;
+            }
+            void enclosing(Outer<?>.Child source) {
+              // BUG: Diagnostic matches: ENCLOSING
+              Parent<? extends Comparable<?>> target = source;
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
+  public void anUnrelatedDirectSupertypeCannotSupplyANestedBound() {
+    assertNoBoundAttribution(
+        """
+        interface Parent<A, B extends @Nullable List<? extends A>> {}
+        interface Base<V> {}
+        interface Wrapper<X, Y extends X, U extends @Nullable List<? extends Y>>
+            extends Parent<Y, U>, Base<Parent<X, U>> {}
+        void nested(Wrapper<?, ?, ?> source) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Base<? extends Parent<?, ? extends List<?>>> target = source;
+        }
+        void reversed(List<? super Base<? extends Parent<?, ? extends List<?>>>> source) {
+          // BUG: Diagnostic matches: NO_BOUND
+          List<? super Wrapper<?, ?, ?>> target = source;
+        }
+        """);
+  }
+
+  @Test
   public void inheritedCapturesNameTheFormalsOfThePrintedClass() {
     makeHelper()
         .expectErrorMessage(

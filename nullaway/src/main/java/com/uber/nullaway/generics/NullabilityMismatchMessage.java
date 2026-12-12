@@ -635,7 +635,10 @@ final class NullabilityMismatchMessage {
           continue;
         }
         PrintedHolder holder = printedHolder(targetType, mismatch.targetCaret());
-        String label = holder == null ? null : verifiedBound(holder, bound, recorded);
+        String label =
+            holder == null
+                ? null
+                : verifiedBound(holder, bound, recorded, mismatch.targetProjection());
         if (label != null && listed.size() == 1 && span.bareWildcard()) {
           return label;
         }
@@ -783,7 +786,9 @@ final class NullabilityMismatchMessage {
     // marks it, or, where no printed type does, the one javac links the wildcard to
     Type.TypeVar compared = hidden.formal();
     Type.TypeVar own = holder != null && holder.formal() != null ? holder.formal() : wildcard.bound;
-    if (own != null && compared != null && !boundsAgree(own, compared)) {
+    if (own != null
+        && compared != null
+        && !boundsAgree(own, compared, mismatch.sourceProjection())) {
       // the note would attribute the compared bound to a type parameter that declares another
       // (#2206)
       return SourceBoundExplanation.NONE;
@@ -793,7 +798,7 @@ final class NullabilityMismatchMessage {
     String bound =
         origin == null
             ? printableBound(hidden.bound())
-            : verifiedBound(origin.holder(), hidden.bound(), recorded);
+            : verifiedBound(origin.holder(), hidden.bound(), recorded, mismatch.sourceProjection());
     if (bound == null) {
       return SourceBoundExplanation.NONE;
     }
@@ -964,32 +969,21 @@ final class NullabilityMismatchMessage {
 
   /**
    * Whether {@code named}, the type parameter a note would name, declares the bound the check
-   * compared for {@code compared}. The declaration and nullness of each node must agree. Where the
-   * class of {@code named} extends the class of {@code compared}, the latter's type parameters and
-   * those of its enclosing types are replaced by the corresponding supertype arguments, as {@code
-   * SubSelf<U extends Comparable<U>> extends Self<U>} passes {@code U} for the {@code T} of {@code
-   * Self<T extends Comparable<T>>}.
+   * compared for {@code compared}. The declaration and nullness of each node must agree. The
+   * recorded {@code projection} supplies the arguments of the compared class along this path, even
+   * when that class is nested in another supertype argument.
    */
-  private boolean boundsAgree(Type.TypeVar named, Type.TypeVar compared) {
+  private boolean boundsAgree(
+      Type.TypeVar named, Type.TypeVar compared, @Nullable Type projection) {
     if (named.tsym.equals(compared.tsym)) {
       return true;
     }
     Type namedBound = GenericsUtils.declaredUpperBound(named, state, config, handler);
     Type comparedBound = GenericsUtils.declaredUpperBound(compared, state, config, handler);
-    if (compared.tsym.owner instanceof Symbol.ClassSymbol comparedClass
-        && named.tsym.owner instanceof Symbol.ClassSymbol namedClass) {
-      comparedBound = inDeclaration(comparedBound, comparedClass, namedClass);
+    if (projection != null) {
+      comparedBound = substituteArguments(comparedBound, projection, false);
     }
     return new BoundTypeComparison(null).matches(namedBound, comparedBound);
-  }
-
-  /** Expresses a supertype's bound or formal in the type variables of the printed class. */
-  private Type inDeclaration(Type type, Symbol.ClassSymbol owner, Symbol.TypeSymbol printed) {
-    if (owner.equals(printed)) {
-      return type;
-    }
-    Type passed = TypeSubstitutionUtils.asSuper(state.getTypes(), printed.type, owner, config);
-    return passed == null ? type : substituteArguments(type, passed, false);
   }
 
   /**
@@ -1117,7 +1111,10 @@ final class NullabilityMismatchMessage {
    * declaration with those positions left as formals, even when several hold the same capture.
    */
   private @Nullable String verifiedBound(
-      PrintedHolder holder, Type compared, NullabilityMismatches recorded) {
+      PrintedHolder holder,
+      Type compared,
+      NullabilityMismatches recorded,
+      @Nullable Type projection) {
     Type declared = holder.declaredBound();
     Type instantiated =
         printsTypeVariable(compared, Type.CapturedType.class::isInstance)
@@ -1127,10 +1124,12 @@ final class NullabilityMismatchMessage {
         new BoundTypeComparison(
             capture -> {
               Type.TypeVar formal = recorded.formalOfCapture(capture);
-              if (formal == null || !(formal.tsym.owner instanceof Symbol.ClassSymbol owner)) {
+              if (formal == null) {
                 return capture.tsym;
               }
-              return inDeclaration(formal, owner, holder.type().tsym).tsym;
+              return projection == null
+                  ? formal.tsym
+                  : substituteArguments(formal, projection, false).tsym;
             });
     return comparison.matches(instantiated, compared) ? printableBound(declared) : null;
   }
