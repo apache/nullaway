@@ -312,8 +312,7 @@ final class NullabilityMismatchMessage {
       message.append(
           String.format(
               Locale.ROOT,
-              "%s\n  and %d more differing position%s, not listed",
-              numbered ? "\n" : "",
+              "\n\n  and %d more differing position%s, not listed",
               mismatches.size() - listed.size(),
               mismatches.size() - listed.size() == 1 ? "" : "s"));
     }
