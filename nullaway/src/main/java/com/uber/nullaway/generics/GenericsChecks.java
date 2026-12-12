@@ -4988,8 +4988,8 @@ public final class GenericsChecks {
     inferredPolyExpressionTypes.put(polyExpressionTree, polyExpressionTypeWithTargetAnnotations);
   }
 
-  private static @Nullable Type syntheticNullableAnnotType;
-  private static @Nullable Type syntheticNonNullAnnotType;
+  private static volatile @Nullable Type syntheticNullableAnnotType;
+  private static volatile @Nullable Type syntheticNonNullAnnotType;
 
   /** Returns whether {@code annotationType} is one of NullAway's synthetic nullness annotations. */
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // deliberate singleton identity checks
@@ -5011,7 +5011,7 @@ public final class GenericsChecks {
    *     Symtab}.
    * @return a fake {@code Type} for a synthetic {@code @Nullable} annotation.
    */
-  public static Type getSyntheticNullableAnnotType(VisitorState state) {
+  public static synchronized Type getSyntheticNullableAnnotType(VisitorState state) {
     if (syntheticNullableAnnotType == null) {
       Names names = Names.instance(state.context);
       Symtab symtab = Symtab.instance(state.context);
@@ -5033,7 +5033,7 @@ public final class GenericsChecks {
    *     Symtab}.
    * @return a fake {@code Type} for a synthetic {@code @NonNull} annotation.
    */
-  public static Type getSyntheticNonNullAnnotType(VisitorState state) {
+  public static synchronized Type getSyntheticNonNullAnnotType(VisitorState state) {
     if (syntheticNonNullAnnotType == null) {
       Names names = Names.instance(state.context);
       Symtab symtab = Symtab.instance(state.context);

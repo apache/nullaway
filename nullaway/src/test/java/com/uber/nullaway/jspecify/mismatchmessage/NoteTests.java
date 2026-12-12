@@ -1928,4 +1928,256 @@ public class NoteTests extends MismatchMessageTestBase {
         }
         """);
   }
+
+  @Test
+  public void capturesDoNotAttributeNullnessToAContradictoryProjection() {
+    assertNoBoundAttribution(
+        """
+        static class Box<A extends @Nullable Object, B extends @NonNull A> {}
+        static Box<@Nullable String, ?> make() { throw new Error(); }
+        static void take(Box<@Nullable String, ? extends String> x) {}
+        void written(Box<@Nullable String, ?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          take(x);
+        }
+        void captured() {
+          // BUG: Diagnostic matches: NO_BOUND
+          take(make());
+        }
+        static class Nested<A extends @Nullable Object, B extends @Nullable List<@NonNull A>> {}
+        static Nested<@Nullable String, ?> factory() { throw new Error(); }
+        static void nested(Nested<@Nullable String, ? extends List<String>> x) {}
+        void nestedCapture() {
+          // BUG: Diagnostic matches: NO_BOUND
+          nested(factory());
+        }
+        """);
+  }
+
+  @Test
+  public void substitutedCapturesStayOutOfLabelsAndNotes() {
+    makeHelper()
+        .expectErrorMessage(
+            "HIDDEN",
+            message ->
+                message.contains("incompatible nullability")
+                    && checkNotes(message).isEmpty()
+                    && !message.contains("implicit upper bound:")
+                    && !message.contains("note:"))
+        .expectErrorMessage(
+            "CONCRETE",
+            message ->
+                message.contains(
+                    "implicit upper bound: @Nullable List<ArrayList<String>> (from B of Box)"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+          interface Box<A, B extends @Nullable List<A>> {}
+          static <A> List<Box<A, ?>> pair(A a) { throw new Error(); }
+          static <A> List<Box<A, ? super ArrayList<A>>> lower(A a) { throw new Error(); }
+          static <A> Map<@Nullable String, Box<A, ?>> map(A a) { throw new Error(); }
+          static void take(List<? extends Box<?, ? extends List<?>>> xs) {}
+          static void takeMap(Map<String, ? extends Box<?, ? extends List<?>>> xs) {}
+          void bare(List<?> xs) {
+            // BUG: Diagnostic matches: HIDDEN
+            take(pair(xs));
+          }
+          void lowerBound(List<?> xs) {
+            // BUG: Diagnostic matches: HIDDEN
+            take(lower(xs));
+          }
+          void numbered(List<?> xs) {
+            // BUG: Diagnostic matches: HIDDEN
+            takeMap(map(xs));
+          }
+          void concrete() {
+            // BUG: Diagnostic matches: CONCRETE
+            take(pair(new ArrayList<String>()));
+          }
+          """))
+        .doTest();
+  }
+
+  @Test
+  public void aliasedCapturesKeepTheirDeclarationPositions() {
+    makeHelper()
+        .expectErrorMessage(
+            "LIST",
+            message ->
+                message.contains(
+                    "for C of Alt, whose upper bound is @Nullable List<B> (JLS 5.1.10)"))
+        .expectErrorMessage(
+            "MAP",
+            message ->
+                message.contains(
+                    "for C of Triple, whose upper bound is @Nullable Map<B, A> (JLS 5.1.10)"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Alt<A, B, C extends @Nullable List<B>> {}
+            interface Triple<A, B, C extends @Nullable Map<B, A>> {}
+            interface Input<T> {
+              Alt<T, T, ?> same();
+              Triple<T, T, ?> repeat();
+            }
+            void take(Alt<?, ?, ? extends List<?>> value) {}
+            void takeMap(Triple<?, ?, ? extends Map<?, ?>> value) {}
+            void same(Input<?> xs) {
+              // BUG: Diagnostic matches: LIST
+              take(xs.same());
+            }
+            void repeat(Input<?> xs) {
+              // BUG: Diagnostic matches: MAP
+              takeMap(xs.repeat());
+            }
+            """))
+        .doTest();
+  }
+
+  @Test
+  public void anExplicitNullableParentBoundIsIndependentOfTheUnannotatedDefault() {
+    assertMessage(
+        """
+        incompatible nullability in wildcard upper bound for T of Parent: source has @Nullable Object where target requires Object
+            source: Child<?>
+                          ^ implicit upper bound: @Nullable Object (from U of Child)
+            target: Parent<? extends Object>
+                                     ^^^^^^
+        """,
+        """
+        @NullUnmarked static class Parent<T extends @Nullable Object> {}
+        @NullUnmarked static class Child<U> extends Parent<U> {}
+        void explicitParent(Child<?> x) {
+          // BUG: Diagnostic matches: MESSAGE
+          Parent<? extends Object> y = x;
+        }
+        """);
+  }
+
+  /** Requires each marked conversion to fail without attributing a bound to the source. */
+  private void assertNoBoundAttribution(String members) {
+    makeHelper()
+        .expectErrorMessage(
+            "NO_BOUND",
+            message ->
+                message.contains("incompatible nullability")
+                    && !message.contains("implicit upper bound:")
+                    && !message.contains("note:"))
+        .addSourceLines("Test.java", nullMarkedClass(members))
+        .doTest();
+  }
+
+  @Test
+  public void aProjectionStillMattersWhenTheArgumentIsNonNull() {
+    assertNoBoundAttribution(
+        """
+        class Parent<X extends @Nullable Object, V extends @Nullable List<X>> {}
+        class Sub<T extends @Nullable Object, W extends @Nullable List<@NonNull T>> extends Parent<T,W> {}
+        void convert(Sub<String, ?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Parent<String, ? extends Object> y = x;
+        }
+        """);
+  }
+
+  @Test
+  public void aRawBoundDiffersFromAParameterizedBound() {
+    assertNoBoundAttribution(
+        """
+        class Parent<X extends @Nullable List> {}
+        class Sub<W extends @Nullable List<?>> extends Parent<W> {}
+        void convert(Sub<?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Parent<? extends Object> y = x;
+        }
+        """);
+  }
+
+  @Test
+  public void aRawLowerConstraintDiffersFromAParameterizedConstraint() {
+    assertNoBoundAttribution(
+        """
+        static class Parent<X extends @Nullable List<? super List<?>>> {}
+        static class Sub<W extends @Nullable List<? super List>> extends Parent<W> {}
+        void convert(Sub<?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Parent<? extends Object> y = x;
+        }
+        """);
+  }
+
+  @Test
+  public void anExplicitExtendsConstraintDiffersFromAnUnboundedWildcard() {
+    assertNoBoundAttribution(
+        """
+        class Parent<X extends @Nullable List<?>> {}
+        class Sub<W extends @Nullable List<? extends Object>> extends Parent<W> {}
+        void convert(Sub<?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Parent<? extends Object> y = x;
+        }
+        """);
+  }
+
+  @Test
+  public void aWildcardConstraintRetainsNestedNullness() {
+    assertNoBoundAttribution(
+        """
+        class Parent<X extends @Nullable List<? extends @Nullable String>> {}
+        class Sub<W extends @Nullable List<? extends String>> extends Parent<W> {}
+        void convert(Sub<?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Parent<? extends Object> y = x;
+        }
+        """);
+  }
+
+  @Test
+  public void aRefinedIntersectionComponentChangesTheBound() {
+    assertNoBoundAttribution(
+        """
+        interface Pair<T extends @Nullable Object> {}
+        interface Marker {}
+        interface Marker2 extends Marker {}
+        class Parent<X extends Pair<@Nullable String> & Marker> {}
+        class Sub<W extends Pair<@Nullable String> & Marker2> extends Parent<W> {}
+        void convert(Sub<?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Parent<? extends Pair<String>> y = x;
+        }
+        """);
+  }
+
+  @Test
+  public void aSingleInterfaceCannotNameAnIntersection() {
+    assertNoBoundAttribution(
+        """
+        interface Pair<T extends @Nullable Object> {}
+        interface Marker {}
+        interface Both extends Pair<@Nullable String>, Marker {}
+        class Parent<X extends Pair<@Nullable String> & Marker> {}
+        class Sub<W extends Both> extends Parent<W> {}
+        void convert(Sub<?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Parent<? extends Pair<String>> y = x;
+        }
+        """);
+  }
+
+  @Test
+  public void anExtraInterfaceCannotNameASingleBound() {
+    assertNoBoundAttribution(
+        """
+        interface Pair<T extends @Nullable Object> {}
+        interface Marker {}
+        class Parent<X extends Pair<@Nullable String>> {}
+        class Sub<W extends Pair<@Nullable String> & Marker> extends Parent<W> {}
+        void convert(Sub<?> x) {
+          // BUG: Diagnostic matches: NO_BOUND
+          Parent<? extends Pair<String>> y = x;
+        }
+        """);
+  }
 }

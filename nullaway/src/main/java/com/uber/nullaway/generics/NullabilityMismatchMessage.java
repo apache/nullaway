@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -201,6 +202,9 @@ final class NullabilityMismatchMessage {
    * count the messages built, since building one reruns the nullability check over both types.
    */
   @VisibleForTesting static volatile @Nullable Runnable buildListener;
+
+  @VisibleForTesting static volatile @Nullable BiConsumer<Type, Type> boundPairListener;
+  @VisibleForTesting static volatile @Nullable Consumer<Symbol.TypeSymbol> projectionListener;
 
   /** Receives the label of each marked type row the renderer builds. */
   @VisibleForTesting static volatile @Nullable Consumer<String> markedTypeListener;
@@ -583,7 +587,7 @@ final class NullabilityMismatchMessage {
         int index = number - 1;
         Type bound = listed.get(index).targetHiddenBound();
         if (bound != null && span.bareWildcard()) {
-          String printed = printedCapturedBound(bound, null, null);
+          String printed = printableBound(bound);
           if (printed != null) {
             bounds.put(index, printed);
             break;
@@ -678,7 +682,7 @@ final class NullabilityMismatchMessage {
    * it comes from, names that parameter. Produces no explanation where the printed node is not a
    * wildcard, its bound is written out, the check compared no bound below it, the wildcard's own
    * type parameter declares a different bound (#2206), the rendered bound of a written wildcard
-   * differs from the compared bound, or {@link #printedCapturedBound} cannot render the bound of a
+   * differs from the compared bound, or {@link #printableBound} cannot render the bound of a
    * capture.
    *
    * <p>A wildcard with no explicit upper bound and a captured one both take a bound the printed
@@ -735,11 +739,15 @@ final class NullabilityMismatchMessage {
     }
     BoundOrigin origin =
         compared == null ? null : boundOrigin(holder, compared, wildcard, printedNode, hidden);
+    String bound =
+        origin == null
+            ? printableBound(hidden.bound())
+            : verifiedBound(origin.holder(), hidden.bound(), recorded);
+    if (bound == null) {
+      return SourceBoundExplanation.NONE;
+    }
     if (printedNode instanceof Type.CapturedType) {
-      String note =
-          capturedWildcardNote(
-              wildcard, holder == null ? null : holder.type(), origin, hidden.bound());
-      return new SourceBoundExplanation(note, null);
+      return new SourceBoundExplanation(capturedWildcardNote(wildcard, origin, bound), null);
     }
     if (wildcard.kind == BoundKind.EXTENDS) {
       return SourceBoundExplanation.NONE; // diff-coverage: ignore -- the bound is explicit
@@ -754,26 +762,10 @@ final class NullabilityMismatchMessage {
     String hasBound =
         unbounded ? " has the upper bound" : " has no upper bound of its own; its upper bound is";
     if (origin == null) {
-      // no type parameter this message prints stands behind the bound: the wildcard sits at no
-      // position of a printed type, as below the root of a supertype view (#2197), or the variable
-      // it instantiates has no named owner. The note says what the bound is and leaves where it
-      // came from alone. "in the source" tells it from a wildcard of the target; below the root the
-      // ? itself is in a declaration this message does not print
-      Type upperBound = hidden.bound();
-      if (printsTypeVariable(upperBound, Type.CapturedType.class::isInstance)) {
-        return SourceBoundExplanation.NONE;
-      }
+      String location = caret == null ? "a supertype of the source" : "the source";
       return new SourceBoundExplanation(
-          String.format(
-              "%s in the source%s %s (JLS 5.1.10)",
-              source, hasBound, GenericsChecks.prettyTypeForError(upperBound, state)),
-          null);
+          String.format("%s in %s%s %s (JLS 5.1.10)", source, location, hasBound, bound), null);
     }
-    if (!new BoundTypeComparison(recorded)
-        .matches(origin.holder().declaredBound(), hidden.bound())) {
-      return SourceBoundExplanation.NONE;
-    }
-    String bound = GenericsChecks.prettyTypeForError(origin.holder().declaredBound(), state);
     if (annotateCaret) {
       return new SourceBoundExplanation(
           origin.unannotatedNote(), String.format("%s (from %s)", bound, origin.named()));
@@ -941,7 +933,7 @@ final class NullabilityMismatchMessage {
         && named.tsym.owner instanceof Symbol.ClassSymbol namedClass) {
       Type passed = TypeSubstitutionUtils.asSuper(types, namedClass.type, comparedClass, config);
       if (passed != null) {
-        comparedBound = substituteStatedArguments(comparedBound, passed);
+        comparedBound = substituteArguments(comparedBound, passed, false);
       }
     }
     return new BoundTypeComparison(null).matches(namedBound, comparedBound);
@@ -974,6 +966,10 @@ final class NullabilityMismatchMessage {
           .add(compared)) {
         return true;
       }
+      var listener = boundPairListener;
+      if (listener != null) {
+        listener.accept(declared, compared);
+      }
       if (declared.getTag() != compared.getTag()
           || checks.isNullableAnnotated(declared) != checks.isNullableAnnotated(compared)) {
         return false;
@@ -989,9 +985,14 @@ final class NullabilityMismatchMessage {
       if (declared instanceof Type.TypeVar variable
           && GenericsUtils.isAnnotatedAsNonNull(declared, config)
               != GenericsUtils.isAnnotatedAsNonNull(compared, config)
-          && checkedProjections.add(variable.tsym)
-          && GenericsUtils.upperBoundIsNullable(variable.asElement(), config, handler, state)) {
-        return false;
+          && checkedProjections.add(variable.tsym)) {
+        var projection = projectionListener;
+        if (projection != null) {
+          projection.accept(variable.tsym);
+        }
+        if (GenericsUtils.upperBoundIsNullable(variable.asElement(), config, handler, state)) {
+          return false;
+        }
       }
       if (declared instanceof Type.ArrayType array && compared instanceof Type.ArrayType other) {
         return matches(array.elemtype, other.elemtype);
@@ -1048,34 +1049,10 @@ final class NullabilityMismatchMessage {
     }
   }
 
-  /**
-   * Returns the note for a captured wildcard. It states the compared upper bound and identifies the
-   * type parameter when {@code origin} names one. Returns {@code null} if {@link
-   * #printedCapturedBound} cannot render the bound.
-   *
-   * <p>The bound of a capture refers to the captures the class holds as its type arguments, its own
-   * included where the type parameter's bound refers to it, as in {@code Self<T extends
-   * Comparable<T>>}. Each capture among the type arguments of {@code holder} is printed as the type
-   * parameter it instantiates.
-   *
-   * @param wildcard the wildcard the capture was made from
-   * @param holder the printed class type that holds the capture as a type argument, or {@code null}
-   *     where the wildcard sits at no position of a printed type
-   * @param origin the type parameter the capture takes its bound from, or {@code null} where the
-   *     message prints none
-   * @param comparedBound the upper bound of the capture the check compared
-   */
-  private @Nullable String capturedWildcardNote(
-      Type.WildcardType wildcard,
-      Type.@Nullable ClassType holder,
-      @Nullable BoundOrigin origin,
-      Type comparedBound) {
+  /** Describes the capture using the verified declaration or an unnamed printable bound. */
+  private String capturedWildcardNote(
+      Type.WildcardType wildcard, @Nullable BoundOrigin origin, String bound) {
     String captured = "capture of " + GenericsChecks.prettyTypeForError(wildcard, state);
-    String bound =
-        printedCapturedBound(comparedBound, holder, origin == null ? null : origin.owner());
-    if (bound == null) {
-      return null;
-    }
     return origin == null
         ? String.format(
             "%s is a captured wildcard whose upper bound is %s (JLS 5.1.10)", captured, bound)
@@ -1085,47 +1062,26 @@ final class NullabilityMismatchMessage {
   }
 
   /**
-   * Returns {@code bound} printed with each capture among the type arguments of {@code holder}
-   * replaced by the type parameter it instantiates, or {@code null} where the result still prints a
-   * capture, or prints a type parameter of {@code holder}'s class or of a class enclosing it while
-   * {@code namedClass} is another class or {@code null}.
-   *
-   * @param holder the printed class type whose captures are replaced, or {@code null} for none
-   * @param namedClass the class the note names, or {@code null} where it names none
+   * Checks the declaration with captures substituted in their original positions. Prints the
+   * declaration with those positions left as formals, even when several hold the same capture.
    */
-  private @Nullable String printedCapturedBound(
-      Type bound, Type.@Nullable ClassType holder, Symbol.@Nullable ClassSymbol namedClass) {
-    Type printed = bound;
-    if (holder != null) {
-      ListBuffer<Type> from = new ListBuffer<>();
-      ListBuffer<Type> to = new ListBuffer<>();
-      Iterator<Type> formal = holder.tsym.type.getTypeArguments().iterator();
-      for (Type argument : holder.getTypeArguments()) {
-        Type parameter = formal.next();
-        if (argument instanceof Type.CapturedType) {
-          from.append(argument);
-          to.append(parameter);
-        }
-      }
-      // Types.subst finds a capture by identity, ignoring its annotations, and does not descend
-      // into its bound
-      printed =
-          TypeSubstitutionUtils.subst(state.getTypes(), bound, from.toList(), to.toList(), config);
-      Symbol holderClass = holder.tsym;
-      if (!holderClass.equals(namedClass)
-          && printsTypeVariable(
-              printed,
-              t ->
-                  !(t instanceof Type.CapturedType)
-                      && t.tsym.owner instanceof Symbol.ClassSymbol declaring
-                      && holderClass.isEnclosedBy(declaring))) {
-        return null;
-      }
-    }
-    if (printsTypeVariable(printed, Type.CapturedType.class::isInstance)) {
-      return null;
-    }
-    return GenericsChecks.prettyTypeForError(printed, state);
+  private @Nullable String verifiedBound(
+      PrintedHolder holder, Type compared, NullabilityMismatches recorded) {
+    Type declared = holder.declaredBound();
+    Type instantiated =
+        printsTypeVariable(compared, Type.CapturedType.class::isInstance)
+            ? substituteArguments(declared, holder.type(), true)
+            : declared;
+    return new BoundTypeComparison(recorded).matches(instantiated, compared)
+        ? printableBound(declared)
+        : null;
+  }
+
+  /** Returns the bound only if all its type variables have printable names. */
+  private @Nullable String printableBound(Type bound) {
+    return printsTypeVariable(bound, Type.CapturedType.class::isInstance)
+        ? null
+        : GenericsChecks.prettyTypeForError(bound, state);
   }
 
   /**
@@ -1188,14 +1144,14 @@ final class NullabilityMismatchMessage {
     Type declared =
         GenericsUtils.declaredUpperBound(
             (Type.TypeVar) holder.tsym.type.getTypeArguments().get(index), state, config, handler);
-    return substituteStatedArguments(declared, holder);
+    return substituteArguments(declared, holder, false);
   }
 
   /**
-   * Substitutes the non-wildcard, non-capture type arguments of {@code holder} and its enclosing
-   * types into {@code bound}. Pairs arguments with their own declaration at each level.
+   * Substitutes either captures or concrete arguments of the holder and its enclosing types.
+   * Wildcards keep their formal until the comparison identifies their capture.
    */
-  private Type substituteStatedArguments(Type bound, Type holder) {
+  private Type substituteArguments(Type bound, Type holder, boolean captures) {
     ListBuffer<Type> from = new ListBuffer<>();
     ListBuffer<Type> to = new ListBuffer<>();
     for (Type level = holder;
@@ -1206,8 +1162,9 @@ final class NullabilityMismatchMessage {
       while (arguments.hasNext() && formals.hasNext()) {
         Type argument = arguments.next();
         Type formal = formals.next();
-        if (GenericsUtils.asWildcard(argument) == null
-            && !(argument instanceof Type.CapturedType)) {
+        if (captures
+            ? argument instanceof Type.CapturedType
+            : GenericsUtils.asWildcard(argument) == null) {
           from.append(formal);
           to.append(argument);
         }

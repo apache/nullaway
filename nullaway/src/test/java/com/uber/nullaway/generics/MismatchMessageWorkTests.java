@@ -288,4 +288,54 @@ import java.util.List;
                 .formatted(members))
         .doTest();
   }
+
+  @Test
+  public void aSharedCapturePairIsComparedOnlyOnce() {
+    AtomicInteger comparisons = new AtomicInteger();
+    NullabilityMismatchMessage.boundPairListener =
+        (declared, compared) -> {
+          if (compared instanceof com.sun.tools.javac.code.Type.CapturedType) {
+            comparisons.incrementAndGet();
+          }
+        };
+    try {
+      compileMismatch(
+          """
+          interface Pair<A, B> {}
+          static class Shared<T extends @Nullable Pair<T, T>> {}
+          void shared(Shared<?> x) {
+            // BUG: Diagnostic contains: incompatible nullability
+            Shared<? extends Pair<?, ?>> y = x;
+          }
+          """);
+    } finally {
+      NullabilityMismatchMessage.boundPairListener = null;
+    }
+    assertWithMessage("comparisons of the capture in Pair<T, T>")
+        .that(comparisons.get())
+        .isEqualTo(1);
+  }
+
+  @Test
+  public void repeatedProjectionsCheckTheVariableBoundOnce() {
+    AtomicInteger projections = new AtomicInteger();
+    NullabilityMismatchMessage.projectionListener = symbol -> projections.incrementAndGet();
+    try {
+      compileMismatch(
+          """
+          static class Base<A extends Object, T extends @Nullable Map<A, A>> {}
+          static class Sub<A extends Object, U extends @Nullable Map<@NonNull A, @NonNull A>>
+              extends Base<A, U> {}
+          void projected(Sub<String, ?> x) {
+            // BUG: Diagnostic contains: incompatible nullability
+            Base<String, ? extends Map<String, String>> y = x;
+          }
+          """);
+    } finally {
+      NullabilityMismatchMessage.projectionListener = null;
+    }
+    assertWithMessage("nullness checks of A in both Map positions")
+        .that(projections.get())
+        .isEqualTo(1);
+  }
 }
