@@ -1,6 +1,8 @@
 package com.uber.nullaway.jspecify.mismatchmessage;
 
+import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import org.junit.Test;
 
 /** Checks that shared wildcard comparisons keep the positions of their visible occurrences. */
@@ -410,6 +412,66 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
           Test.<List<? super List<?>>>take(value);
         }
         """))
+        .doTest();
+  }
+
+  /** Matches all the numbered paths in order, including their total before truncation. */
+  private static Predicate<String> paths(String... expected) {
+    return new NumberedPaths(List.of(expected));
+  }
+
+  private record NumberedPaths(List<String> expected) implements Predicate<String> {
+    @Override
+    public boolean test(String message) {
+      return message.contains(" and " + (expected.size() - 1) + " other differing position")
+          && message
+              .lines()
+              .filter(line -> line.contains(". path: "))
+              .map(line -> line.substring(line.indexOf(". path: ") + 8))
+              .toList()
+              .equals(expected);
+    }
+  }
+
+  @Test
+  public void aWildcardRetainsRejectionsFromFreshCachedAndIntersectionComparisons() {
+    String first = "type argument for A of P -> ";
+    String second = "type argument for B of P -> ";
+    String upper = "upper bound of wildcard -> ";
+    String element = "type argument for E of List";
+    String nested = element + " -> " + upper + element + " -> " + element;
+    String x = "type argument for X of I";
+    String bound = "type argument for T of I -> " + upper + element;
+    makeHelper()
+        .expectErrorMessage("FRESH", paths(first + nested, second + upper + nested))
+        .expectErrorMessage(
+            "CACHED",
+            paths(first + element, second + first + nested, second + second + upper + nested))
+        .expectErrorMessage(
+            "INTERSECTION",
+            paths(first + x, first + bound, second + upper + x, second + upper + bound))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface P<A extends @Nullable Object, B extends @Nullable Object> {}
+            void fresh(P<List<? extends List<List<@Nullable String>>>,
+                ? extends List<? extends List<List<@Nullable String>>>> s) {
+              // BUG: Diagnostic matches: FRESH
+              P<List<? extends List<List<String>>>, ? extends List<? extends List<List<String>>>> t = s;
+            }
+            void cached(P<List<@Nullable String>, P<List<? extends List<List<@Nullable String>>>,
+                ? extends List<? extends List<List<@Nullable String>>>>> s) {
+              // BUG: Diagnostic matches: CACHED
+              P<List<String>, P<List<? extends List<List<String>>>, ? extends List<? extends List<List<String>>>>> t = s;
+            }
+            interface Mark {}
+            interface I<X extends @Nullable Object, T extends List<X> & Mark> {}
+            void intersection(P<I<@Nullable String, ?>, ? extends I<@Nullable String, ?>> s) {
+              // BUG: Diagnostic matches: INTERSECTION
+              P<I<String, ?>, ? extends I<String, ?>> t = s;
+            }
+            """))
         .doTest();
   }
 }
