@@ -117,16 +117,16 @@ final class NullabilityMismatches {
 
   /**
    * The upper bound the check compared below a wildcard whose bound the printer does not show, and
-   * the steps the comparison took from that bound to the node it stands at.
+   * whether the comparison stopped at the bound itself.
    *
    * @param bound the upper bound, as the check compared it
-   * @param steps the steps from {@code bound}, named for the classes compared
+   * @param atRoot whether the mismatch is on the bound itself
    * @param formal the type parameter whose declared bound the check took for the wildcard: the one
    *     at the wildcard's position in the class the check compared there. {@code null} where the
    *     check reached the wildcard by another step than into a type argument, and so took the bound
    *     from the type parameter javac links the wildcard to
    */
-  record HiddenBound(Type bound, TypePath steps, Type.@Nullable TypeVar formal) {}
+  record HiddenBound(Type bound, boolean atRoot, Type.@Nullable TypeVar formal) {}
 
   /**
    * The written type a comparison is followed in, and how far it could be followed.
@@ -671,15 +671,13 @@ final class NullabilityMismatches {
       source = follow(source, sourceStep);
       view = view == null ? null : follow(view, sourceStep);
       if (hiddenBound != null) {
-        hiddenBound =
-            new HiddenBound(
-                hiddenBound.bound(),
-                hiddenBound.steps().then(comparedStep(sourceStep)),
-                hiddenBound.formal());
+        if (hiddenBound.atRoot()) {
+          hiddenBound = new HiddenBound(hiddenBound.bound(), false, hiddenBound.formal());
+        }
       } else if (isShown(sourceStep)) {
         sourceShown = sourceStep.child();
       } else {
-        hiddenBound = new HiddenBound(sourceStep.child(), TypePath.root(), sourceFormal);
+        hiddenBound = new HiddenBound(sourceStep.child(), true, sourceFormal);
       }
       sourceFormal =
           sourceStep.kind() == TypePath.Step.Kind.TYPE_ARGUMENT

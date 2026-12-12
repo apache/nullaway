@@ -334,7 +334,7 @@ final class NullabilityMismatchMessage {
       return false;
     }
     var hidden = mismatch.sourceHiddenBound();
-    if (hidden != null && (explanation.implicitBound() == null || !hidden.steps().isRoot())) {
+    if (hidden != null && (explanation.implicitBound() == null || !hidden.atRoot())) {
       return false;
     }
     return mismatch.targetHiddenBound() == null
@@ -916,8 +916,8 @@ final class NullabilityMismatchMessage {
    *     caller has found to declare the bound the type parameter of {@code holder} declares
    * @param printedNode the wildcard or capture under the caret
    * @param wildcard {@code printedNode} as a wildcard, the captured one for a capture
-   * @param hidden the bound the check compared for the wildcard, and the steps from it to the node
-   *     where the two types differ
+   * @param hidden the bound the check compared for the wildcard, and whether the mismatch is at
+   *     that bound
    */
   private @Nullable BoundOrigin boundOrigin(
       @Nullable PrintedHolder holder,
@@ -952,7 +952,7 @@ final class NullabilityMismatchMessage {
     Symbol.ClassSymbol comparedClass = typeVariableOwner(compared);
     boolean unannotated =
         comparedClass != null
-            && hidden.steps().isRoot()
+            && hidden.atRoot()
             && GenericsUtils.fromUnannotatedMethodOrClass(compared.tsym, config, handler, state)
             && comparedBound.tsym.equals(compared.getUpperBound().tsym)
             && GenericsUtils.hasSyntheticNullable(comparedBound, state)
