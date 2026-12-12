@@ -767,4 +767,65 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             """))
         .doTest();
   }
+
+  @Test
+  public void forwardedArgumentsInSubstitutedBoundsCountOnce() {
+    String upper = " -> upper bound of wildcard -> ";
+    String visible = "type argument for X of Direct" + upper;
+    String hidden = "type argument for T of Direct" + upper;
+    String a = "type argument for A of Pair";
+    String b = "type argument for B of Pair";
+    String element = " -> type argument for E of List";
+    makeHelper()
+        .expectErrorMessage("LEAF", paths(visible + a, visible + b, hidden + a))
+        .expectErrorMessage(
+            "DUP", paths(visible + a + element, visible + b + element, hidden + a + element))
+        .expectErrorMessage(
+            "DEEP",
+            paths(
+                visible + a + upper + a + element,
+                visible + a + upper + b + element,
+                visible + b + upper + a + element,
+                visible + b + upper + b + element,
+                hidden + a + upper + a + element))
+        .expectErrorMessage(
+            "PAIR",
+            paths(
+                visible + a + element,
+                visible + b + element,
+                hidden + a + element,
+                hidden + b + element))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface Mark {}
+            interface Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+            interface Dup<E extends @Nullable Object> extends Pair<E, E> {}
+            interface Direct<X, T extends X> {}
+            void leaf(Direct<Dup<@Nullable String>, ?> s) {
+              // BUG: Diagnostic matches: LEAF
+              Direct<? extends Pair<String, String>, ?> t = s;
+            }
+            void forwarded(Direct<Dup<List<@Nullable String>>, ?> s) {
+              // BUG: Diagnostic matches: DUP
+              Direct<? extends Pair<List<String>, List<String>>, ?> t = s;
+              // BUG: Diagnostic matches: DUP
+              Direct<? extends Pair<List<String>, List<@Mark String>>, ?> marked = s;
+            }
+            void nested(Direct<Dup<Dup<List<@Nullable String>>>, ?> s) {
+              // BUG: Diagnostic matches: DEEP
+              Direct<? extends Pair<? extends Pair<List<String>, List<String>>, ? extends Pair<List<String>, List<String>>>, ?> t = s;
+              // BUG: Diagnostic matches: DEEP
+              Direct<? extends Pair<? extends Pair<List<String>, List<String>>, ? extends Pair<List<String>, List<@Mark String>>>, ?> marked = s;
+            }
+            void independent(Direct<Pair<List<@Nullable String>, List<@Nullable String>>, ?> s) {
+              // BUG: Diagnostic matches: PAIR
+              Direct<? extends Pair<List<String>, List<String>>, ?> t = s;
+              // BUG: Diagnostic matches: PAIR
+              Direct<? extends Pair<List<String>, List<@Mark String>>, ?> marked = s;
+            }
+            """))
+        .doTest();
+  }
 }

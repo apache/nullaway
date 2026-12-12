@@ -351,7 +351,7 @@ final class NullabilityMismatches {
           TrackPosition.of(frame.source()),
           TrackPosition.of(frame.view()),
           frame.symbolicSource() == null ? null : typeKey.apply(frame.symbolicSource().keyType()),
-          frame.symbolicSource() == null ? null : frame.symbolicSource().argumentPosition(),
+          frame.symbolicSource() == null ? null : frame.symbolicSource().position(),
           frame.swapped());
     }
   }
@@ -377,7 +377,6 @@ final class NullabilityMismatches {
       Symbol.TypeSymbol rhs,
       @Nullable DeclaredSlot origin,
       Symbol.@Nullable TypeSymbol hiddenFormal,
-      Symbol.@Nullable TypeSymbol variable,
       @Nullable Object argumentPosition,
       @Nullable TypePath target,
       @Nullable TypePath source,
@@ -394,7 +393,7 @@ final class NullabilityMismatches {
   private final IdentityHashMap<Symbol.TypeSymbol, Type.TypeVar> captureFormals =
       new IdentityHashMap<>(0);
   private final Set<RejectedPlacement> rejectedPlacements = new HashSet<>();
-  private final Map<ArgumentStep, Object> argumentPositions = new HashMap<>();
+  private final Map<ArgumentPosition, Object> argumentPositions = new HashMap<>();
   private final Map<CaretStep, TypePath> caretPaths = new HashMap<>();
   private final Map<DeclaredView, Optional<Type>> declaredViews = new HashMap<>();
 
@@ -494,10 +493,14 @@ final class NullabilityMismatches {
     }
     Track target = frame.target();
     Track source = frame.source();
+    SymbolicSource symbolic = frame.symbolicSource();
     if (frame.swapped()) {
       target = viewedAs(target, rhs, rhsView);
     } else {
       source = viewedAs(source, rhs, rhsView);
+      if (symbolic != null && symbolic.argument() != null) {
+        symbolic = symbolic.inArgument(viewedAs(symbolic.argument(), rhs, rhsView));
+      }
       view = view == null ? null : viewedAs(view, rhs, rhsView);
     }
     frame =
@@ -509,7 +512,7 @@ final class NullabilityMismatches {
             view,
             frame.sourceShown(),
             frame.hiddenBound(),
-            frame.symbolicSource(),
+            symbolic,
             frame.sourceFormal(),
             frame.lowerBound(),
             frame.swapped());
@@ -646,6 +649,13 @@ final class NullabilityMismatches {
     TypePath sourceCaret = frame.source().caret();
     TypePath viewCaret = sourceCaret == null && view != null ? view.caret() : null;
     Type.TypeVar formal = frame.sourceFormal();
+    SymbolicSource symbolic = frame.symbolicSource();
+    if (symbolic != null && symbolic.argument() != null) {
+      TypePath.Step supplied = symbolic.argument().path().lastStep();
+      if (supplied != null) {
+        formal = supplied.formal();
+      }
+    }
     if (!rejectedPlacements.add(
         new RejectedPlacement(
             rejection.relation,
@@ -654,8 +664,7 @@ final class NullabilityMismatches {
             rejection.rhs.tsym,
             frame.source().origin(),
             frame.hiddenBound() != null && formal != null ? formal.tsym : null,
-            frame.symbolicSource() == null ? null : frame.symbolicSource().variable(),
-            frame.symbolicSource() == null ? null : frame.symbolicSource().argumentPosition(),
+            symbolic == null ? null : symbolic.position(),
             targetCaret,
             sourceCaret,
             viewCaret,
@@ -764,57 +773,77 @@ final class NullabilityMismatches {
             swapped);
   }
 
-  /** One step within the value of a variable in an implicit bound. */
-  private record ArgumentStep(
-      @Nullable Object parent, Symbol.TypeSymbol variable, TypePath.Step.Kind kind, int index) {}
+  /** The argument supplying a hidden position and the path inside that argument. */
+  private record ArgumentPosition(
+      @Nullable Object enclosing,
+      Symbol.TypeSymbol variable,
+      TypePath path,
+      @Nullable DeclaredSlot origin) {}
 
   /**
-   * A node in the declared bound with the outer variables left symbolic. Once the comparison
-   * reaches a variable, argumentPosition follows the steps inside its value. Opening another
-   * implicit bound preserves that position while starting a new declaration.
+   * A position in a declared bound. At a type variable, {@code argument} follows its value just as
+   * it would follow a printed type, including through declared supertypes. A nested implicit bound
+   * retains the enclosing substitution.
    */
   private record SymbolicSource(
-      Type node, @Nullable Type holder, @Nullable Object argumentPosition) {
+      Type node, @Nullable Type holder, @Nullable Object enclosing, @Nullable Track argument) {
     /** A wildcard can depend on the other arguments of its holder. */
     Type keyType() {
       return holder == null ? node : holder;
     }
 
-    /** Returns the parameter supplying this position, even below a substituted argument. */
-    Symbol.@Nullable TypeSymbol variable() {
-      return node instanceof Type.TypeVar ? node.tsym : null;
+    /** Starts following the actual argument when the declaration reaches a variable. */
+    static SymbolicSource at(
+        Type node, @Nullable Type holder, @Nullable Object enclosing, Type actual) {
+      return new SymbolicSource(
+          node,
+          holder,
+          enclosing,
+          node instanceof Type.TypeVar ? Track.located(actual, TypePath.root()) : null);
+    }
+
+    /** Keeps the variable while following a step or a class view within its value. */
+    SymbolicSource inArgument(Track value) {
+      return new SymbolicSource(node, null, enclosing, value);
+    }
+
+    /** Identifies the same supplier for projection reuse and rejection counting. */
+    @Nullable Object position() {
+      return argument == null
+          ? enclosing
+          : new ArgumentPosition(enclosing, node.tsym, argument.path(), argument.origin());
     }
   }
 
   /** Follows an explicit step or opens the declaration of a nested implicit bound. */
   private @Nullable SymbolicSource followSymbolicSource(
       @Nullable SymbolicSource current, Type.@Nullable TypeVar formal, ComparisonStep step) {
-    Object position = current == null ? null : current.argumentPosition();
-    if (current != null && current.node() instanceof Type.TypeVar variable) {
-      position =
-          argumentPositions.computeIfAbsent(
-              new ArgumentStep(position, variable.tsym, step.kind(), step.index()),
-              unused -> new Object());
-      if (isShown(step)) {
-        return new SymbolicSource(variable, null, position);
-      }
-    }
+    Object enclosing = current == null ? null : current.enclosing();
     if (!isShown(step) && formal != null) {
       Type bound = formal.getUpperBound();
       Type holder = current == null ? null : current.holder();
       if (holder != null && holder.tsym.equals(formal.tsym.owner)) {
         bound = types.subst(bound, holder.tsym.type.getTypeArguments(), holder.getTypeArguments());
       }
-      return new SymbolicSource(bound, null, position);
+      if (current != null && current.position() instanceof ArgumentPosition position) {
+        enclosing = argumentPositions.computeIfAbsent(position, unused -> new Object());
+      }
+      return SymbolicSource.at(bound, null, enclosing, step.child());
     }
     if (current == null) {
       return null;
     }
+    if (current.argument() != null) {
+      return current.inArgument(follow(current.argument(), step));
+    }
     Type child = TypePath.childAt(current.node(), step.kind(), step.index());
     return child == null
         ? null
-        : new SymbolicSource(
-            child, child instanceof Type.WildcardType ? current.node() : null, position);
+        : SymbolicSource.at(
+            child,
+            child instanceof Type.WildcardType ? current.node() : null,
+            enclosing,
+            step.child());
   }
 
   /** Names {@code step} for the {@code path} line, in the class the comparison stepped from. */
