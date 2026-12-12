@@ -944,4 +944,35 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             """))
         .doTest();
   }
+
+  @Test
+  public void knownDefectCountsTheImplicitBoundOfAProjectedCellTwice() {
+    String x = "type argument for X of Box -> ";
+    String y = "type argument for Y of Box -> ";
+    String e = "type argument for E of Cell";
+    String f =
+        "type argument for F of Cell -> upper bound of wildcard -> type argument for E of List";
+    String hidden =
+        "type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> ";
+    // Known defect: there are six positions. Both paths through T and Cell.F reach the same
+    // List element supplied by K, but the diagnostic counts it twice.
+    makeHelper()
+        .expectErrorMessage(
+            "CELLS", new NumberedPaths(7, List.of(x + e, x + f, y + e, y + f, hidden + e)))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            interface Pair<A, B> {}
+            interface Box<X, Y, T extends Pair<X, Y>> {}
+            interface Cell<E extends @Nullable Object, F extends List<E>> {}
+            interface Cells<K extends @Nullable Object, T extends Pair<Cell<K, ?>, Cell<K, ?>>>
+                extends Box<Cell<K, ?>, Cell<K, ?>, T> {}
+            void shared(Cells<@Nullable String, ?> s) {
+              // BUG: Diagnostic matches: CELLS
+              Box<Cell<String, ?>, Cell<String, ?>, ?> t = s;
+            }
+            """))
+        .doTest();
+  }
 }
