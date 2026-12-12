@@ -332,4 +332,43 @@ public class SuppressionTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void initializationSuppressionLeavesGenericMismatchesVisible() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+        .addSourceLines(
+            "Test.java",
+            """
+          import java.util.List;
+          import org.jspecify.annotations.NullMarked;
+          import org.jspecify.annotations.Nullable;
+          @NullMarked class Test {
+            @SuppressWarnings("NullAway.Init")
+            static class MissingInitialization {
+              Object value;
+              MissingInitialization() {}
+            }
+            @SuppressWarnings("NullAway.Init")
+            static class MissingField {
+              Object value;
+            }
+            static class EarlyRead {
+              Object value;
+              @SuppressWarnings("NullAway.Init")
+              EarlyRead() {
+                value.toString();
+                value = new Object();
+              }
+            }
+            @SuppressWarnings("NullAway.Init")
+            void mismatch(List<@Nullable String> value) {
+              // BUG: Diagnostic contains: incompatible nullability in type argument for E of List
+              List<String> assigned = value;
+            }
+          }
+          """)
+        .doTest();
+  }
 }
