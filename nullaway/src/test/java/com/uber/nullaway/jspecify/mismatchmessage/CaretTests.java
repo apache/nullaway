@@ -710,7 +710,7 @@ public class CaretTests extends MismatchMessageTestBase {
             message -> message.contains("source: Ａ<?>\n               ^ implicit upper bound:"))
         .expectErrorMessage(
             "CURRENCY",
-            message -> message.contains("source: ￥<?>\n               ^ implicit upper bound:"))
+            message -> message.contains("source: ￠￦<?>\n                 ^ implicit upper bound:"))
         .expectErrorMessage(
             "NARROW",
             message -> message.contains("source: ｱ<?>\n              ^ implicit upper bound:"))
@@ -725,7 +725,7 @@ public class CaretTests extends MismatchMessageTestBase {
             nullMarkedClass(
                 """
             static class Ａ<T extends @Nullable Object> {}
-            static class ￥<T extends @Nullable Object> {}
+            static class ￠￦<T extends @Nullable Object> {}
             static class ｱ<T extends @Nullable Object> {}
             static class ア<T extends @Nullable Object> {}
             static class É<T extends @Nullable Object> {}
@@ -733,9 +733,9 @@ public class CaretTests extends MismatchMessageTestBase {
               // BUG: Diagnostic matches: WIDE
               Ａ<? extends Object> target = source;
             }
-            void currency(￥<?> source) {
+            void currency(￠￦<?> source) {
               // BUG: Diagnostic matches: CURRENCY
-              ￥<? extends Object> target = source;
+              ￠￦<? extends Object> target = source;
             }
             void halfwidth(ｱ<?> source) {
               // BUG: Diagnostic matches: NARROW
@@ -777,7 +777,7 @@ public class CaretTests extends MismatchMessageTestBase {
         .expectErrorMessage(
             "WIDE_MARK",
             message ->
-                message.contains("source: List<@Nullable 容器>\n                 ^^^^^^^^^^^^^^"))
+                message.contains("source: List<@Nullable 容器>\n                 ^^^^^^^^^^^^^^\n"))
         .addSourceLines(
             "Test.java",
             nullMarkedClass(
