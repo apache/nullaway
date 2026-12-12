@@ -12,7 +12,6 @@ import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.util.ListBuffer;
 import com.uber.nullaway.Config;
 import com.uber.nullaway.handlers.Handler;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -171,11 +170,7 @@ final class NullabilityMismatchMessage {
     this.state = state;
   }
 
-  /**
-   * How many mismatches a message lists before it says only how many more there are. Each listed
-   * mismatch is a marked path, so it is at most {@link
-   * GenericTypePrettyPrintingVisitor#MAX_MARKED_PATHS}.
-   */
+  /** Maximum number of differences with a detailed path and type pair. */
   private static final int MAX_LISTED_MISMATCHES = 5;
 
   /**
@@ -350,7 +345,7 @@ final class NullabilityMismatchMessage {
 
   /** Prints a diagnostic operand with the same qualifiers as the marked type lines. */
   private String prettyType(Type type) {
-    return type.accept(new GenericTypePrettyPrintingVisitor(state, List.of(), config), null);
+    return new GenericTypePrettyPrintingVisitor(state, List.of(), config).print(type);
   }
 
   /**
@@ -455,37 +450,15 @@ final class NullabilityMismatchMessage {
     if (listener != null) {
       listener.accept(label);
     }
-    String printed = type.accept(new GenericTypePrettyPrintingVisitor(state, paths, config), null);
-    StringBuilder stripped = new StringBuilder();
-    // marks nest where a marked node holds another, so each open mark waits on a stack for its end
-    ArrayDeque<OpenMark> open = new ArrayDeque<>();
+    var printer = new GenericTypePrettyPrintingVisitor(state, paths, config);
+    String printed = printer.print(type);
+    int[] columns = displayColumns(printed);
     List<MarkSpan> spans = new ArrayList<>();
-    int i = 0;
-    while (i < printed.length()) {
-      char c = printed.charAt(i);
-      if (c == GenericTypePrettyPrintingVisitor.MARK_START) {
-        // one node may carry several indices, where two mismatches share its caret
-        List<Integer> indices = new ArrayList<>();
-        i++;
-        while (i < printed.length()
-            && printed.charAt(i) != GenericTypePrettyPrintingVisitor.MARK_TEXT) {
-          indices.add(printed.charAt(i) - '0' + 1);
-          i++;
-        }
-        // the loop's own i++ steps over MARK_TEXT
-        open.push(new OpenMark(stripped.length(), indices));
-      } else if (c == GenericTypePrettyPrintingVisitor.MARK_END) {
-        // the printer closes every mark it opens, inside the mark around it
-        OpenMark mark = open.pop();
-        boolean bareWildcard =
-            stripped.length() == mark.start() + 1 && stripped.charAt(mark.start()) == '?';
-        spans.add(
-            new MarkSpan(
-                mark.start(), stripped.length(), open.size(), mark.indices(), bareWildcard));
-      } else {
-        stripped.append(c);
-      }
-      i++;
+    for (var range : printer.ranges()) {
+      boolean bare = range.end() == range.start() + 1 && printed.charAt(range.start()) == '?';
+      spans.add(
+          new MarkSpan(
+              columns[range.start()], columns[range.end()], range.depth(), range.indices(), bare));
     }
     // each depth of nesting, outermost first, gets a caret row and, where numbered, number rows
     // under it, so a node marked inside a marked node still gets a run of its own. A label goes on
@@ -519,7 +492,7 @@ final class NullabilityMismatchMessage {
     }
     addDepthRows(rows, carets, numberRows, numbered);
     String prefix = "  " + padTo(new StringBuilder(label + ":"), labelWidth + 1) + " ";
-    String line = "\n" + prefix + stripped;
+    String line = "\n" + prefix + printed;
     for (StringBuilder row : rows) {
       line += "\n" + " ".repeat(prefix.length()) + row;
     }
@@ -544,8 +517,36 @@ final class NullabilityMismatchMessage {
     }
   }
 
-  /** A mark whose start the parse has passed and whose end it has not reached yet. */
-  private record OpenMark(int start, List<Integer> indices) {}
+  /**
+   * Maps UTF-16 offsets at code point boundaries to terminal columns. Common East Asian scripts
+   * occupy two cells, combining marks occupy none, and other identifier characters occupy one.
+   */
+  private static int[] displayColumns(String text) {
+    int[] columns = new int[text.length() + 1];
+    for (int i = 0; i < text.length(); ) {
+      int codePoint = text.codePointAt(i);
+      int next = i + Character.charCount(codePoint);
+      columns[next] = columns[i] + cellWidth(codePoint);
+      i = next;
+    }
+    return columns;
+  }
+
+  /** Estimates the number of terminal cells occupied by a character in a Java type name. */
+  private static int cellWidth(int codePoint) {
+    if (codePoint < 128) {
+      return 1;
+    }
+    return switch (Character.getType(codePoint)) {
+      case Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK ->
+          0;
+      default ->
+          switch (Character.UnicodeScript.of(codePoint)) {
+            case HAN, HANGUL, HIRAGANA, KATAKANA, BOPOMOFO -> 2;
+            default -> codePoint >= 0xff01 && codePoint <= 0xff60 ? 2 : 1;
+          };
+    };
+  }
 
   /**
    * The columns of one marked node in the printed type, from {@code start} to {@code end}, the

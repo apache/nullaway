@@ -4546,7 +4546,7 @@ public final class GenericsChecks {
    * every other type-use annotation.
    */
   static String prettyTypeForError(Type type, VisitorState state) {
-    return type.accept(new GenericTypePrettyPrintingVisitor(state), null);
+    return new GenericTypePrettyPrintingVisitor(state, java.util.List.of(), null).print(type);
   }
 
   /**

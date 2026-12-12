@@ -701,4 +701,62 @@ public class CaretTests extends MismatchMessageTestBase {
             """))
         .doTest();
   }
+
+  @Test
+  public void caretsUseDisplayColumnsForWideAndSupplementaryIdentifiers() {
+    makeHelper()
+        .expectErrorMessage(
+            "SECOND",
+            message ->
+                message.contains("source: 账目类<?, ?>\n                      ^ implicit upper bound:")
+                    && message.contains(
+                        "target: 账目类<?, ? extends Object>\n                                ^^^^^^"))
+        .expectErrorMessage(
+            "NUMBERED",
+            message ->
+                message.contains("source: 容器<?, ?>\n                 ^  ^\n                 1  2"))
+        .expectErrorMessage(
+            "SUPPLEMENTARY",
+            message ->
+                message.contains("source: 𝐁𝐨𝐱<?>\n                ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "COMBINING",
+            message ->
+                message.contains("source: Café<?>\n                 ^ implicit upper bound:"))
+        .expectErrorMessage(
+            "WIDE_MARK",
+            message ->
+                message.contains("source: List<@Nullable 容器>\n                 ^^^^^^^^^^^^^^"))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+            static class 账目类<K extends @Nullable Object, V extends @Nullable Object> {}
+            static class 容器<K extends @Nullable Object, V extends @Nullable Object> {}
+            static class 𝐁𝐨𝐱<T extends @Nullable Object> {}
+            static class Café<T extends @Nullable Object> {}
+            void second(账目类<?, ?> source) {
+              // BUG: Diagnostic matches: SECOND
+              账目类<?, ? extends Object> target = source;
+            }
+            void both(容器<?, ?> source) {
+              // BUG: Diagnostic matches: NUMBERED
+              容器<? extends Object, ? extends Object> target = source;
+            }
+            void supplementary(𝐁𝐨𝐱<?> source) {
+              // BUG: Diagnostic matches: SUPPLEMENTARY
+              𝐁𝐨𝐱<? extends Object> target = source;
+            }
+            void combining(Café<?> source) {
+              // BUG: Diagnostic matches: COMBINING
+              Café<? extends Object> target = source;
+            }
+            @SuppressWarnings("rawtypes")
+            void marked(List<@Nullable 容器> source) {
+              // BUG: Diagnostic matches: WIDE_MARK
+              List<容器> target = source;
+            }
+            """))
+        .doTest();
+  }
 }
