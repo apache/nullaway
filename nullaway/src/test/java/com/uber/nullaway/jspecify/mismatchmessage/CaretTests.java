@@ -309,10 +309,8 @@ public class CaretTests extends MismatchMessageTestBase {
         """);
   }
 
-  // The printed types show a type-use annotation only where its simple name is Nullable, so the
-  // caret columns count no other annotation
   @Test
-  public void printedTypesShowOnlyAnAnnotationNamedNullable() {
+  public void classArgumentsKeepNullableButWildcardsOmitTheirOwnAnnotations() {
     CompilationTestHelper helper =
         makeTestHelperWithArgs(
             JSpecifyJavacConfig.withJSpecifyModeArgs(

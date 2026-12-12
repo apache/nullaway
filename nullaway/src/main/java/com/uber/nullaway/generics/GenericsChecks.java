@@ -4541,9 +4541,9 @@ public final class GenericsChecks {
   }
 
   /**
-   * Returns a pretty-printed representation of type suitable for error messages. The representation
-   * uses simple names rather than fully-qualified names, and keeps {@code @Nullable} and drops
-   * every other type-use annotation.
+   * Prints simple type names for error messages using the annotation rules of {@link
+   * GenericTypePrettyPrintingVisitor}. Wildcards omit their own annotations. This unconfigured
+   * printer also omits non-null projections on type variables.
    */
   static String prettyTypeForError(Type type, VisitorState state) {
     return new GenericTypePrettyPrintingVisitor(state, java.util.List.of(), null).print(type);
