@@ -680,31 +680,19 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     // caller must ensure that lhsWildcard has a super bound
     Type lhsBound = castToNonNull(lhsWildcard.getSuperBound());
     Type.WildcardType rhsWildcard = GenericsUtils.asWildcard(rhsTypeArgument);
-    if (rhsWildcard != null) {
-      if (rhsWildcard.kind != BoundKind.SUPER) {
-        // This case cannot occur outside of inference: if the rhs is ? extends T, that is never
-        // assignable to ? super S, since the rhs could be an arbitrary subtype of T (which may be a
-        // subtype of S).
-        // TODO handle when we implement inference
-        return true;
-      }
-      Type rhsBound = castToNonNull(rhsWildcard.getSuperBound());
-      NullabilityMismatches.Scope saved =
-          mismatches == null
-              ? null
-              : mismatches.enterLowerBounds(lhsWildcard, lhsBound, rhsTypeArgument, rhsBound);
-      try {
-        return typeArgumentSubtype(rhsBound, lhsBound);
-      } finally {
-        restore(saved);
-      }
+    if (rhsWildcard != null && rhsWildcard.kind != BoundKind.SUPER) {
+      // Inference can supply a wildcard with no lower bound. We skip that comparison.
+      return true;
     }
+    Type rhsBound =
+        rhsWildcard == null ? rhsTypeArgument : castToNonNull(rhsWildcard.getSuperBound());
     NullabilityMismatches.Scope saved =
         mismatches == null
             ? null
-            : mismatches.enterLowerBounds(lhsWildcard, lhsBound, null, rhsTypeArgument);
+            : mismatches.enterLowerBounds(
+                lhsWildcard, lhsBound, rhsWildcard == null ? null : rhsTypeArgument, rhsBound);
     try {
-      return typeArgumentSubtype(rhsTypeArgument, lhsBound);
+      return typeArgumentSubtype(rhsBound, lhsBound);
     } finally {
       restore(saved);
     }
