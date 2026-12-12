@@ -337,4 +337,50 @@ public class MismatchMessageWorkTests {
         .that(projections.get())
         .isEqualTo(1);
   }
+
+  @Test
+  public void resolvingCapturesScansEachProjectedArgumentOnce() {
+    for (int width : List.of(16, 32, 64)) {
+      checkProjectionWork(width, false);
+      checkProjectionWork(width, true);
+    }
+  }
+
+  /** Counts the arguments visited to name the captures in one implicit bound. */
+  private void checkProjectionWork(int width, boolean nested) {
+    String parameters =
+        IntStream.range(0, width)
+            .mapToObj(i -> "A" + i)
+            .collect(java.util.stream.Collectors.joining(", "));
+    String wildcards = "?, ".repeat(width - 1) + "?";
+    String bound = "P<" + parameters + ">";
+    String target = "P<" + wildcards + ">";
+    if (nested) {
+      bound = "List<" + bound + ">";
+      target = "List<? extends " + target + ">";
+    }
+    AtomicInteger visits = new AtomicInteger();
+    NullabilityMismatchMessage.argumentListener =
+        holder -> {
+          if (holder.tsym.getSimpleName().contentEquals("Base")) {
+            visits.incrementAndGet();
+          }
+        };
+    try {
+      compileMismatch(
+          """
+          interface P<%1$s> {}
+          interface Base<%1$s, T extends @Nullable %2$s> {}
+          interface Sub<%1$s, T extends @Nullable %2$s> extends Base<%1$s, T> {}
+          void test(Sub<%3$s, ?> s) {
+            // BUG: Diagnostic contains: implicit upper bound: @Nullable %2$s (from T of Sub)
+            Base<%3$s, ? extends %4$s> t = s;
+          }
+          """
+              .formatted(parameters, bound, wildcards, target));
+    } finally {
+      NullabilityMismatchMessage.argumentListener = null;
+    }
+    assertWithMessage("Arguments visited for %s", bound).that(visits.get()).isEqualTo(width + 1);
+  }
 }

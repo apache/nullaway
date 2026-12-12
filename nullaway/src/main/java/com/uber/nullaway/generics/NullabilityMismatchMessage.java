@@ -199,6 +199,9 @@ final class NullabilityMismatchMessage {
   /** Receives the label of each marked type row the renderer builds. */
   @VisibleForTesting static volatile @Nullable Consumer<String> markedTypeListener;
 
+  /** Receives the holder once for each argument visited during substitution. */
+  @VisibleForTesting static volatile @Nullable Consumer<Type> argumentListener;
+
   /**
    * Builds the diagnostic for an assignment, a return, or an argument the nullability check
    * rejected.
@@ -638,7 +641,11 @@ final class NullabilityMismatchMessage {
         String label =
             holder == null
                 ? null
-                : verifiedBound(holder, bound, recorded, mismatch.targetProjection());
+                : verifiedBound(
+                    holder,
+                    bound,
+                    recorded,
+                    new BoundArguments(mismatch.targetProjection(), false));
         if (label != null && listed.size() == 1 && span.bareWildcard()) {
           return label;
         }
@@ -786,9 +793,8 @@ final class NullabilityMismatchMessage {
     // marks it, or, where no printed type does, the one javac links the wildcard to
     Type.TypeVar compared = hidden.formal();
     Type.TypeVar own = holder != null && holder.formal() != null ? holder.formal() : wildcard.bound;
-    if (own != null
-        && compared != null
-        && !boundsAgree(own, compared, mismatch.sourceProjection())) {
+    BoundArguments projection = new BoundArguments(mismatch.sourceProjection(), false);
+    if (own != null && compared != null && !boundsAgree(own, compared, projection)) {
       // the note would attribute the compared bound to a type parameter that declares another
       // (#2206)
       return SourceBoundExplanation.NONE;
@@ -798,7 +804,7 @@ final class NullabilityMismatchMessage {
     String bound =
         origin == null
             ? printableBound(hidden.bound())
-            : verifiedBound(origin.holder(), hidden.bound(), recorded, mismatch.sourceProjection());
+            : verifiedBound(origin.holder(), hidden.bound(), recorded, projection);
     if (bound == null) {
       return SourceBoundExplanation.NONE;
     }
@@ -974,16 +980,13 @@ final class NullabilityMismatchMessage {
    * when that class is nested in another supertype argument.
    */
   private boolean boundsAgree(
-      Type.TypeVar named, Type.TypeVar compared, @Nullable Type projection) {
+      Type.TypeVar named, Type.TypeVar compared, BoundArguments projection) {
     if (named.tsym.equals(compared.tsym)) {
       return true;
     }
     Type namedBound = GenericsUtils.declaredUpperBound(named, state, config, handler);
     Type comparedBound = GenericsUtils.declaredUpperBound(compared, state, config, handler);
-    if (projection != null) {
-      comparedBound = substituteArguments(comparedBound, projection, false);
-    }
-    return new BoundTypeComparison(null).matches(namedBound, comparedBound);
+    return new BoundTypeComparison(null).matches(namedBound, projection.apply(comparedBound));
   }
 
   /**
@@ -1114,11 +1117,11 @@ final class NullabilityMismatchMessage {
       PrintedHolder holder,
       Type compared,
       NullabilityMismatches recorded,
-      @Nullable Type projection) {
+      BoundArguments projection) {
     Type declared = holder.declaredBound();
     Type instantiated =
         printsTypeVariable(compared, Type.CapturedType.class::isInstance)
-            ? substituteArguments(declared, holder.type(), true)
+            ? new BoundArguments(holder.type(), true).apply(declared)
             : declared;
     BoundTypeComparison comparison =
         new BoundTypeComparison(
@@ -1127,9 +1130,7 @@ final class NullabilityMismatchMessage {
               if (formal == null) {
                 return capture.tsym;
               }
-              return projection == null
-                  ? formal.tsym
-                  : substituteArguments(formal, projection, false).tsym;
+              return projection.symbols.getOrDefault(formal.tsym, formal.tsym);
             });
     return comparison.matches(instantiated, compared) ? printableBound(declared) : null;
   }
@@ -1201,35 +1202,51 @@ final class NullabilityMismatchMessage {
     Type declared =
         GenericsUtils.declaredUpperBound(
             (Type.TypeVar) holder.tsym.type.getTypeArguments().get(index), state, config, handler);
-    return substituteArguments(declared, holder, false);
+    return new BoundArguments(holder, false).apply(declared);
   }
 
   /**
-   * Substitutes either captures or concrete arguments of the holder and its enclosing types.
-   * Wildcards keep their formal until the comparison identifies their capture.
+   * Substitutions for a holder and its enclosing types. Checking a declaration uses the types,
+   * while matching each capture needs only the corresponding argument symbol.
    */
-  private Type substituteArguments(Type bound, Type holder, boolean captures) {
-    ListBuffer<Type> from = new ListBuffer<>();
-    ListBuffer<Type> to = new ListBuffer<>();
-    for (Type level = holder;
-        level instanceof Type.ClassType classType;
-        level = classType.getEnclosingType()) {
-      Iterator<Type> arguments = classType.getTypeArguments().iterator();
-      Iterator<Type> formals = classType.tsym.type.getTypeArguments().iterator();
-      while (arguments.hasNext() && formals.hasNext()) {
-        Type argument = arguments.next();
-        Type formal = formals.next();
-        if (captures
-            ? argument instanceof Type.CapturedType
-            : GenericsUtils.asWildcard(argument) == null) {
-          from.append(formal);
-          to.append(argument);
+  private final class BoundArguments {
+    private final ListBuffer<Type> from = new ListBuffer<>();
+    private final ListBuffer<Type> to = new ListBuffer<>();
+    private final IdentityHashMap<Symbol.TypeSymbol, Symbol.TypeSymbol> symbols =
+        new IdentityHashMap<>(0);
+
+    /** Collects either captures or concrete arguments. Wildcards retain their formals. */
+    BoundArguments(@Nullable Type holder, boolean captures) {
+      for (Type level = holder;
+          level instanceof Type.ClassType classType;
+          level = classType.getEnclosingType()) {
+        Iterator<Type> arguments = classType.getTypeArguments().iterator();
+        Iterator<Type> formals = classType.tsym.type.getTypeArguments().iterator();
+        while (arguments.hasNext() && formals.hasNext()) {
+          var listener = argumentListener;
+          if (listener != null) {
+            listener.accept(classType);
+          }
+          Type argument = arguments.next();
+          Type formal = formals.next();
+          if (captures
+              ? argument instanceof Type.CapturedType
+              : GenericsUtils.asWildcard(argument) == null) {
+            symbols.put(formal.tsym, argument.tsym);
+            from.append(formal);
+            to.append(argument);
+          }
         }
       }
     }
-    return from.isEmpty()
-        ? bound
-        : TypeSubstitutionUtils.subst(state.getTypes(), bound, from.toList(), to.toList(), config);
+
+    /** Instantiates the bound with all collected arguments in one substitution. */
+    Type apply(Type bound) {
+      return from.isEmpty()
+          ? bound
+          : TypeSubstitutionUtils.subst(
+              state.getTypes(), bound, from.toList(), to.toList(), config);
+    }
   }
 
   /**
