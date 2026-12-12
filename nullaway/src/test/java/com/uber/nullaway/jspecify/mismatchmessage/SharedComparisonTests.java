@@ -716,6 +716,11 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
         "type argument for F of Cell -> upper bound of wildcard -> type argument for E of List";
     makeHelper()
         .expectErrorMessage(
+            "FORWARDED",
+            paths(
+                "type argument for X of Forwarded -> type argument for E of List",
+                "type argument for T of Forwarded -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List"))
+        .expectErrorMessage(
             "DIRECT",
             paths(
                 direct + pair + "A" + element,
@@ -739,6 +744,11 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
                 """
             @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface Mark {}
             interface Pair<A, B> {}
+            interface Forwarded<X, T extends Pair<X, ? extends X>> {}
+            void forwarded(Forwarded<List<@Nullable String>, ?> s) {
+              // BUG: Diagnostic matches: FORWARDED
+              Forwarded<List<String>, ?> t = s;
+            }
             interface Direct<X, T extends X> {}
             void pair(Direct<Pair<List<@Nullable String>, List<@Nullable String>>, ?> s) {
               // BUG: Diagnostic matches: DIRECT
