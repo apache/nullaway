@@ -26,14 +26,12 @@ import org.jspecify.annotations.Nullable;
 /**
  * Checks nested nullability of the visited LHS type against the RHS argument.
  *
- * <p>Performance: a visitor caches successful wildcard containment checks for its lifetime. Reuse
- * the instance to share those results across checks, as long as the types and their annotations
- * have not changed.
+ * <p>Without a recorder, the visitor caches successful wildcard containment checks. Reuse it across
+ * checks while the types and their annotations remain unchanged.
  *
- * <p>A visitor given a {@link NullabilityMismatches} records every comparison it rejects there, and
- * goes on comparing after a rejection rather than returning at the first, so that a diagnostic can
- * name each position the check rejects. Completed nested comparisons share a trace across repeated
- * occurrences. Its result is the same as without a recorder.
+ * <p>A visitor with a {@link NullabilityMismatches} recorder serves one root comparison. It
+ * continues after a rejection so the diagnostic can name every rejected position. Repeated
+ * comparisons link to the first visit's trace. The root result agrees with the ordinary check.
  */
 public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<Boolean, Type> {
   @VisibleForTesting static volatile @Nullable Consumer<Type> shapeListener;
@@ -573,7 +571,9 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * @param rhsUpperBound the upper bound of {@code rhsTypeArgument}
    * @param key identifies this comparison: {@code lhsWildcard}, {@code rhsTypeArgument}, their
    *     position, and the parameterized types that contain them, before their bounds are computed
-   * @return whether {@code lhsWildcard} contains {@code rhsTypeArgument}
+   * @return whether {@code lhsWildcard} contains {@code rhsTypeArgument}. Recursive visits
+   *     provisionally return {@code true}. When recording, every repeat returns {@code true} after
+   *     linking to the first visit, even if that visit already rejected the comparison.
    */
   private boolean wildcardContains(
       Type.WildcardType lhsWildcard,
