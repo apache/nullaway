@@ -673,7 +673,7 @@ public class JSpecifyArrayTests extends NullAwayTestsBase {
             class Test {
               void foo(List<@Nullable Integer[]> l) {}
               void testPositive(List<Integer[]> p) {
-                // BUG: Diagnostic contains: incompatible nullability in nested array component type: an array component must have the same nullability in source and target; source has Integer where target requires @Nullable Integer
+                // BUG: Diagnostic contains: incompatible nullability in nested array component type: an array component in an invariant type argument must have the same nullability in source and target; source has Integer where target requires @Nullable Integer
                 foo(p);
               }
               void testNegative(List<@Nullable Integer[]> p) {

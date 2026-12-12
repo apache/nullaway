@@ -37,7 +37,7 @@ public class PathTests extends MismatchMessageTestBase {
         Map.of(
             "ARRAY_COMPONENT",
             """
-            incompatible nullability in nested array component type: an array component must have the same nullability in source and target; source has String where target requires @Nullable String
+            incompatible nullability in nested array component type: an array component in an invariant type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 source: List<String []>
                              ^^^^^^
                 target: List<@Nullable String []>
@@ -45,7 +45,7 @@ public class PathTests extends MismatchMessageTestBase {
             """,
             "NESTED_ARRAY_COMPONENT",
             """
-            incompatible nullability in nested array component type: an array component must have the same nullability in source and target; source has String where target requires @Nullable String
+            incompatible nullability in nested array component type: an array component in an invariant type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 source: Map<Integer, List<String [] []>>
                                           ^^^^^^
                 target: Map<Integer, List<@Nullable String [] []>>
@@ -53,7 +53,7 @@ public class PathTests extends MismatchMessageTestBase {
             """,
             "NUMBERED_ARRAY_COMPONENT_AND_TYPE_ARGUMENT",
             """
-            incompatible nullability in nested array component type and 1 other differing position: an array component must have the same nullability in source and target; source has String where target requires @Nullable String
+            incompatible nullability in nested array component type and 1 other differing position: an array component in an invariant type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 source: Map<String [], String>
                             ^^^^^^     ^^^^^^
                             1          2
@@ -63,7 +63,7 @@ public class PathTests extends MismatchMessageTestBase {
              \s
                 1. path: type argument for K of Map -> component type
                    source: String
-                   target: @Nullable String (an array component must have the same nullability in source and target)
+                   target: @Nullable String (an array component in an invariant type argument must have the same nullability in source and target)
              \s
                 2. path: type argument for V of Map
                    source: String

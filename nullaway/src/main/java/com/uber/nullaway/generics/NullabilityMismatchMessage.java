@@ -386,7 +386,7 @@ final class NullabilityMismatchMessage {
     TypePath.Step step = mismatch.path().lastStep();
     String subject =
         step != null && step.kind() == TypePath.Step.Kind.ARRAY_ELEMENT
-            ? "an array component"
+            ? "an array component in an invariant type argument"
             : "a non-wildcard type argument";
     return subject + " must have the same nullability in source and target";
   }
