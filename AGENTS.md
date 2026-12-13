@@ -82,10 +82,8 @@ NullAway targets the spec's some-world rules for `UNSPECIFIED` (#2177).  Missing
 #2177 tracks.  Apply the spec to explicit `@Nullable` and `@NonNull` annotations in unmarked code, including nested
 ones.  JSpecify mode always enables `AcknowledgeRestrictiveAnnotations`.
 
-NullAway deliberately differs from the spec in two cases:
-
-* In structural comparison of type arguments, an uncaptured `?` takes the upper bound of its type parameter.
-* Callers may pass `null` for a `Void` parameter, and a method that returns `Void` may return `null`.
+NullAway deliberately differs from the spec for `Void`: callers may pass `null` for a `Void` parameter, and a method
+that returns `Void` may return `null`.
 
 NullAway configuration, such as `AnnotatedPackages` and library models, can decide which code is marked and the nullness
 of library types; that configuration lies outside the spec.
