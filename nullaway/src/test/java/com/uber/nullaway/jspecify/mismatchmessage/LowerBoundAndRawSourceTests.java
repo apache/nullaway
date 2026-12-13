@@ -418,7 +418,8 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
   }
 
   @Test
-  public void aLowerBoundRelationStatesNothingFalseForTypeVariablesOrANullableTarget() {
+  public void
+      aLowerBoundRelationStatesNothingFalseForTypeVariablesArraysIntersectionsOrANullableTarget() {
     assertMessages(
         Map.of(
             "TYPE_VARIABLE",
@@ -458,12 +459,46 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
                 path: type argument for T of Token -> lower bound of wildcard -> type argument for A of Shape
                 reason: the target's ? super bound Tile must be a subtype of Shape<String>.
                 note: Tile extends Shape<@Nullable String>.
+            """,
+            "ARRAY",
+            """
+            incompatible nullability in nested type argument for A of Base: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                source: Token<? super Base<String> []>
+                                           ^^^^^^
+                target: Token<? super Fixed []>
+                path: type argument for T of Token -> lower bound of wildcard -> component type -> type argument for A of Base
+                reason: the target's ? super bound Fixed [] must be a subtype of Base<String> [].
+            """,
+            "INTERSECTION",
+            """
+            incompatible nullability in nested type argument for X of I: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                source: Token<I<String> & J>
+                target: Token<? super D>
+                path: type argument for T of Token -> lower bound of wildcard -> type argument for X of I
+                reason: the target's ? super bound D must be a subtype of I<String> & J.
             """),
         """
         static class Token<T extends @Nullable Object> {}
         static class Base<A extends @Nullable Object> {}
         static class Fixed extends Base<@Nullable String> {}
         interface Shape<A extends @Nullable Object> {}
+        void array(Token<? super Base<String>[]> s) {
+          // BUG: Diagnostic matches: ARRAY
+          Token<? super Fixed[]> t = s;
+        }
+        interface I<X extends @Nullable Object> {}
+        interface J {}
+        static class P implements I<String>, J {}
+        static class Q implements I<String>, J {}
+        static class D implements I<@Nullable String>, J {}
+        static <T extends @Nullable Object> Token<T> pick(T a, T b) {
+          return new Token<>();
+        }
+        void intersection(P p, Q q) {
+          var box = pick(p, q);
+          // BUG: Diagnostic matches: INTERSECTION
+          Token<? super D> t = box;
+        }
         <T extends @Nullable Object> void typeVariable(List<T> s) {
           // BUG: Diagnostic matches: TYPE_VARIABLE
           List<? super @Nullable T> t = s;

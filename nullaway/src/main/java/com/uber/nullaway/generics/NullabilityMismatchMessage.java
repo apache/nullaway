@@ -223,10 +223,7 @@ final class NullabilityMismatchMessage {
    *     frame in NullAway's code, so a report locates the failure
    */
   static String fallback(Type targetType, Type sourceType, Throwable failure) {
-    StackTraceElement thrower = thrower(failure.getStackTrace());
-    // diff-coverage: ignore -- a JVM may omit stack traces
-    String quoted =
-        failure.toString().replaceAll("\\R", " ") + (thrower == null ? "" : " at " + thrower);
+    String quoted = failure.toString().replaceAll("\\R", " ") + thrower(failure.getStackTrace());
     return String.format(
         "incompatible types: %s cannot be converted to %s. NullAway failed to explain which"
             + " nullability differs (%s). Report this NullAway bug with the code that triggers it at"
@@ -235,18 +232,18 @@ final class NullabilityMismatchMessage {
   }
 
   /**
-   * Returns the first frame of {@code trace} in NullAway's code, or the first frame where none is,
-   * since a failure is usually thrown by a library call such as {@code Verify} on NullAway's
-   * behalf.
+   * Returns {@code " at "} and the first frame of {@code trace} in NullAway's code, or the first
+   * frame where none is, since a failure is usually thrown by a library call such as {@code Verify}
+   * on NullAway's behalf. Returns an empty string for an empty trace, which a JVM may produce.
    */
-  private static @Nullable StackTraceElement thrower(StackTraceElement[] trace) {
+  private static String thrower(StackTraceElement[] trace) {
     for (StackTraceElement frame : trace) {
       if (frame.getClassName().startsWith("com.uber.nullaway.")) {
-        return frame;
+        return " at " + frame;
       }
     }
-    // diff-coverage: ignore -- every failure in message building passes through NullAway's code
-    return trace.length == 0 ? null : trace[0];
+    // every failure in message building passes through NullAway's code
+    return trace.length == 0 ? "" : " at " + trace[0]; // diff-coverage: ignore -- see above
   }
 
   /**
@@ -701,7 +698,9 @@ final class NullabilityMismatchMessage {
                   + printed
                   + ".");
         } else {
-          notes.put(index, implicitBoundNote(printedWildcard, TARGET_LABEL, printed, named, ""));
+          notes.put(
+              index,
+              implicitBoundNote(printedWildcard, TARGET_LABEL, printed, " (from " + named + ")"));
         }
       }
     }
@@ -713,24 +712,18 @@ final class NullabilityMismatchMessage {
    *
    * @param wildcard the printed wildcard, {@code ?} or {@code ? super X}
    * @param side the key of the type line that marks it
-   * @param named the type parameter the bound comes from, as {@code T of C}, or {@code null} where
-   *     the message does not verify one
-   * @param ending text that goes after the bound and before the final period
+   * @param ending text that goes after the bound and before the final period, such as {@code (from
+   *     T of C)} where the message verifies the type parameter the bound comes from
    */
   private static String implicitBoundNote(
-      String wildcard, String side, String bound, @Nullable String named, String ending) {
+      String wildcard, String side, String bound, String ending) {
     return String.format(
-        "the marked %s in the %s has implicit upper bound %s%s%s.",
-        wildcard, side, bound, named == null ? "" : " (from " + named + ")", ending);
+        "the marked %s in the %s has implicit upper bound %s%s.", wildcard, side, bound, ending);
   }
 
-  /** Names the type parameter at the caret of {@code holder} as {@code T of C}, where it can. */
-  private static @Nullable String named(PrintedHolder holder) {
-    Type.TypeVar formal = holder.formal();
-    Symbol.ClassSymbol owner = typeVariableOwner(formal);
-    return formal == null || owner == null
-        ? null
-        : formal.tsym.getSimpleName() + " of " + owner.getSimpleName();
+  /** Names the type parameter at the caret of {@code holder} as {@code T of C}. */
+  private static String named(PrintedHolder holder) {
+    return holder.formal().tsym.getSimpleName() + " of " + holder.type().tsym.getSimpleName();
   }
 
   /** Maps each type parameter of {@code owner} to its zero-based position. */
@@ -757,7 +750,7 @@ final class NullabilityMismatchMessage {
         holder.declaredBound(),
         variable -> {
           Symbol.ClassSymbol owner = typeVariableOwner(variable);
-          if (owner != null && (own == null || !own.tsym.equals(variable.tsym))) {
+          if (owner != null && !own.tsym.equals(variable.tsym)) {
             notes.add(
                 String.format(
                     "%s is %s of %s.",
@@ -882,22 +875,24 @@ final class NullabilityMismatchMessage {
       NullabilityMismatches.LowerBoundComparison lowerBound) {
     Type targetInput = lowerBound.targetInput();
     Type sourceInput = lowerBound.sourceInput();
+    // A reported pair of the same type whose target is not @Nullable at the top differs below it,
+    // so the walk below rejects it as well; the check states the condition the wording needs.
+    boolean nullableTarget = checks.isNullableAnnotated(targetInput);
     // a type variable without @Nullable may still be instantiated with a nullable type, so it does
     // not refuse null, and only the subtype wording holds for it
-    if (!checks.isNullableAnnotated(targetInput)
+    if (!nullableTarget // mutant: equivalent RemoveConditionalMutator_EQUAL_IF#1 -- see above
         || sourceInput instanceof Type.TypeVar
         || !state.getTypes().isSameType(targetInput, sourceInput)) {
       return false;
     }
-    if (targetInput instanceof Type.ArrayType array
-        && sourceInput instanceof Type.ArrayType other) {
-      return new BoundTypeComparison(null).matches(array.elemtype, other.elemtype);
-    }
-    Iterator<Type> arguments = targetInput.getTypeArguments().iterator();
-    Iterator<Type> otherArguments = sourceInput.getTypeArguments().iterator();
+    // the same type: both are arrays or neither is, with as many type arguments
     BoundTypeComparison comparison = new BoundTypeComparison(null);
-    while (arguments.hasNext() && otherArguments.hasNext()) {
-      if (!comparison.matches(arguments.next(), otherArguments.next())) {
+    if (targetInput instanceof Type.ArrayType array) {
+      return comparison.matches(array.elemtype, state.getTypes().elemtype(sourceInput));
+    }
+    Iterator<Type> otherArguments = sourceInput.getTypeArguments().iterator();
+    for (Type argument : targetInput.getTypeArguments()) {
+      if (!comparison.matches(argument, otherArguments.next())) {
         return false;
       }
     }
@@ -914,12 +909,25 @@ final class NullabilityMismatchMessage {
   private @Nullable String declaredSupertype(Type targetInput, Type sourceInput) {
     // the supertype view drops a top-level @Nullable, so a nullable target would read as a subtype
     // of a non-null type
-    if (sourceInput.isCompound()
-        || checks.isNullableAnnotated(targetInput)
-        || !(sourceInput.tsym instanceof Symbol.ClassSymbol superclass)
-        || targetInput.tsym.equals(superclass)) {
+    if (checks.isNullableAnnotated(targetInput)) {
       return null;
     }
+    // The caller passes no type-variable source: javac admits one only for a target that is that
+    // variable or is bounded by it, and NullAway compares neither below the top, where the target
+    // line is marked.
+    boolean classSource = sourceInput.tsym instanceof Symbol.ClassSymbol;
+    if (!classSource) { // diff-coverage: ignore -- see above
+      return null; // diff-coverage: ignore -- see above
+    }
+    Symbol.ClassSymbol superclass = (Symbol.ClassSymbol) sourceInput.tsym;
+    // The caller passes no class target of the source's own class: such a target holds the
+    // compared node as written, so the target line is marked. Without this check an array target
+    // and source, which share the array class, would get no view either.
+    boolean sameClass = targetInput.tsym.equals(superclass);
+    if (sameClass) { // mutant: equivalent RemoveConditionalMutator_EQUAL_ELSE -- see above
+      return null;
+    }
+    // an intersection's class or the array class is no declared supertype, so it has no view
     Type view = TypeSubstitutionUtils.asSuper(state.getTypes(), targetInput, superclass, config);
     if (view == null) {
       return null;
@@ -1002,7 +1010,7 @@ final class NullabilityMismatchMessage {
     // own: the wildcard's own type parameter, the one at its position on the printed type that
     // marks it, or, where no printed type does, the one javac links the wildcard to
     Type.TypeVar compared = hidden.formal();
-    Type.TypeVar own = holder != null && holder.formal() != null ? holder.formal() : wildcard.bound;
+    Type.TypeVar own = holder != null ? holder.formal() : wildcard.bound;
     BoundArguments projection = new BoundArguments(mismatch.sourceProjection(), false);
     if (own != null && compared != null && !boundsAgree(own, compared, projection)) {
       // the note would attribute the compared bound to a type parameter that declares another
@@ -1039,7 +1047,7 @@ final class NullabilityMismatchMessage {
     }
     String side = mismatch.sourceCaret() == null ? SOURCE_SUPERTYPE_LABEL : SOURCE_LABEL;
     if (origin == null) {
-      return SourceBoundExplanation.note(implicitBoundNote(printedWildcard, side, bound, null, ""));
+      return SourceBoundExplanation.note(implicitBoundNote(printedWildcard, side, bound, ""));
     }
     List<String> parameters = typeParameterNotes(origin.holder());
     if (annotateCaret) {
@@ -1049,7 +1057,11 @@ final class NullabilityMismatchMessage {
           parameters);
     }
     return new SourceBoundExplanation(
-        implicitBoundNote(printedWildcard, side, bound, origin.named(), origin.unannotatedEnding()),
+        implicitBoundNote(
+            printedWildcard,
+            side,
+            bound,
+            " (from " + origin.named() + ")" + origin.unannotatedEnding()),
         null,
         parameters);
   }
@@ -1067,41 +1079,36 @@ final class NullabilityMismatchMessage {
         nodeAt(Objects.requireNonNull(printed), Objects.requireNonNull(caret.parent()).steps());
     // TypePath.childAt only descends into a type argument of a class type.
     Type.ClassType holder = (Type.ClassType) Objects.requireNonNull(parent);
-    return new PrintedHolder(
-        holder, step.index(), step.formal(), boundWithConcreteArguments(holder, step.index()));
+    // the caret's step names the same type parameter, but records none where it ran past the
+    // declared ones, which a printed class type with this argument never does
+    Type.TypeVar formal = (Type.TypeVar) holder.tsym.type.getTypeArguments().get(step.index());
+    return new PrintedHolder(holder, formal, boundWithConcreteArguments(holder, formal));
   }
 
   /**
    * A printed class type that holds the wildcard as a type argument.
    *
    * @param type the printed class type
-   * @param index the position of the wildcard among the type arguments of {@code type}
-   * @param formal the type parameter at {@code index}, where the caret's step records it
-   * @param declaredBound the upper bound the type parameter at {@code index} declares, with the
-   *     type arguments of {@code type} that are neither wildcards nor captures substituted
+   * @param formal the type parameter at the wildcard's position among the type arguments of {@code
+   *     type}
+   * @param declaredBound the upper bound {@code formal} declares, with the type arguments of {@code
+   *     type} that are neither wildcards nor captures substituted
    */
-  private record PrintedHolder(
-      Type.ClassType type, int index, Type.@Nullable TypeVar formal, Type declaredBound) {}
+  private record PrintedHolder(Type.ClassType type, Type.TypeVar formal, Type declaredBound) {}
 
   /**
    * The type parameter a note names as where the source wildcard takes its upper bound from.
    *
    * @param holder the printed class type that holds the wildcard at that type parameter's position
-   * @param formal the type parameter
-   * @param owner the class of {@code formal}
    * @param unannotatedClass the class of the type parameter whose bound the check compared, where
    *     NullAway's default for unannotated code explains the difference, as {@link #boundOrigin}
    *     decides; {@code null} otherwise
    */
-  private record BoundOrigin(
-      PrintedHolder holder,
-      Type.TypeVar formal,
-      Symbol.ClassSymbol owner,
-      Symbol.@Nullable ClassSymbol unannotatedClass) {
+  private record BoundOrigin(PrintedHolder holder, Symbol.@Nullable ClassSymbol unannotatedClass) {
 
     /** Names the type parameter as {@code T of Map}. */
     String named() {
-      return formal.tsym.getSimpleName() + " of " + owner.getSimpleName();
+      return NullabilityMismatchMessage.named(holder);
     }
 
     /** Explains a nullable bound that comes from the default for unannotated classes. */
@@ -1123,9 +1130,9 @@ final class NullabilityMismatchMessage {
   /**
    * Returns the type parameter of {@code holder} that the source wildcard takes its upper bound
    * from, or {@code null} where no type parameter the message prints is that one: {@code holder} is
-   * {@code null}, its step records no type parameter, the type parameter has no named class, or
-   * {@code printedNode} is a capture that does not instantiate the type parameter at the caret's
-   * position, because javac records no type parameter for its wildcard or records another one.
+   * {@code null}, or {@code printedNode} is a capture that does not instantiate the type parameter
+   * at the caret's position, because javac records no type parameter for its wildcard or records
+   * another one.
    *
    * <p>The type parameter carries the class of {@code compared} as the class to call unannotated
    * where three things hold: the types differ at {@code hidden.bound()} itself, not below it; that
@@ -1150,10 +1157,6 @@ final class NullabilityMismatchMessage {
       return null;
     }
     Type.TypeVar formal = holder.formal();
-    Symbol.ClassSymbol owner = typeVariableOwner(formal);
-    if (formal == null || owner == null) {
-      return null;
-    }
     // a capture made elsewhere can stand at this position, as where duplicate(List<T>) substitutes
     // a capture of List<?> for K of Map. WildcardType.bound names the type parameter the wildcard
     // was last substituted for, which need not be the one at this position, so it only confirms
@@ -1179,7 +1182,7 @@ final class NullabilityMismatchMessage {
             && GenericsUtils.hasSyntheticNullable(comparedBound, state)
             && GenericsUtils.hasSyntheticNullable(
                 GenericsUtils.declaredUpperBound(formal, state, config, handler), state);
-    return new BoundOrigin(holder, formal, owner, unannotated ? comparedClass : null);
+    return new BoundOrigin(holder, unannotated ? comparedClass : null);
   }
 
   /**
@@ -1404,12 +1407,10 @@ final class NullabilityMismatchMessage {
 
   /**
    * Substitutes the concrete arguments of {@code holder} and its enclosing types into the upper
-   * bound at {@code index}. Wildcards and captures retain the corresponding formal variable.
+   * bound of {@code formal}. Wildcards and captures retain the corresponding formal variable.
    */
-  private Type boundWithConcreteArguments(Type.ClassType holder, int index) {
-    Type declared =
-        GenericsUtils.declaredUpperBound(
-            (Type.TypeVar) holder.tsym.type.getTypeArguments().get(index), state, config, handler);
+  private Type boundWithConcreteArguments(Type.ClassType holder, Type.TypeVar formal) {
+    Type declared = GenericsUtils.declaredUpperBound(formal, state, config, handler);
     return new BoundArguments(holder, false).apply(declared);
   }
 
