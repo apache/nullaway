@@ -142,16 +142,20 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
   /** A {@code note:} line, without its indentation. */
   private static final Pattern NOTE = Pattern.compile("(?m)^\\s*note: (.*)$");
 
-  private static final String TARGET_BOUND =
-      "for the marked ? in the target, NullAway uses the upper bound ";
+  /** A note that states the bound of a marked target wildcard, or of the supertype compared. */
+  private static final Pattern TARGET_BOUND =
+      Pattern.compile("^(?:the marked .+ in the target has|when comparing .+, NullAway uses the) ");
 
-  /** The citation every source wildcard bound note ends its bound with. */
+  /** The citation a captured wildcard note ends its bound with. */
   private static final String CITATION = " (JLS 5.1.10)";
 
+  /** What precedes the bound in a note on an implicit bound. */
+  private static final String IMPLICIT_BOUND = " implicit upper bound ";
+
   /**
-   * Rejects captures in bounds on either side. A full source note also cites JLS 5.1.10. When the
-   * summary compares a single wildcard bound directly, its nullness must agree with the explanation
-   * on the corresponding side.
+   * Rejects captures in bounds on either side. A source note states its bound. When the summary
+   * compares a single wildcard bound directly, its nullness must agree with the explanation on the
+   * corresponding side.
    */
   static List<String> checkNotes(String message) {
     List<String> violations = new ArrayList<>();
@@ -159,7 +163,12 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
     List<String> targetBounds = new ArrayList<>();
     boolean numbered = false;
     String fullPath = null;
+    boolean underSource = false;
     for (String line : message.split("\n")) {
+      Matcher typeLine = TYPE_LINE.matcher(line);
+      if (typeLine.find()) {
+        underSource = typeLine.group(1).startsWith("source");
+      }
       numbered |= ENTRY_PATH.matcher(line).matches();
       if (line.startsWith(PATH_PREFIX)) {
         fullPath = line.substring(PATH_PREFIX.length());
@@ -167,22 +176,17 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
       Matcher caret = CARET_ROW.matcher(line);
       Matcher note = NOTE.matcher(line);
       if (caret.matches() && caret.group(2) != null) {
-        (caret.group(3) == null ? targetBounds : sourceBounds).add(caret.group(2));
+        (underSource ? sourceBounds : targetBounds).add(caret.group(2));
       } else if (note.matches()) {
-        String text =
-            note.group(1)
-                .replace(
-                    "for the marked wildcard in the target,", "for the marked ? in the target,");
-        if (text.startsWith(TARGET_BOUND)) {
-          targetBounds.add(text.substring(TARGET_BOUND.length()));
-        } else if (!UNANNOTATED_CLASS.matcher(text).matches()) {
-          String bound = statedBound(text);
-          if (bound == null) {
-            violations.add(
-                "a source note must state the bound and cite JLS 5.1.10, got:\n" + message);
-          } else {
-            sourceBounds.add(bound);
-          }
+        String text = note.group(1);
+        if (!text.contains("upper bound") || UNANNOTATED_CLASS.matcher(text).matches()) {
+          continue;
+        }
+        String bound = statedBound(text);
+        if (bound == null) {
+          violations.add("a note must state the bound, got:\n" + message);
+        } else {
+          (TARGET_BOUND.matcher(text).find() ? targetBounds : sourceBounds).add(bound);
         }
       }
     }
@@ -221,22 +225,27 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
   }
 
   /**
-   * Returns the upper bound a note states before its citation, or {@code null} where it states
-   * none.
+   * Returns the upper bound a note states, without the type parameter it names and the ending that
+   * follows, or {@code null} where it states none.
    */
   private static @Nullable String statedBound(String note) {
     int citation = note.indexOf(CITATION);
-    if (citation < 0) {
+    if (citation >= 0) {
+      String beforeCitation = note.substring(0, citation);
+      int at = beforeCitation.lastIndexOf("upper bound is ");
+      return at < 0 ? null : beforeCitation.substring(at + "upper bound is ".length());
+    }
+    String lead = note.startsWith("when comparing ") ? " uses the upper bound " : IMPLICIT_BOUND;
+    int at = note.indexOf(lead);
+    if (at < 0 || !note.endsWith(".")) {
       return null;
     }
-    String beforeCitation = note.substring(0, citation);
-    for (String lead : List.of(", which is ", "upper bound is ", "has the upper bound ")) {
-      int at = beforeCitation.lastIndexOf(lead);
-      if (at >= 0) {
-        return beforeCitation.substring(at + lead.length());
-      }
+    String bound = note.substring(at + lead.length(), note.length() - 1);
+    int ending = bound.indexOf("; the bound is @Nullable");
+    if (ending >= 0) {
+      bound = bound.substring(0, ending);
     }
-    return null;
+    return bound.replaceFirst(" \\(from [^()]+\\)$", "");
   }
 
   private static final String PATH_PREFIX = "    path: ";
@@ -398,8 +407,7 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
    *   <li>a message with one mismatch puts at most one caret run under each type line, and in a
    *       numbered message each number appears at most once under each type line, and at most once
    *       under the two source lines together, so one position gets one mark;
-   *   <li>an implicit bound follows a single caret on a bare wildcard, with the type parameter
-   *       named only on the source side;
+   *   <li>an implicit bound follows a single caret on a bare wildcard and names its type parameter;
    *   <li>a numbered message has a {@code target} type line and a mark under it for each entry.
    *       Each group of numbers starts at the same column as a caret run in the preceding caret
    *       row. An intersection target requires the type line and has no marks yet (#2202).
@@ -442,7 +450,7 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
                 && (entries > 0
                     || run.end() != run.start() + 1
                     || !MismatchMessageColumns.marksBareWildcard(lines[i], run.start())
-                    || label.startsWith("source") != (row.group(3) != null))) {
+                    || row.group(3) == null)) {
               violations.add("an implicit bound must follow a caret on a bare ?, got:\n" + message);
             }
           }

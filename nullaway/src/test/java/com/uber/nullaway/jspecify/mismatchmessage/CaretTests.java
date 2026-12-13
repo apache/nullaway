@@ -262,7 +262,7 @@ public class CaretTests extends MismatchMessageTestBase {
             1. path: type argument for T of Foo -> upper bound of wildcard -> type argument for K of Map
                source: @Nullable String
                target: String
-               note: the unbounded wildcard ? in Foo<?> has the upper bound of type parameter T of Foo, which is Map<@Nullable String, @Nullable String> (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound Map<@Nullable String, @Nullable String> (from T of Foo).
          \s
             2. path: type argument for T of Foo -> upper bound of wildcard -> type argument for V of Map
                source: @Nullable String
@@ -293,7 +293,7 @@ public class CaretTests extends MismatchMessageTestBase {
             1. path: type argument for E of List -> upper bound of wildcard -> type argument for T of Foo -> upper bound of wildcard -> type argument for K of Map
                source: @Nullable String
                target: String
-               note: the unbounded wildcard ? in Foo<?> has the upper bound of type parameter T of Foo, which is Map<@Nullable String, @Nullable String> (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound Map<@Nullable String, @Nullable String> (from T of Foo).
          \s
             2. path: type argument for E of List -> upper bound of wildcard -> type argument for T of Foo -> upper bound of wildcard -> type argument for V of Map
                source: @Nullable String
@@ -420,7 +420,7 @@ public class CaretTests extends MismatchMessageTestBase {
                 1. path: type argument for A of ThreeAndTwo -> upper bound of wildcard -> type argument for A of Three
                    source: @Nullable String
                    target: String
-                   note: the unbounded wildcard ? in ThreeAndTwo<?, ...> has the upper bound of type parameter A of ThreeAndTwo, which is Three<@Nullable String, @Nullable String, @Nullable String> (JLS 5.1.10)
+                   note: the marked ? in the source has implicit upper bound Three<@Nullable String, @Nullable String, @Nullable String> (from A of ThreeAndTwo).
              \s
                 2. path: type argument for A of ThreeAndTwo -> upper bound of wildcard -> type argument for B of Three
                    source: @Nullable String
@@ -433,7 +433,7 @@ public class CaretTests extends MismatchMessageTestBase {
                 4. path: type argument for B of ThreeAndTwo -> upper bound of wildcard -> type argument for A of Two
                    source: @Nullable String
                    target: String
-                   note: the unbounded wildcard ? in ThreeAndTwo<..., ?> has the upper bound of type parameter B of ThreeAndTwo, which is Two<@Nullable String, @Nullable String> (JLS 5.1.10)
+                   note: the marked ? in the source has implicit upper bound Two<@Nullable String, @Nullable String> (from B of ThreeAndTwo).
              \s
                 5. path: type argument for B of ThreeAndTwo -> upper bound of wildcard -> type argument for B of Two
                    source: @Nullable String
@@ -459,7 +459,7 @@ public class CaretTests extends MismatchMessageTestBase {
                 2. path: type argument for B of Pair -> upper bound of wildcard -> type argument for A of TwoAndTwo -> upper bound of wildcard -> type argument for A of Two
                    source: @Nullable String
                    target: String
-                   note: the unbounded wildcard ? in TwoAndTwo<?, ...> has the upper bound of type parameter A of TwoAndTwo, which is Two<@Nullable String, @Nullable String> (JLS 5.1.10)
+                   note: the marked ? in the source has implicit upper bound Two<@Nullable String, @Nullable String> (from A of TwoAndTwo).
              \s
                 3. path: type argument for B of Pair -> upper bound of wildcard -> type argument for A of TwoAndTwo -> upper bound of wildcard -> type argument for B of Two
                    source: @Nullable String
@@ -468,7 +468,7 @@ public class CaretTests extends MismatchMessageTestBase {
                 4. path: type argument for B of Pair -> upper bound of wildcard -> type argument for B of TwoAndTwo -> upper bound of wildcard -> type argument for A of Two
                    source: @Nullable String
                    target: String
-                   note: the unbounded wildcard ? in TwoAndTwo<..., ?> has the upper bound of type parameter B of TwoAndTwo, which is Two<@Nullable String, @Nullable String> (JLS 5.1.10)
+                   note: the marked ? in the source has implicit upper bound Two<@Nullable String, @Nullable String> (from B of TwoAndTwo).
              \s
                 5. path: type argument for B of Pair -> upper bound of wildcard -> type argument for B of TwoAndTwo -> upper bound of wildcard -> type argument for B of Two
                    source: @Nullable String
@@ -490,7 +490,7 @@ public class CaretTests extends MismatchMessageTestBase {
                 1. path: type argument for A of Triple -> upper bound of wildcard -> type argument for A of Three
                    source: @Nullable String
                    target: String
-                   note: the unbounded wildcard ? in ThreeThenSame<?, ...> has the upper bound of type parameter X of ThreeThenSame, which is Three<@Nullable String, @Nullable String, @Nullable String> (JLS 5.1.10)
+                   note: the marked ? in the source has implicit upper bound Three<@Nullable String, @Nullable String, @Nullable String> (from X of ThreeThenSame).
              \s
                 2. path: type argument for A of Triple -> upper bound of wildcard -> type argument for B of Three
                    source: @Nullable String
@@ -521,12 +521,12 @@ public class CaretTests extends MismatchMessageTestBase {
                 1. path: type argument for A of OneAndTwo -> upper bound of wildcard -> type argument for A of Two
                    source: @Nullable String
                    target: String
-                   note: the unbounded wildcard ? in OneAndTwo<?, ...> has the upper bound of type parameter A of OneAndTwo, which is Two<@Nullable String, String> (JLS 5.1.10)
+                   note: the marked ? in the source has implicit upper bound Two<@Nullable String, String> (from A of OneAndTwo).
              \s
                 2. path: type argument for B of OneAndTwo -> upper bound of wildcard -> type argument for A of Two
                    source: @Nullable String
                    target: String
-                   note: the unbounded wildcard ? in OneAndTwo<..., ?> has the upper bound of type parameter B of OneAndTwo, which is Two<@Nullable String, @Nullable String> (JLS 5.1.10)
+                   note: the marked ? in the source has implicit upper bound Two<@Nullable String, @Nullable String> (from B of OneAndTwo).
              \s
                 3. path: type argument for B of OneAndTwo -> upper bound of wildcard -> type argument for B of Two
                    source: @Nullable String

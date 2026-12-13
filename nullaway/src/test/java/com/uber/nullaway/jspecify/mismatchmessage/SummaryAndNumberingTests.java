@@ -39,27 +39,27 @@ public class SummaryAndNumberingTests extends MismatchMessageTestBase {
             1. path: type argument for A of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<?, ..., ..., ..., ..., ...> has the upper bound of type parameter A of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from A of Args).
          \s
             2. path: type argument for B of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ?, ..., ..., ..., ...> has the upper bound of type parameter B of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from B of Args).
          \s
             3. path: type argument for C of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ?, ..., ..., ...> has the upper bound of type parameter C of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from C of Args).
          \s
             4. path: type argument for D of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ..., ?, ..., ...> has the upper bound of type parameter D of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from D of Args).
          \s
             5. path: type argument for E of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ..., ..., ?, ...> has the upper bound of type parameter E of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from E of Args).
          \s
             and 1 more differing position, not listed
         """,
@@ -88,27 +88,27 @@ public class SummaryAndNumberingTests extends MismatchMessageTestBase {
             1. path: type argument for A of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<?, ..., ..., ..., ...> has the upper bound of type parameter A of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from A of Args).
          \s
             2. path: type argument for B of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ?, ..., ..., ...> has the upper bound of type parameter B of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from B of Args).
          \s
             3. path: type argument for C of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ?, ..., ...> has the upper bound of type parameter C of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from C of Args).
          \s
             4. path: type argument for D of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ..., ?, ...> has the upper bound of type parameter D of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from D of Args).
          \s
             5. path: type argument for E of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ..., ..., ?> has the upper bound of type parameter E of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from E of Args).
         """,
         """
         static class Args<A extends @Nullable Object, B extends @Nullable Object, C extends @Nullable Object, D extends @Nullable Object, E extends @Nullable Object> {}
@@ -220,27 +220,27 @@ public class SummaryAndNumberingTests extends MismatchMessageTestBase {
             1. path: type argument for A of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<?, ..., ..., ..., ..., ..., ...> has the upper bound of type parameter A of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from A of Args).
          \s
             2. path: type argument for B of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ?, ..., ..., ..., ..., ...> has the upper bound of type parameter B of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from B of Args).
          \s
             3. path: type argument for C of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ?, ..., ..., ..., ...> has the upper bound of type parameter C of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from C of Args).
          \s
             4. path: type argument for D of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ..., ?, ..., ..., ...> has the upper bound of type parameter D of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from D of Args).
          \s
             5. path: type argument for E of Args -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in Args<..., ..., ..., ..., ?, ..., ...> has the upper bound of type parameter E of Args, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from E of Args).
          \s
             and 2 more differing positions, not listed
         """,

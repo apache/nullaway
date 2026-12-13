@@ -125,8 +125,8 @@ public class TraversalCostTests extends MismatchMessageTestBase {
             2. path: type argument for T of L24 -> upper bound of wildcard -> type argument for A of P -> type argument for X of L23
                source: @Nullable String
                target: String
-               note: the unbounded wildcard ? in L24<@Nullable String, ?> has the upper bound of type parameter T of L24, which is P<L23<@Nullable String, ?>, L23<@Nullable String, ?>> (JLS 5.1.10)
-               note: for the marked ? in the target, NullAway uses the upper bound P<L23<String, ?>, L23<String, ?>>
+               note: the marked ? in the source has implicit upper bound P<L23<@Nullable String, ?>, L23<@Nullable String, ?>> (from T of L24).
+               note: the marked ? in the target has implicit upper bound P<L23<String, ?>, L23<String, ?>> (from T of L24).
          \s
             3. path: type argument for T of L24 -> upper bound of wildcard -> type argument for A of P -> type argument for T of L23 -> upper bound of wildcard -> type argument for A of P -> type argument for X of L22
                source: @Nullable String

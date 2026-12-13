@@ -35,9 +35,8 @@ public class MismatchMessageInvariantTests {
           + " -> upper bound of wildcard";
 
   private static final String LEGACY_NOTE =
-      "note: the unbounded wildcard ? in Legacy<?> has the upper bound of type parameter T of"
-          + " Legacy, which is @Nullable Object (JLS 5.1.10); the bound is @Nullable because Legacy"
-          + " is unannotated";
+      "note: the marked ? in the source has implicit upper bound @Nullable Object (from T of"
+          + " Legacy); the bound is @Nullable because Legacy is unannotated.";
 
   @Test
   public void eachNumberCanMarkItsOwnCaret() {
@@ -162,7 +161,7 @@ public class MismatchMessageInvariantTests {
           source: List<? super List<? extends Object>>
                                               ^^^^^^
           target: List<? super List<?>>
-                                    ^ implicit upper bound: @Nullable Object
+                                    ^ implicit upper bound: @Nullable Object (from E of List)
       """;
 
   @Test
@@ -218,7 +217,7 @@ public class MismatchMessageInvariantTests {
             source supertype: Base<?>
                                    ^ implicit upper bound: List<capture of ?> (from T of Base)
             target:           Base<?>
-                                   ^ implicit upper bound: Map<String, capture of ?>
+                                   ^ implicit upper bound: Map<String, capture of ?> (from T of Base)
         """;
     assertWithMessage("%s", message).that(checkNotes(message)).hasSize(2);
   }

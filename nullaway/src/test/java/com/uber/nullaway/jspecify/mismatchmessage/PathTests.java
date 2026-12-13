@@ -19,7 +19,7 @@ public class PathTests extends MismatchMessageTestBase {
             source: Bound<List<@Nullable String>>
                                ^^^^^^^^^^^^^^^^
             target: Bound<?>
-                          ^ implicit upper bound: List<String>
+                          ^ implicit upper bound: List<String> (from T of Bound)
             path: type argument for T of Bound -> upper bound of wildcard -> type argument for E of List
         """,
         """
@@ -372,7 +372,7 @@ public class PathTests extends MismatchMessageTestBase {
             source: List<? super List<? extends Object>>
                                                 ^^^^^^
             target: List<? super List<?>>
-                                      ^ implicit upper bound: @Nullable Object
+                                      ^ implicit upper bound: @Nullable Object (from E of List)
             reason: the target's ? super bound List<?> must be a subtype of List<? extends Object>.
         """,
         """

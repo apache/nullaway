@@ -48,7 +48,7 @@ public class NoteTests extends MismatchMessageTestBase {
                 target: List<? super Sub<?>>
                                          ^
                 path: type argument for E of List -> lower bound of wildcard -> type argument for T of Base -> upper bound of wildcard
-                note: for the marked ? in the target, NullAway uses the upper bound @Nullable Object
+                note: when comparing Sub<?> as Base<?>, NullAway uses the upper bound @Nullable Object.
                 reason: the target's ? super bound Sub<?> must be a subtype of Base<? extends Object>.
             """,
             "SAME_BOUND",
@@ -57,7 +57,7 @@ public class NoteTests extends MismatchMessageTestBase {
                 source: List<? super Base<? extends Object>>
                                                     ^^^^^^
                 target: List<? super Same<?>>
-                                          ^ implicit upper bound: @Nullable Object
+                                          ^ implicit upper bound: @Nullable Object (from U of Same)
                 reason: the target's ? super bound Same<?> must be a subtype of Base<? extends Object>.
             """),
         """
@@ -85,7 +85,7 @@ public class NoteTests extends MismatchMessageTestBase {
             source: List<? super Dep<@Nullable String, ? extends String>>
                                                                  ^^^^^^
             target: List<? super Dep<@Nullable String, ?>>
-                                                       ^ implicit upper bound: @Nullable String
+                                                       ^ implicit upper bound: @Nullable String (from B of Dep)
             reason: the target's ? super bound Dep<@Nullable String, ?> must be a subtype of Dep<@Nullable String, ? extends String>.
         """,
         """
@@ -112,17 +112,17 @@ public class NoteTests extends MismatchMessageTestBase {
             1. path: type argument for A of Trio -> upper bound of wildcard -> type argument for E of List
                source: @Nullable String
                target: String
-               note: for the marked ? in the target, NullAway uses the upper bound List<String>
+               note: the marked ? in the target has implicit upper bound List<String> (from A of Trio).
          \s
             2. path: type argument for B of Trio -> upper bound of wildcard -> type argument for E of List
                source: @Nullable Integer
                target: Integer
-               note: for the marked ? in the target, NullAway uses the upper bound List<Integer>
+               note: the marked ? in the target has implicit upper bound List<Integer> (from B of Trio).
          \s
             3. path: type argument for C of Trio -> upper bound of wildcard -> type argument for E of List
                source: @Nullable String
                target: String
-               note: for the marked ? in the target, NullAway uses the upper bound List<String>
+               note: the marked ? in the target has implicit upper bound List<String> (from C of Trio).
         """,
         """
         interface Trio<A extends List<String>, B extends List<Integer>, C extends List<String>> {}
@@ -144,7 +144,7 @@ public class NoteTests extends MismatchMessageTestBase {
             target: List<? super List<? super String>>
                                       ^^^^^^^^^^^^^^
             path: type argument for E of List -> lower bound of wildcard -> type argument for E of List -> upper bound of wildcard
-            note: for the marked wildcard in the target, NullAway uses the upper bound @Nullable Object
+            note: the marked ? super String in the target has implicit upper bound @Nullable Object (from E of List).
             reason: the target's ? super bound List<? super String> must be a subtype of List<? extends Object>.
         """,
         """
@@ -164,8 +164,9 @@ public class NoteTests extends MismatchMessageTestBase {
             source: Box<Integer, Pair<Integer, @Nullable String>>
                                                ^^^^^^^^^^^^^^^^
             target: Box<?, ?>
-                           ^ implicit upper bound: Pair<X, String>
+                           ^ implicit upper bound: Pair<X, String> (from T of Box)
             path: type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair
+            note: X is the first type argument of Box.
         """,
         """
         interface Pair<A, B extends @Nullable Object> {}
@@ -174,6 +175,48 @@ public class NoteTests extends MismatchMessageTestBase {
         void test(Box<Integer, Pair<Integer, @Nullable String>> source) {
           // BUG: Diagnostic matches: MESSAGE
           take(source);
+        }
+        """);
+  }
+
+  @Test
+  public void aTargetBoundExplainsEachFormalItPrintsOnce() {
+    assertMessages(
+        Map.of(
+            "TWO",
+            """
+            incompatible nullability in nested type argument for C of Trio: source has @Nullable String where target requires String
+                source: Two<Integer, Long, Trio<Integer, Long, @Nullable String>>
+                                                               ^^^^^^^^^^^^^^^^
+                target: Two<?, ?, ?>
+                                  ^ implicit upper bound: Trio<X, Y, String> (from T of Two)
+                path: type argument for T of Two -> upper bound of wildcard -> type argument for C of Trio
+                note: X is the first type argument of Two.
+                note: Y is the second type argument of Two.
+            """,
+            "REPEATED",
+            """
+            incompatible nullability in nested type argument for C of Trio: source has @Nullable String where target requires String
+                source: Same<Integer, Trio<Integer, Integer, @Nullable String>>
+                                                             ^^^^^^^^^^^^^^^^
+                target: Same<?, ?>
+                                ^ implicit upper bound: Trio<X, X, String> (from T of Same)
+                path: type argument for T of Same -> upper bound of wildcard -> type argument for C of Trio
+                note: X is the first type argument of Same.
+            """),
+        """
+        interface Trio<A, B, C extends @Nullable Object> {}
+        interface Two<X, Y, T extends Trio<X, Y, String>> {}
+        interface Same<X, T extends Trio<X, X, String>> {}
+        void takeTwo(Two<?, ?, ?> target) {}
+        void takeSame(Same<?, ?> target) {}
+        void two(Two<Integer, Long, Trio<Integer, Long, @Nullable String>> source) {
+          // BUG: Diagnostic matches: TWO
+          takeTwo(source);
+        }
+        void same(Same<Integer, Trio<Integer, Integer, @Nullable String>> source) {
+          // BUG: Diagnostic matches: REPEATED
+          takeSame(source);
         }
         """);
   }
@@ -375,6 +418,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                        ^ implicit upper bound: @Nullable List<A> (from T of Inner)
                 target: Outer<?>.Inner<? extends Object>
                                                  ^^^^^^
+                note: A is the first type argument of Outer.
             """),
         """
         static class Outer<A extends @Nullable Object> {
@@ -661,7 +705,7 @@ public class NoteTests extends MismatchMessageTestBase {
                          ^^^^^^^^^^^^^^
             target: Collection<? extends Object>
                                          ^^^^^^
-            note: the wildcard ? super String in List<? super String> has no upper bound of its own; its upper bound is the bound of type parameter E of List, which is @Nullable Object (JLS 5.1.10)
+            note: the marked ? super String in the source has implicit upper bound @Nullable Object (from E of List).
         """,
         """
         static void take(Collection<? extends Object> c) {}
@@ -1157,7 +1201,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                    ^^^^^^^^^^^^^^
                     target: Legacy<? extends Object>
                                              ^^^^^^
-                    note: the wildcard ? super String in Legacy<? super String> has no upper bound of its own; its upper bound is the bound of type parameter T of Legacy, which is @Nullable Object (JLS 5.1.10); the bound is @Nullable because Legacy is unannotated
+                    note: the marked ? super String in the source has implicit upper bound @Nullable Object (from T of Legacy); the bound is @Nullable because Legacy is unannotated.
                 """),
             Map.entry(
                 "CAPTURED",
@@ -1636,7 +1680,7 @@ public class NoteTests extends MismatchMessageTestBase {
                     target: Low<? extends List<? super @Nullable String>>
                                                        ^^^^^^^^^^^^^^^^
                     path: type argument for T of Low -> upper bound of wildcard -> type argument for E of List -> lower bound of wildcard
-                    reason: the target's ? super bound @Nullable String must be a subtype of String.
+                    reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
                 """),
             Map.entry(
                 "BOUND_HOLDS_AN_INNER_CLASS",
@@ -1856,6 +1900,7 @@ public class NoteTests extends MismatchMessageTestBase {
                 target: Dep<?, ? extends List<? extends Object>>
                                                         ^^^^^^
                 path: type argument for B of Dep -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard
+                note: A is the first type argument of Dep.
             """,
             "DEPENDS_ON_ITSELF",
             """
@@ -1873,6 +1918,7 @@ public class NoteTests extends MismatchMessageTestBase {
                 target: Tri<?, String, ? extends Map<? extends Object, String>>
                                                                ^^^^^^
                 path: type argument for B of Tri -> upper bound of wildcard -> type argument for K of Map -> upper bound of wildcard
+                note: A is the first type argument of Tri.
             """,
             "DEPENDS_ON_A_STATED_ARGUMENT",
             """
@@ -2192,9 +2238,11 @@ public class NoteTests extends MismatchMessageTestBase {
             message ->
                 message.contains("and 1 other differing position:")
                     && message.contains(
-                        "in the target, NullAway uses the upper bound @Nullable Object")
+                        "when comparing Same<?> as Pair<?, ?>, NullAway uses the upper bound"
+                            + " @Nullable Object.")
                     && message.contains(
-                        "in the target, NullAway uses the upper bound List<@Nullable String>")
+                        "when comparing Same<?> as Pair<?, ?>, NullAway uses the upper bound"
+                            + " List<@Nullable String>.")
                     && message.contains("reason: the target's ? super bound Same<?>"))
         .addSourceLines(
             "Test.java",
@@ -2256,7 +2304,9 @@ public class NoteTests extends MismatchMessageTestBase {
                     "implicit upper bound: @Nullable Comparable<U> (from U of Wrapper)"))
         .expectErrorMessage(
             "REVERSED",
-            message -> message.contains("implicit upper bound: @Nullable Comparable<U>\n"))
+            message ->
+                message.contains(
+                    "implicit upper bound: @Nullable Comparable<U> (from U of Wrapper)\n"))
         .expectErrorMessage(
             "ENCLOSING",
             message ->
@@ -2315,13 +2365,16 @@ public class NoteTests extends MismatchMessageTestBase {
                 message.contains("implicit upper bound: @Nullable Comparable<U> (from U of Child)"))
         .expectErrorMessage(
             "TARGET_SELF",
-            message -> message.contains("implicit upper bound: @Nullable Comparable<U>\n"))
+            message ->
+                message.contains(
+                    "implicit upper bound: @Nullable Comparable<U> (from U of Child)\n"))
         .expectErrorMessage(
             "SOURCE_SIBLING",
             message -> message.contains("implicit upper bound: @Nullable List<X> (from Y of Sub)"))
         .expectErrorMessage(
             "TARGET_SIBLING",
-            message -> message.contains("implicit upper bound: @Nullable List<X>\n"))
+            message ->
+                message.contains("implicit upper bound: @Nullable List<X> (from Y of Sub)\n"))
         .addSourceLines(
             "Test.java",
             nullMarkedClass(
@@ -2393,7 +2446,10 @@ public class NoteTests extends MismatchMessageTestBase {
                     && message
                             .lines()
                             .filter(
-                                line -> line.contains("note: the unbounded wildcard ? in Foo<?>"))
+                                line ->
+                                    line.contains(
+                                        "note: the marked ? in the source supertype has implicit"
+                                            + " upper bound"))
                             .count()
                         == 1)
         .addSourceLines(
@@ -2419,7 +2475,9 @@ public class NoteTests extends MismatchMessageTestBase {
             message ->
                 message.contains("and 1 other differing position:")
                     && message.contains(
-                        "in the target, NullAway uses the upper bound Pair<X, String>"))
+                        "the marked ? in the target has implicit upper bound Pair<X, String>"
+                            + " (from T of Box).")
+                    && message.contains("note: X is the first type argument of Box."))
         .addSourceLines(
             "Test.java",
             nullMarkedClass(

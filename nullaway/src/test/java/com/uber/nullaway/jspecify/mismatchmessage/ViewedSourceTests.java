@@ -504,7 +504,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
                 target: List<? extends Base<? extends List<? extends Object>>>
                                                                      ^^^^^^
                 path: type argument for E of List -> upper bound of wildcard -> type argument for B of Base -> upper bound of wildcard -> type argument for E of List -> upper bound of wildcard
-                note: the unbounded wildcard ? in a supertype of the source has the upper bound @Nullable Object (JLS 5.1.10)
+                note: a ? in a supertype of the source has implicit upper bound @Nullable Object.
             """,
             "BELOW_THE_IMPLICIT_BOUND",
             """
@@ -543,7 +543,7 @@ public class ViewedSourceTests extends MismatchMessageTestBase {
                 target: List<? extends Base<? extends Holder<? extends List<String>>>>
                                                                             ^^^^^^
                 path: type argument for E of List -> upper bound of wildcard -> type argument for B of Base -> upper bound of wildcard -> type argument for E of Holder -> upper bound of wildcard -> type argument for E of List
-                note: the unbounded wildcard ? in a supertype of the source has the upper bound List<@Nullable String> (JLS 5.1.10)
+                note: a ? in a supertype of the source has implicit upper bound List<@Nullable String>.
             """,
             "BELOW_ROOT_BELOW_THE_IMPLICIT_BOUND_OF_A_SUBCLASS",
             """

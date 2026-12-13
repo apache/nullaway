@@ -23,12 +23,12 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             1. path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in List<?> has the upper bound of type parameter E of List, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from E of List).
          \s
             2. path: type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair -> type argument for E of List -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in List<?> has the upper bound of type parameter E of List, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from E of List).
         """,
         """
         interface Pair<A, B> {}
@@ -57,12 +57,12 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             1. path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List -> lower bound of wildcard
                source: String
                target: a supertype of @Nullable String
-               reason: the target's ? super bound @Nullable String must be a subtype of String.
+               reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
          \s
             2. path: type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair -> type argument for E of List -> lower bound of wildcard
                source: String
                target: a supertype of @Nullable String
-               reason: the target's ? super bound @Nullable String must be a subtype of String.
+               reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
         """,
         """
         interface Pair<A, B> {}
@@ -113,12 +113,12 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             1. path: type argument for T of Envelope -> upper bound of wildcard -> type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in List<?> has the upper bound of type parameter E of List, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from E of List).
          \s
             2. path: type argument for T of Envelope -> upper bound of wildcard -> type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair -> type argument for E of List -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in List<?> has the upper bound of type parameter E of List, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from E of List).
         """,
         """
         interface Pair<A, B> {}
@@ -152,7 +152,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             2. path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of W -> upper bound of wildcard
                source: @Nullable String
                target: String
-               note: for the marked ? in the target, NullAway uses the upper bound Pair<W<? extends String>, W<? extends String>>
+               note: the marked ? in the target has implicit upper bound Pair<W<? extends String>, W<? extends String>> (from T of Box).
          \s
             3. path: type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair -> type argument for E of W -> upper bound of wildcard
                source: @Nullable String
@@ -186,13 +186,13 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             1. path: type argument for X of Box -> type argument for X of W -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in W<?> has the upper bound of type parameter X of W, which is @Nullable Object (JLS 5.1.10)
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from X of W).
          \s
             2. path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for X of W -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: the unbounded wildcard ? in W<?> has the upper bound of type parameter X of W, which is @Nullable Object (JLS 5.1.10)
-               note: for the marked ? in the target, NullAway uses the upper bound Pair<W<? extends Object>, W<? extends Object>>
+               note: the marked ? in the source has implicit upper bound @Nullable Object (from X of W).
+               note: the marked ? in the target has implicit upper bound Pair<W<? extends Object>, W<? extends Object>> (from T of Box).
         """,
         """
         interface W<X extends @Nullable Object> {}
@@ -214,7 +214,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
         incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
             source: Box<W<? extends List<String>>, Pair<Sub<String>, Sub<Integer>>>
             target: Box<W<? extends List<String>>, ?>
-                                                   ^ implicit upper bound: Pair<? extends W<? extends List<String>>, ? extends W<? extends List<String>>>
+                                                   ^ implicit upper bound: Pair<? extends W<? extends List<String>>, ? extends W<? extends List<String>>> (from T of Box)
             path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> upper bound of wildcard -> type argument for E of W -> upper bound of wildcard -> type argument for E of List
         """,
         """
@@ -318,7 +318,7 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             source: Box<W<? extends Object>, W<? extends Object>, Dup<W<?>>>
                                                                         ^ implicit upper bound: @Nullable Object (from X of W)
             target: Box<W<? extends Object>, W<? extends Object>, ?>
-                                                                  ^ implicit upper bound: Pair<W<? extends Object>, W<? extends Object>>
+                                                                  ^ implicit upper bound: Pair<W<? extends Object>, W<? extends Object>> (from T of Box)
             path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for X of W -> upper bound of wildcard
         """;
     assertMessages(
