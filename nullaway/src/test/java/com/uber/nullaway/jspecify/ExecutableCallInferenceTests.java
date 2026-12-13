@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.google.errorprone.CompilationTestHelper;
@@ -26,15 +43,15 @@ public class ExecutableCallInferenceTests extends NullAwayTestsBase {
             var constructor = new Box<>(nullable);
             Box<List<@Nullable String>> methodResult = method;
             Box<List<@Nullable String>> constructorResult = constructor;
-            // BUG: Diagnostic contains: incompatible types
+            // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
             Box<List<String>> badMethodResult = method;
-            // BUG: Diagnostic contains: incompatible types
+            // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
             Box<List<String>> badConstructorResult = constructor;
             consume(nonNull);
             new Consumer(nonNull);
-            // BUG: Diagnostic contains: cannot be converted
+            // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
             consume(nullable);
-            // BUG: Diagnostic contains: cannot be converted
+            // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
             new Consumer(nullable);
           }
         """);
@@ -58,13 +75,13 @@ public class ExecutableCallInferenceTests extends NullAwayTestsBase {
             Box<@Nullable String> witnessed = id(new <String>Box<@Nullable String>(values));
             Box<String> nonNullMethod = box(values);
             Box<String> nonNullDiamond = new Box<>(values);
-            // BUG: Diagnostic contains: incompatible types
+            // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: source has @Nullable String where target requires String
             Box<String> wrongFixed = id(new Box<@Nullable String>(values));
-            // BUG: Diagnostic contains: incompatible types
+            // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
             Box<@Nullable String> wrongReverse = id(new Box<String>(values));
-            // BUG: Diagnostic contains: cannot be converted
+            // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
             Box<@Nullable String> badMethod = box(nullable);
-            // BUG: Diagnostic contains: cannot be converted
+            // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
             Box<@Nullable String> badConstructor = new Box<@Nullable String>(nullable);
           }
         """);
@@ -126,7 +143,7 @@ public class ExecutableCallInferenceTests extends NullAwayTestsBase {
             nonNull.identity(value);
             // BUG: Diagnostic contains: inference failure
             nonNull.new Inner<String>(value, "x");
-            // BUG: Diagnostic contains: incompatible types
+            // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Outer: source has @Nullable String where target requires String
             Outer<String>.Inner<String> wrongEnclosing =
                 id(nullable.new Inner<String>("x", "x"));
             nullable.identity(value);
@@ -163,9 +180,9 @@ public class ExecutableCallInferenceTests extends NullAwayTestsBase {
             supply(() -> {
               var method = box(nullable);
               var constructor = new Box<>(nullable);
-              // BUG: Diagnostic contains: incompatible types
+              // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
               Box<List<String>> badMethod = method;
-              // BUG: Diagnostic contains: incompatible types
+              // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
               Box<List<String>> badConstructor = constructor;
               return constructor;
             });

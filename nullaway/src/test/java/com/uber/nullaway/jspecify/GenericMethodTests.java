@@ -72,15 +72,15 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 var second = combine(nullable, nonNull);
                 acceptsNullable(first);
                 acceptsNullable(second);
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in nested array component type: source has @Nullable String where target requires String
                 acceptsNonNull(first);
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in nested array component type: source has @Nullable String where target requires String
                 acceptsNonNull(second);
               }
               static void preservesNonNullElements(String[] first, String[] second) {
                 var result = combine(first, second);
                 acceptsNonNull(result);
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in nested array component type: an array component in an invariant type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 acceptsNullable(result);
               }
               static void widensNominalComponents(String[] first, @Nullable Object[] second) {
@@ -137,15 +137,15 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 var second = id(nonNull);
                 acceptsNullable(first);
                 acceptsNonNull(second);
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 acceptsNonNull(first);
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 acceptsNullable(second);
               }
               static void nestedCalls(Box<@Nullable String> box) {
                 var result = id(id(box));
                 acceptsNullable(result);
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 acceptsNonNull(result);
               }
             }
@@ -1448,8 +1448,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 new <@Nullable String>Consumer(nonNull);
               }
               void inferredTypeArgumentToConstructor(Box<@Nullable String> nullable) {
-                // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: source has @Nullable String where target requires U
+                // U is inferred as @Nullable String, just as for a generic method call.
                 new Consumer(nullable);
+                consume(nullable);
               }
               static <T extends @Nullable Object> Box<T> make() {
                 return new Box<>();
@@ -2766,7 +2767,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
               void test2() {
                 // BUG: Diagnostic contains: incompatible nullability in type argument for T of Supplier: a non-wildcard type argument must have the same nullability in source and target; source has OuterT where target requires @Nullable OuterT
                 acceptTwoSup(sup, sup2);
-                // BUG: Diagnostic contains: incompatible types: Supplier<@Nullable OuterT> cannot be converted to Supplier<OuterT>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Supplier: source has @Nullable OuterT where target requires OuterT
                 acceptTwoSup(sup2, sup);
               }
             }
@@ -3544,7 +3545,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
               }
               static void nestedNonNull(Box<Box<Box<String>>> nested) {
                 var flat = nested.flatMap(box -> box);
-                // BUG: Diagnostic contains: incompatible types: Box<Box<String>> cannot be converted to Box<Box<@Nullable String>>
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Box: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 acceptsNested(flat);
               }
             }
@@ -3585,7 +3586,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 acceptsNested(id(nested.flatMap(box -> { return box; })));
               }
               static void nestedCallNonNull(Box<Box<Box<String>>> nested) {
-                // BUG: Diagnostic contains: incompatible types: Box<Box<String>> cannot be converted to Box<Box<@Nullable String>>
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Box: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 acceptsNested(id(nested.flatMap(box -> box)));
               }
             }
@@ -3617,7 +3618,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 var b = id(nonNullBox);
                 acceptsNullableBox(a);
                 acceptsNonNullBox(b);
-                // BUG: Diagnostic contains: incompatible types: Box<String> cannot be converted to Box<@Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 acceptsNullableBox(b);
               }
             }
@@ -3678,16 +3679,16 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 return value;
               }
               static <S extends Box<@Nullable String>> void badTypeVariable(S value) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 boundedId(value);
               }
               static <S extends Box<String>> void goodTypeVariable(S value) {
                 boundedId(value);
               }
               static void test(Box<@Nullable String> nullableBox, Bad bad, Good good) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 boundedId(nullableBox);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 boundedId(bad);
                 boundedId(good);
               }
@@ -3712,9 +3713,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
               static void acceptsNonNullElements(String[] value) {}
               static void acceptsNullableElements(@Nullable String[] value) {}
               static void test(String[] nonNullElements, @Nullable String[] nullableElements) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable String where target requires String
                 acceptsNonNullElements(pick(nonNullElements, nullableElements));
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable String where target requires String
                 acceptsNonNullElements(pick(nullableElements, nonNullElements));
                 acceptsNullableElements(pick(nonNullElements, nullableElements));
                 acceptsNullableElements(pick(nullableElements, nonNullElements));
@@ -3744,7 +3745,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 child.id("value");
                 // BUG: Diagnostic contains: inference failure: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull
                 child.id(null);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 child.boxId(nullableBox);
               }
             }
@@ -3910,7 +3911,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                   List<String> nonNullValues) {
                 var nullable = nullableReceiver.probe(nullableValues);
                 acceptsNullable(nullable);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 acceptsNonNull(nullable);
                 // BUG: Diagnostic contains: dereferenced expression
                 nullable.get(0).length();
@@ -3951,10 +3952,10 @@ public class GenericMethodTests extends NullAwayTestsBase {
                   Pair<Integer, String>[] nonNullPairs,
                   Bad[] bad,
                   Good[] good) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Box: source has @Nullable String where target requires String
                 parent.id(nullablePairs);
                 parent.id(nonNullPairs);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Box: source has @Nullable String where target requires String
                 parent.id(bad);
                 parent.id(good);
               }
@@ -3979,7 +3980,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
               static class Good extends Node<Good, Box<String>> {}
               static <T extends Node<T, Box<String>>> void require(T value) {}
               static void test(Bad bad, Good good) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Box: source has @Nullable String where target requires String
                 require(bad);
                 require(good);
               }
@@ -4036,7 +4037,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
               static class Good extends Box<Box<String>> {}
               static <T extends Box<? extends Box<String>>> void require(T value) {}
               static void test(Bad bad, Good good) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Box: source has @Nullable String where target requires String
                 require(bad);
                 require(good);
               }
@@ -4057,7 +4058,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
             class Test {
               static class Box<E extends @Nullable Object> {}
               static <T extends Box<String>> T make() { throw new AssertionError(); }
-              // BUG: Diagnostic contains: incompatible types
+              // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
               Box<@Nullable String> field = make();
               Box<String> nonNullField = make();
             }
@@ -4083,16 +4084,16 @@ public class GenericMethodTests extends NullAwayTestsBase {
               static <T extends Box<String>> void requireNullable(@Nullable T value) {}
               static <T extends Box<String>> void requireNonNull(@NonNull T value) {}
               static void test(Bad bad, Good good) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 requireNullable(bad);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 requireNonNull(bad);
                 requireNullable(good);
                 requireNonNull(good);
                 requireNullable(null);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 requireNullable(id(bad));
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 requireNonNull(id(bad));
                 requireNullable(id(good));
                 requireNonNull(id(good));
@@ -4127,19 +4128,19 @@ public class GenericMethodTests extends NullAwayTestsBase {
               static void goodRefs(Fn<Good, Good> first, Fn<Good, Good> second) {}
               static void test(Bad bad, Good good) {
                 pair(
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                     boundedId(bad),
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                     Test::boundedId);
                 reversedPair(
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                     Test::boundedId,
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                     boundedId(bad));
                 refs(
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                     Test::boundedId,
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                     Test::boundedId);
                 goodPair(boundedId(good), Test::boundedId);
                 goodReversedPair(Test::boundedId, boundedId(good));
@@ -4176,9 +4177,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 var second = recursive(() -> box);
                 acceptsNullable(first);
                 acceptsNullable(second);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: source has @Nullable String where target requires String
                 acceptsNonNull(first);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: source has @Nullable String where target requires String
                 acceptsNonNull(second);
               }
             }

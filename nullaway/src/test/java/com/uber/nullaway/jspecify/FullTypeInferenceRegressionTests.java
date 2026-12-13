@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.google.errorprone.CompilationTestHelper;
@@ -111,26 +128,26 @@ public class FullTypeInferenceRegressionTests extends NullAwayTestsBase {
                 new Pair(innermost, inner);
               }
               void argumentsThatDisagree(List<@Nullable String> nullable, List<String> nonNull) {
-                // BUG: Diagnostic contains: List<String> cannot be converted to List<@Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 new Pair(nullable, nonNull);
               }
               void methodsIntoANonNullElement() {
                 var input = list(null);
-                // BUG: Diagnostic contains: incompatible types: List<@Nullable Object> cannot be converted to List<Object>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable Object where target requires Object
                 varargsOfLists(input);
                 // BUG: Diagnostic contains: inference failure: type variable U is constrained to be @Nullable
                 wildcardOfLists(nested("x"));
               }
               void constructorsIntoANonNullElement() {
                 var input = list(null);
-                // BUG: Diagnostic contains: incompatible types: List<@Nullable Object> cannot be converted to List<Object>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable Object where target requires Object
                 new VarargsOfLists(input);
                 // BUG: Diagnostic contains: inference failure: type variable U is constrained to be @Nullable
                 new WildcardOfLists(nested("x"));
               }
               void anonymousClassesIntoANonNullElement() {
                 var input = list(null);
-                // BUG: Diagnostic contains: incompatible types: List<@Nullable Object> cannot be converted to List<Object>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable Object where target requires Object
                 new VarargsOfLists(input) {};
                 // BUG: Diagnostic contains: inference failure: type variable U is constrained to be @Nullable
                 new WildcardOfLists(nested("x")) {};
@@ -157,7 +174,7 @@ public class FullTypeInferenceRegressionTests extends NullAwayTestsBase {
                 copy(input, output);
               }
               void intoNonNullElements(Box<@Nullable String> input, Box<String> output) {
-                // BUG: Diagnostic contains: Box<String> cannot be converted to Box<? super @Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has String where target requires a supertype of @Nullable String
                 copy(input, output);
               }
             }
@@ -247,7 +264,7 @@ public class FullTypeInferenceRegressionTests extends NullAwayTestsBase {
                     // BUG: Diagnostic contains: referenced method returns List<@Nullable String>
                     flag ? Test::nullableElements : Test::nonNullElements;
                 Supplier<List<String>> lambdas =
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                     flag ? () -> nullableElements() : () -> nonNullElements();
               }
             }
@@ -286,13 +303,13 @@ public class FullTypeInferenceRegressionTests extends NullAwayTestsBase {
                 new <List<@Nullable String>>Holder<@Nullable Object>(nullable);
                 new <String>Consumer(nonNull);
                 new <String>Consumer(nonNull) {};
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 new <String>Consumer(nullable);
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 new <String>Consumer(nullable) {};
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 new Consumer(nullable);
-                // BUG: Diagnostic contains: cannot be converted
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 new Consumer(nullable) {};
               }
             }
@@ -333,7 +350,7 @@ public class FullTypeInferenceRegressionTests extends NullAwayTestsBase {
                 });
                 nonNullLists(() -> {
                   var copy = id(values);
-                  // BUG: Diagnostic contains: incompatible types
+                  // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                   return copy;
                 });
                 strings(() -> {
@@ -432,9 +449,9 @@ public class FullTypeInferenceRegressionTests extends NullAwayTestsBase {
                 repeated.first().length();
                 // BUG: Diagnostic contains: dereferenced expression
                 repeated.second().length();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for A of Pair: source has @Nullable String where target requires String
                 nonNullReceiver.identity(nullable);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for B of Pair: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 nonNullReceiver.identity(nonNull);
               }
             }
