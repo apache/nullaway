@@ -221,6 +221,8 @@ final class NullabilityMismatchMessage {
    * @param sourceType the type of the value assigned
    * @param failure what {@link #build} threw; the message quotes it on one line with its first
    *     frame in NullAway's code, so a report locates the failure
+   * @param state the visitor state the types are printed with
+   * @param config the configuration that decides which annotations print as nullness
    */
   static String fallback(
       Type targetType, Type sourceType, Throwable failure, VisitorState state, Config config) {
@@ -241,8 +243,8 @@ final class NullabilityMismatchMessage {
   private static String printedForFallback(Type type, VisitorState state, Config config) {
     try {
       return new GenericTypePrettyPrintingVisitor(state, List.of(), config).print(type);
-    } catch (RuntimeException | AssertionError e) { // diff-coverage: ignore -- the printer failed
-      return type.toString(); // diff-coverage: ignore -- the printer failed
+    } catch (RuntimeException | AssertionError e) { // diff-coverage: ignore -- a printer defect
+      return type.toString(); // diff-coverage: ignore -- only a printer defect reaches it
     }
   }
 
@@ -257,8 +259,7 @@ final class NullabilityMismatchMessage {
         return " at " + frame;
       }
     }
-    // every failure in message building passes through NullAway's code
-    return trace.length == 0 ? "" : " at " + trace[0]; // diff-coverage: ignore -- see above
+    return trace.length == 0 ? "" : " at " + trace[0];
   }
 
   /**
@@ -927,12 +928,10 @@ final class NullabilityMismatchMessage {
     if (checks.isNullableAnnotated(targetInput)) {
       return null;
     }
-    // The caller passes no type-variable source: javac admits one only for a target that is that
-    // variable or is bounded by it, and NullAway compares neither below the top, where the target
-    // line is marked.
+    // a type-variable or capture source has no class to view the target as, so there is no note
     boolean classSource = sourceInput.tsym instanceof Symbol.ClassSymbol;
-    if (!classSource) { // diff-coverage: ignore -- see above
-      return null; // diff-coverage: ignore -- see above
+    if (!classSource) { // diff-coverage: ignore -- no test has such a source without a caret
+      return null; // diff-coverage: ignore -- no test has such a source without a caret
     }
     Symbol.ClassSymbol superclass = (Symbol.ClassSymbol) sourceInput.tsym;
     // The caller passes no class target of the source's own class: such a target holds the

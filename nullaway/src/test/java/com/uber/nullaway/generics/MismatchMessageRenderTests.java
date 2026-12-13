@@ -18,7 +18,8 @@ public class MismatchMessageRenderTests {
         () -> {
           Verify.verify(false, "first\nsecond");
         },
-        "com.google.common.base.VerifyException: first second");
+        "com.google.common.base.VerifyException: first second at "
+            + "com.uber.nullaway.generics.MismatchMessageRenderTests.");
   }
 
   @Test
@@ -27,20 +28,44 @@ public class MismatchMessageRenderTests {
         () -> {
           throw new AssertionError("probe");
         },
-        "java.lang.AssertionError: probe");
+        "java.lang.AssertionError: probe at com.uber.nullaway.generics.MismatchMessageRenderTests.");
+  }
+
+  @Test
+  public void aFailureThrownOutsideNullAwayQuotesItsFirstFrame() {
+    assertFallback(
+        () -> {
+          IllegalStateException e = new IllegalStateException("library");
+          e.setStackTrace(
+              new StackTraceElement[] {
+                new StackTraceElement("java.util.Objects", "requireNonNull", "Objects.java", 233)
+              });
+          throw e;
+        },
+        "java.lang.IllegalStateException: library at java.util.Objects.requireNonNull(Objects.java:233))");
+  }
+
+  @Test
+  public void aFailureWithoutAStackTraceQuotesOnlyItsMessage() {
+    assertFallback(
+        () -> {
+          IllegalStateException e = new IllegalStateException("no trace");
+          e.setStackTrace(new StackTraceElement[0]);
+          throw e;
+        },
+        "java.lang.IllegalStateException: no trace)");
   }
 
   /**
    * Compiles one mismatch while building its message runs {@code failure}, and checks that the
-   * error is reported on one line that quotes {@code quoted} and its first frame in NullAway's
-   * code.
+   * error is reported on one line whose parenthesized quote of the failure starts with {@code
+   * quoted}.
    */
   private void assertFallback(Runnable failure, String quoted) {
     String start =
         "incompatible types: List<@Nullable String> cannot be converted to List<String>. NullAway"
             + " could not build the detailed message ("
-            + quoted
-            + " at com.uber.nullaway.generics.MismatchMessageRenderTests.";
+            + quoted;
     String end =
         "). Report this NullAway bug with the code that triggers it at"
             + " https://github.com/uber/NullAway/issues.";
