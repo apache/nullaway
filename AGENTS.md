@@ -74,25 +74,21 @@ new `Type` objects for the same type and `TreePath` has no `equals`.
 
 # JSpecify mode
 
-In JSpecify mode, the [JSpecify specification](https://jspecify.dev/docs/spec/) defines the intended semantics:
-augmented types and nullness operators, unspecified nullness in unmarked code, substitution, wildcard bounds, and the
-some-world and all-worlds rules.  Read it at that URL or as `docs/docs/spec.md` in a checkout of `jspecify/jspecify`.
-When a change, a test, or a review finding depends on these semantics, judge it against the spec, not against the
-Javadoc of a NullAway option or the behavior of existing code, except for these deliberate departures:
+When a change, a test, or a review finding depends on JSpecify-mode semantics, consult the
+[JSpecify specification](https://jspecify.dev/docs/spec/) or `docs/docs/spec.md` in a checkout of `jspecify/jspecify`.
+The spec takes precedence over the Javadoc of NullAway options and over existing behavior.
 
-* NullAway aims at the lenient some-world rules for `UNSPECIFIED`, not the all-worlds rules (#2177).  A check it still
-  skips for unmarked code is a gap that #2177 tracks, not a departure; an explicit annotation in unmarked code is not
-  `UNSPECIFIED`.
-* When NullAway compares type arguments structurally, an uncaptured `?` takes the upper bound of the type parameter it
-  is passed to; the spec gives it `Object` with the nullness operator of its scope.
+NullAway targets the spec's some-world rules for `UNSPECIFIED` (#2177).  Missing checks for unmarked code are gaps that
+#2177 tracks.  Apply the spec to explicit `@Nullable` and `@NonNull` annotations in unmarked code, including nested
+ones.  JSpecify mode always enables `AcknowledgeRestrictiveAnnotations`.
+
+NullAway deliberately differs from the spec in two cases:
+
+* In structural comparison of type arguments, an uncaptured `?` takes the upper bound of its type parameter.
 * Callers may pass `null` for a `Void` parameter, and a method that returns `Void` may return `null`.
 
-Which code is marked and which nullness a library has can also come from NullAway configuration, such as
-`AnnotatedPackages` or a library model; that configuration is NullAway's own policy and lies outside the spec.
-
-`AcknowledgeRestrictiveAnnotations` predates JSpecify mode, and JSpecify mode always turns it on.  What an explicit
-`@Nullable` or `@NonNull` in unmarked code means, at the top level or nested in a type, is decided by the spec, not by
-that option's Javadoc.
+NullAway configuration, such as `AnnotatedPackages` and library models, can decide which code is marked and the nullness
+of library types; that configuration lies outside the spec.
 
 # Coding style
 
