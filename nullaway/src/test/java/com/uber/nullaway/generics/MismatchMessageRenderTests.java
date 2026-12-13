@@ -37,14 +37,13 @@ public class MismatchMessageRenderTests {
    */
   private void assertFallback(Runnable failure, String quoted) {
     String start =
-        "incompatible types: java.util.List<java.lang.@org.jspecify.annotations.Nullable String>"
-            + " cannot be converted to java.util.List<java.lang.String>. NullAway failed to explain"
-            + " which nullability differs ("
+        "incompatible types: List<@Nullable String> cannot be converted to List<String>. NullAway"
+            + " could not build the detailed message ("
             + quoted
             + " at com.uber.nullaway.generics.MismatchMessageRenderTests.";
     String end =
         "). Report this NullAway bug with the code that triggers it at"
-            + " https://github.com/uber/NullAway/issues to get the detailed message.";
+            + " https://github.com/uber/NullAway/issues.";
     NullabilityMismatchMessage.buildListener = failure;
     try {
       CompilationTestHelper.newInstance(NullAway.class, getClass())

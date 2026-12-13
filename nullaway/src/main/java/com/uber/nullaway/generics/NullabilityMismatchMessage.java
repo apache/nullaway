@@ -222,13 +222,28 @@ final class NullabilityMismatchMessage {
    * @param failure what {@link #build} threw; the message quotes it on one line with its first
    *     frame in NullAway's code, so a report locates the failure
    */
-  static String fallback(Type targetType, Type sourceType, Throwable failure) {
+  static String fallback(
+      Type targetType, Type sourceType, Throwable failure, VisitorState state, Config config) {
     String quoted = failure.toString().replaceAll("\\R", " ") + thrower(failure.getStackTrace());
     return String.format(
-        "incompatible types: %s cannot be converted to %s. NullAway failed to explain which"
-            + " nullability differs (%s). Report this NullAway bug with the code that triggers it at"
-            + " https://github.com/uber/NullAway/issues to get the detailed message.",
-        sourceType, targetType, quoted);
+        "incompatible types: %s cannot be converted to %s. NullAway could not build the detailed"
+            + " message (%s). Report this NullAway bug with the code that triggers it at"
+            + " https://github.com/uber/NullAway/issues.",
+        printedForFallback(sourceType, state, config),
+        printedForFallback(targetType, state, config),
+        quoted);
+  }
+
+  /**
+   * Prints {@code type} as the marked type lines do, so the text does not depend on the javac
+   * version, or as javac prints it where the printer fails too, since the fallback must not throw.
+   */
+  private static String printedForFallback(Type type, VisitorState state, Config config) {
+    try {
+      return new GenericTypePrettyPrintingVisitor(state, List.of(), config).print(type);
+    } catch (RuntimeException | AssertionError e) { // diff-coverage: ignore -- the printer failed
+      return type.toString(); // diff-coverage: ignore -- the printer failed
+    }
   }
 
   /**
