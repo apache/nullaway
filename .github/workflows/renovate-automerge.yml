@@ -1,0 +1,88 @@
+name: Approve Renovate automerge update
+# Forking Renovate opens its PRs from renovate-bot/apache-_-nullaway, and its token cannot turn on
+# auto-merge or approve a PR here. Once Continuous integration passes the CI gate for such a PR, this
+# workflow turns on auto-merge and approves the tested commit, but only when Renovate's own
+# configuration section in the PR description says "Automerge: Enabled". renovate.json decides that
+# per update, and its prBodyTemplate puts the section first, between two markers, so text from
+# upstream release notes cannot stand in for it. The merge queue then runs the required checks again.
+# See INFRA-28749.
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] the job checks out nothing and runs no PR code
+    workflows: [Continuous integration]
+    types: [completed]
+permissions: {}
+jobs:
+  approve:
+    name: Approve and enable auto-merge
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check Renovate's automerge decision, approve, and enable auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          FORK_ID: ${{ github.event.workflow_run.head_repository.id }}
+          # The numeric IDs of the renovate-bot account and of its fork of this repository.
+          RENOVATE_USER_ID: 25180681
+          RENOVATE_FORK_ID: 1494625809
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$FORK_ID" =~ ^[0-9]+$ ]]
+
+          gate=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | select(.name == "CI gate") | .conclusion')
+          if [[ "$gate" != success ]]; then
+            echo "CI gate concluded '${gate:-missing}' in run $RUN_ID; nothing to do."
+            exit 0
+          fi
+
+          prs=$(gh api --paginate "repos/$REPO/pulls?state=open&base=master" --slurp)
+          eligible=$(jq --arg sha "$HEAD_SHA" --argjson fork "$FORK_ID" \
+            --argjson user "$RENOVATE_USER_ID" --argjson renovateFork "$RENOVATE_FORK_ID" '
+            [ .[][] | select(.head.sha == $sha and .head.repo.id == $fork and
+                .user.id == $user and .head.repo.id == $renovateFork and .draft == false) ]
+          ' <<< "$prs")
+          if [[ $(jq length <<< "$eligible") != 1 ]]; then
+            echo "No eligible Forking Renovate PR at $HEAD_SHA."
+            exit 0
+          fi
+          number=$(jq -r '.[0].number' <<< "$eligible")
+          id=$(jq -r '.[0].node_id' <<< "$eligible")
+
+          details=$(gh api graphql -f id="$id" -f query='
+            query($id: ID!) { node(id: $id) { ... on PullRequest {
+              body editor { login } headRefOid commits(first: 1) {
+                totalCount nodes { commit { signature { isValid } committer { user { login } } } }
+              }
+            } } }' --jq .data.node)
+          if ! jq -e --arg sha "$HEAD_SHA" '
+            .headRefOid == $sha and
+            (.editor == null or .editor.login == "renovate-bot") and
+            (.body | startswith("<!-- renovate-config -->") and
+              (split("<!-- end-renovate-config -->") | length == 2 and
+                (.[0] | split("\n") | map(rtrimstr("\r") | select(startswith("🚦 **Automerge**:"))) ==
+                  ["🚦 **Automerge**: Enabled."]))) and
+            .commits.totalCount == 1 and
+            .commits.nodes[0].commit.signature.isValid and
+            .commits.nodes[0].commit.committer.user.login == "renovate-bot"
+          ' <<< "$details" > /dev/null; then
+            echo "Renovate did not mark PR #$number for automerge, or the PR changed since; leaving it for review."
+            exit 0
+          fi
+
+          gh api graphql -f id="$id" -f sha="$HEAD_SHA" -f query='
+            mutation($id: ID!, $sha: GitObjectID!) {
+              enablePullRequestAutoMerge(input: {pullRequestId: $id, expectedHeadOid: $sha, mergeMethod: SQUASH}) {
+                pullRequest { number }
+              }
+            }'
+          gh api "repos/$REPO/pulls/$number/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" \
+            -f body="Continuous integration passed the CI gate for the Renovate update at $HEAD_SHA, and Renovate marked it for automerge."
