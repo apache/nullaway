@@ -58,16 +58,17 @@ import org.jspecify.annotations.Nullable;
  * the source type, {@code source supertype} the supertype of it the check compared, {@code target}
  * the target type, {@code path} where in the type one difference sits, {@code reason} why a lower
  * bound reverses the subtype check, and {@code note} a fact about a type that its printed form does
- * not show. Where the two lower bounds are one type and differ only in the target's top-level
- * {@code @Nullable}, the reason says that the target's {@code ? super} requires a type argument
- * that allows null. Where the target line has no caret because the check compared a supertype view
- * of the target's lower bound, a note gives that view, as {@code Fixed extends Base<@Nullable
- * String>.} Java constructs are named in the terms of the JLS, as {@code type argument for K of
- * Map}, {@code upper bound of wildcard}, and {@code component type}, and nullness in those of
- * JSpecify. Where there are several differences, each gets a numbered entry with its own {@code
- * path}, {@code source}, and {@code target}, five at most, and {@code and N more differing
- * positions, not listed} counts the rest. The keys of the type lines are padded to one width, so
- * the types of one message start in the same column.
+ * not show. Where the target's {@code ? super} bound and the source's type argument are one type,
+ * differ only in the target's top-level {@code @Nullable}, and the source's is not a type variable,
+ * the reason says that the target's {@code ? super} requires a type argument that allows null.
+ * Where the target line has no caret because the check compared a supertype view of a non-null
+ * target lower bound, a note gives that view, as {@code Fixed extends Base<@Nullable String>.} Java
+ * constructs are named in the terms of the JLS, as {@code type argument for K of Map}, {@code upper
+ * bound of wildcard}, and {@code component type}, and nullness in those of JSpecify. Where there
+ * are several differences, each gets a numbered entry with its own {@code path}, {@code source},
+ * and {@code target}, five at most, and {@code and N more differing positions, not listed} counts
+ * the rest. The keys of the type lines are padded to one width, so the types of one message start
+ * in the same column.
  *
  * <h2>The first line</h2>
  *
@@ -689,8 +690,9 @@ final class NullabilityMismatchMessage {
         Type wildcard = nodeAt(targetType, Objects.requireNonNull(mismatch.targetCaret()).steps());
         String printedWildcard = prettyType(Objects.requireNonNull(wildcard));
         if (label == null) {
-          // the bound is the one the check compared, which need not be the wildcard's own where the
-          // path to it crosses a type the message does not print, so the note claims no more
+          // This is the bound the check compared. Where the path to the wildcard passes through a
+          // supertype or an enclosing type the message does not print, it need not be the
+          // wildcard's own bound, so the note says only that NullAway used it.
           notes.put(
               index,
               "for the marked "
@@ -761,9 +763,11 @@ final class NullabilityMismatchMessage {
                     "%s is %s of %s.",
                     variable.tsym.getSimpleName(),
                     typeArgumentAt(
-                        positions
-                            .computeIfAbsent(owner, NullabilityMismatchMessage::parameterPositions)
-                            .getOrDefault(variable.tsym, -1)),
+                        Objects.requireNonNull(
+                            positions
+                                .computeIfAbsent(
+                                    owner, NullabilityMismatchMessage::parameterPositions)
+                                .get(variable.tsym))),
                     owner.getSimpleName()));
           }
           // keep searching: every type parameter the bound prints gets its note
@@ -782,7 +786,7 @@ final class NullabilityMismatchMessage {
     };
     return index < ordinals.length
         ? "the " + ordinals[index] + " type argument"
-        : "type argument " + (index + 1); // diff-coverage: ignore -- rare in practice
+        : "type argument " + (index + 1);
   }
 
   /** Adds {@code note} to {@code notes} unless it is {@code null}. */
@@ -870,9 +874,9 @@ final class NullabilityMismatchMessage {
   }
 
   /**
-   * Whether the two inputs of {@code lowerBound} are the same type and differ only in that the
-   * target's is {@code @Nullable} at its top level. The check stops at that difference, so the
-   * inputs themselves are compared below it.
+   * Whether the two inputs of {@code lowerBound} are the same type, differ only in that the
+   * target's is {@code @Nullable} at its top level, and the source's is not a type variable. The
+   * check stops at that difference, so the inputs themselves are compared below it.
    */
   private boolean differsOnlyInTopLevelNullness(
       NullabilityMismatches.LowerBoundComparison lowerBound) {
@@ -901,10 +905,11 @@ final class NullabilityMismatchMessage {
   }
 
   /**
-   * Returns {@code Fixed extends Base<@Nullable String>.} where {@code sourceInput} is a class type
-   * of a proper supertype of the class of {@code targetInput}, or {@code null} otherwise. The
-   * subtype check compares that supertype view, which the caller prints where the target line has
-   * no caret because the node the check compared is in the view only.
+   * Returns {@code Fixed extends Base<@Nullable String>.} where {@code targetInput} is not
+   * {@code @Nullable} and {@code sourceInput} is a class type of a proper supertype of the class or
+   * bound of {@code targetInput}, or {@code null} otherwise. The subtype check compares that
+   * supertype view, which the caller prints where the target line has no caret because the node the
+   * check compared is in the view only.
    */
   private @Nullable String declaredSupertype(Type targetInput, Type sourceInput) {
     // the supertype view drops a top-level @Nullable, so a nullable target would read as a subtype

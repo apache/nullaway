@@ -2585,4 +2585,29 @@ public class NoteTests extends MismatchMessageTestBase {
         }
         """);
   }
+
+  @Test
+  public void aFormalPastTheTenthIsNamedByItsNumber() {
+    assertMessage(
+        """
+        incompatible nullability in nested type argument for B of Pair: source has @Nullable String where target requires String
+            source: Wide<Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Pair<Integer, @Nullable String>>
+                                                                                                                                                   ^^^^^^^^^^^^^^^^
+            target: Wide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?>
+                                                             ^ implicit upper bound: Pair<A12, String> (from T of Wide)
+            path: type argument for T of Wide -> upper bound of wildcard -> type argument for B of Pair
+            note: A12 is type argument 12 of Wide.
+        """,
+        """
+        interface Pair<A, B extends @Nullable Object> {}
+        interface Wide<A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, T extends Pair<A12, String>> {}
+        void take(Wide<?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?> target) {}
+        void test(
+            Wide<Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer,
+                Integer, Integer, Integer, Pair<Integer, @Nullable String>> source) {
+          // BUG: Diagnostic matches: MESSAGE
+          take(source);
+        }
+        """);
+  }
 }
