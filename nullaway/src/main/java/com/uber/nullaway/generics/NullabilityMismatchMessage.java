@@ -203,6 +203,22 @@ final class NullabilityMismatchMessage {
   @VisibleForTesting static volatile @Nullable Consumer<Type> argumentListener;
 
   /**
+   * Returns the one-line message reported where {@link #build} throws. It names both types, so the
+   * reader still sees the mismatch, and asks for a report with the failure it quotes.
+   *
+   * @param targetType the type the pseudo-assignment assigns to
+   * @param sourceType the type of the value assigned
+   * @param failure what {@link #build} threw
+   */
+  static String fallback(Type targetType, Type sourceType, RuntimeException failure) {
+    return String.format(
+        "incompatible types: %s cannot be converted to %s. NullAway failed to explain which"
+            + " nullability differs (%s). Report this NullAway bug with the code that triggers it at"
+            + " https://github.com/uber/NullAway/issues to get the detailed message",
+        sourceType, targetType, failure);
+  }
+
+  /**
    * Builds the diagnostic for an assignment, a return, or an argument the nullability check
    * rejected.
    *

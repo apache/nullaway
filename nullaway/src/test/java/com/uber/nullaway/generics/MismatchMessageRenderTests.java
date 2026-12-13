@@ -12,6 +12,37 @@ import org.junit.Test;
 public class MismatchMessageRenderTests {
 
   @Test
+  public void aMessageThatFailsToBuildFallsBackToOneLineWithTheFailure() {
+    NullabilityMismatchMessage.buildListener =
+        () -> {
+          throw new IllegalStateException("probe");
+        };
+    try {
+      CompilationTestHelper.newInstance(NullAway.class, getClass())
+          .setArgs(
+              JSpecifyJavacConfig.withJSpecifyModeArgs(
+                  List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+          .addSourceLines(
+              "Test.java",
+              """
+              import java.util.List;
+              import org.jspecify.annotations.NullMarked;
+              import org.jspecify.annotations.Nullable;
+              @NullMarked
+              class Test {
+                void test(List<@Nullable String> source) {
+                  // BUG: Diagnostic contains: incompatible types: java.util.List<java.lang.@org.jspecify.annotations.Nullable String> cannot be converted to java.util.List<java.lang.String>. NullAway failed to explain which nullability differs (java.lang.IllegalStateException: probe). Report this NullAway bug with the code that triggers it at https://github.com/uber/NullAway/issues to get the detailed message
+                  List<String> target = source;
+                }
+              }
+              """)
+          .doTest();
+    } finally {
+      NullabilityMismatchMessage.buildListener = null;
+    }
+  }
+
+  @Test
   public void rendersTheWrittenSourceOnceWithAView() {
     List<String> rendered =
         renderLabels(

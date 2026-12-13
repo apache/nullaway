@@ -464,8 +464,8 @@ public final class GenericsChecks {
 
   /**
    * Reports at {@code tree} that {@code sourceType} cannot be assigned to {@code targetType}, with
-   * the message {@link NullabilityMismatchMessage} builds. A suppressed error builds no message,
-   * since building one reruns the check.
+   * the message {@link NullabilityMismatchMessage} builds, or with its one-line fallback where
+   * building throws. A suppressed error builds no message, since building one reruns the check.
    */
   private void reportNullabilityMismatch(
       Tree tree,
@@ -477,9 +477,14 @@ public final class GenericsChecks {
     state.reportMatch(
         errorBuilder.createErrorDescription(
             messageType,
-            () ->
-                new NullabilityMismatchMessage(this, config, handler, state)
-                    .build(targetType, sourceType),
+            () -> {
+              try {
+                return new NullabilityMismatchMessage(this, config, handler, state)
+                    .build(targetType, sourceType);
+              } catch (RuntimeException e) {
+                return NullabilityMismatchMessage.fallback(targetType, sourceType, e);
+              }
+            },
             analysis.buildDescription(tree),
             state));
   }
