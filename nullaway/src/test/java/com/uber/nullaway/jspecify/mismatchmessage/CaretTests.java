@@ -701,195 +701,21 @@ public class CaretTests extends MismatchMessageTestBase {
   }
 
   @Test
-  public void hangulSyllablesAndWidePunctuationUseTerminalColumns() {
-    makeHelper()
-        .expectErrorMessage(
-            "COMPOSED",
-            message -> message.contains("source: 가<?>\n               ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "DECOMPOSED",
-            message ->
-                message.contains("source: 가<?>\n               ^ implicit upper bound:")
-                    && message.contains(
-                        "target: 가<? extends Object>\n                         ^^^^^^"))
-        .expectErrorMessage(
-            "JAMO",
-            message ->
-                message.contains("source: A\u1160\u11ff<?>\n              ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "PREFIX",
-            message ->
-                message.contains("source: ︳﹍﹩<?>\n                   ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "MARKED",
-            message ->
-                message.contains(
-                    "source: List<@Nullable ︳﹍﹩<String>>\n                 ^^^^^^^^^^^^^^^^^^^^^^^^\n"))
-        .addSourceLines(
-            "Test.java",
-            nullMarkedClass(
-                """
-            interface 가<T extends @Nullable Object> {}
-            interface 가<T extends @Nullable Object> {}
-            interface A\u1160\u11ff<T extends @Nullable Object> {}
-            interface ︳﹍﹩<T extends @Nullable Object> {}
-            void composed(가<?> source) {
-              // BUG: Diagnostic matches: COMPOSED
-              가<? extends Object> target = source;
-            }
-            void decomposed(가<?> source) {
-              // BUG: Diagnostic matches: DECOMPOSED
-              가<? extends Object> target = source;
-            }
-            void jamo(A\u1160\u11ff<?> source) {
-              // BUG: Diagnostic matches: JAMO
-              A\u1160\u11ff<? extends Object> target = source;
-            }
-            void prefix(︳﹍﹩<?> source) {
-              // BUG: Diagnostic matches: PREFIX
-              ︳﹍﹩<? extends Object> target = source;
-            }
-            void marked(List<@Nullable ︳﹍﹩<String>> source) {
-              // BUG: Diagnostic matches: MARKED
-              List<︳﹍﹩<String>> target = source;
-            }
-            """))
-        .doTest();
-  }
-
-  @Test
-  public void sharedKanaMarksOccupyTwoColumnsInBothTypes() {
+  public void aCaretCountsASupplementaryLetterAsOneColumn() {
     assertMessage(
         """
-        incompatible nullability in wildcard upper bound for T of スーパー: source has @Nullable Object where target requires Object
-            source: スーパー<?>
-                             ^ implicit upper bound: @Nullable Object (from T of スーパー)
-            target: スーパー<? extends Object>
-                                       ^^^^^^
+        incompatible nullability in wildcard upper bound for T of 𝐁𝐨𝐱: source has @Nullable Object where target requires Object
+            source: 𝐁𝐨𝐱<?>
+                        ^ implicit upper bound: @Nullable Object (from T of 𝐁𝐨𝐱)
+            target: 𝐁𝐨𝐱<? extends Object>
+                                  ^^^^^^
         """,
         """
-        interface スーパー<T extends @Nullable Object> {}
-        void test(スーパー<?> source) {
+        static class 𝐁𝐨𝐱<T extends @Nullable Object> {}
+        void test(𝐁𝐨𝐱<?> source) {
           // BUG: Diagnostic matches: MESSAGE
-          スーパー<? extends Object> target = source;
+          𝐁𝐨𝐱<? extends Object> target = source;
         }
         """);
-  }
-
-  @Test
-  public void widthVariantsKeepTheCaretUnderTheWildcard() {
-    makeHelper()
-        .expectErrorMessage(
-            "WIDE",
-            message -> message.contains("source: Ａ<?>\n               ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "CURRENCY",
-            message -> message.contains("source: ￠￦<?>\n                 ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "NARROW",
-            message -> message.contains("source: ｱ<?>\n              ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "KANA",
-            message -> message.contains("source: ア<?>\n               ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "SHARED",
-            message -> message.contains("source: 〆<?>\n               ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "LATIN",
-            message -> message.contains("source: É<?>\n              ^ implicit upper bound:"))
-        .addSourceLines(
-            "Test.java",
-            nullMarkedClass(
-                """
-            static class Ａ<T extends @Nullable Object> {}
-            static class ￠￦<T extends @Nullable Object> {}
-            static class ｱ<T extends @Nullable Object> {}
-            static class ア<T extends @Nullable Object> {}
-            static class 〆<T extends @Nullable Object> {}
-            static class É<T extends @Nullable Object> {}
-            void fullwidth(Ａ<?> source) {
-              // BUG: Diagnostic matches: WIDE
-              Ａ<? extends Object> target = source;
-            }
-            void currency(￠￦<?> source) {
-              // BUG: Diagnostic matches: CURRENCY
-              ￠￦<? extends Object> target = source;
-            }
-            void halfwidth(ｱ<?> source) {
-              // BUG: Diagnostic matches: NARROW
-              ｱ<? extends Object> target = source;
-            }
-            void katakana(ア<?> source) {
-              // BUG: Diagnostic matches: KANA
-              ア<? extends Object> target = source;
-            }
-            void shared(〆<?> source) {
-              // BUG: Diagnostic matches: SHARED
-              〆<? extends Object> target = source;
-            }
-            void narrow(É<?> source) {
-              // BUG: Diagnostic matches: LATIN
-              É<? extends Object> target = source;
-            }
-            """))
-        .doTest();
-  }
-
-  @Test
-  public void caretsUseDisplayColumnsForWideAndSupplementaryIdentifiers() {
-    makeHelper()
-        .expectErrorMessage(
-            "SECOND",
-            message ->
-                message.contains("source: 账目类<?, ?>\n                      ^ implicit upper bound:")
-                    && message.contains(
-                        "target: 账目类<?, ? extends Object>\n                                ^^^^^^"))
-        .expectErrorMessage(
-            "NUMBERED",
-            message ->
-                message.contains("source: 容器<?, ?>\n                 ^  ^\n                 1  2"))
-        .expectErrorMessage(
-            "SUPPLEMENTARY",
-            message ->
-                message.contains("source: 𝐁𝐨𝐱<?>\n                ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "COMBINING",
-            message ->
-                message.contains("source: Café<?>\n                 ^ implicit upper bound:"))
-        .expectErrorMessage(
-            "WIDE_MARK",
-            message ->
-                message.contains("source: List<@Nullable 容器>\n                 ^^^^^^^^^^^^^^\n"))
-        .addSourceLines(
-            "Test.java",
-            nullMarkedClass(
-                """
-            static class 账目类<K extends @Nullable Object, V extends @Nullable Object> {}
-            static class 容器<K extends @Nullable Object, V extends @Nullable Object> {}
-            static class 𝐁𝐨𝐱<T extends @Nullable Object> {}
-            static class Café<T extends @Nullable Object> {}
-            void second(账目类<?, ?> source) {
-              // BUG: Diagnostic matches: SECOND
-              账目类<?, ? extends Object> target = source;
-            }
-            void both(容器<?, ?> source) {
-              // BUG: Diagnostic matches: NUMBERED
-              容器<? extends Object, ? extends Object> target = source;
-            }
-            void supplementary(𝐁𝐨𝐱<?> source) {
-              // BUG: Diagnostic matches: SUPPLEMENTARY
-              𝐁𝐨𝐱<? extends Object> target = source;
-            }
-            void combining(Café<?> source) {
-              // BUG: Diagnostic matches: COMBINING
-              Café<? extends Object> target = source;
-            }
-            @SuppressWarnings("rawtypes")
-            void marked(List<@Nullable 容器> source) {
-              // BUG: Diagnostic matches: WIDE_MARK
-              List<容器> target = source;
-            }
-            """))
-        .doTest();
   }
 }

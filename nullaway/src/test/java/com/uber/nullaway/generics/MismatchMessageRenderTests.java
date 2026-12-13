@@ -8,28 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
 
-/**
- * Checks terminal widths and counts marked type renders with and without a source supertype line.
- */
+/** Counts marked type renders with and without a source supertype line. */
 public class MismatchMessageRenderTests {
-
-  @Test
-  public void wideLettersUseTwoCellsAcrossScriptsAndPlanes() {
-    // Extended Hangul, a compatibility ideograph, Tangut, kana and supplementary Han.
-    String letters = "ꥠ힣豈𖿠𛀀𠀀";
-    int[] columns = NullabilityMismatchMessage.displayColumns(letters);
-    assertWithMessage("display columns occupied by %s", letters)
-        .that(columns[letters.length()])
-        .isEqualTo(12);
-  }
-
-  @Test
-  public void combiningAndEnclosingMarksDoNotAdvanceTheColumn() {
-    String text = "अःA⃝";
-    assertWithMessage("display columns in %s", text)
-        .that(NullabilityMismatchMessage.displayColumns(text))
-        .isEqualTo(new int[] {0, 1, 1, 2, 2});
-  }
 
   @Test
   public void rendersTheWrittenSourceOnceWithAView() {

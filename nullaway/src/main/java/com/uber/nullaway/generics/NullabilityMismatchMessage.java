@@ -515,49 +515,18 @@ final class NullabilityMismatchMessage {
   }
 
   /**
-   * Maps UTF-16 offsets at code point boundaries to terminal columns. Common East Asian scripts
-   * occupy two cells, combining marks occupy none, and other identifier characters occupy one.
+   * Maps UTF-16 offsets at code point boundaries to columns, counting one column per code point as
+   * javac does for the caret under a source line.
    */
   @VisibleForTesting
   static int[] displayColumns(String text) {
     int[] columns = new int[text.length() + 1];
     for (int i = 0; i < text.length(); ) {
-      int codePoint = text.codePointAt(i);
-      int next = i + Character.charCount(codePoint);
-      columns[next] = columns[i] + cellWidth(codePoint);
+      int next = i + Character.charCount(text.codePointAt(i));
+      columns[next] = columns[i] + 1;
       i = next;
     }
     return columns;
-  }
-
-  /** Estimates the number of terminal cells occupied by a character in a Java type name. */
-  private static int cellWidth(int codePoint) {
-    if (codePoint < 128) {
-      return 1;
-    }
-    int kind = Character.getType(codePoint);
-    if (kind == Character.NON_SPACING_MARK
-        || kind == Character.ENCLOSING_MARK
-        || kind == Character.COMBINING_SPACING_MARK) {
-      return 0;
-    }
-    // Only the leading jamo contributes to a decomposed Hangul syllable.
-    if (codePoint >= 0x1100 && codePoint <= 0x11ff) {
-      return codePoint < 0x1160 ? 2 : 0;
-    }
-    // Common wide ranges in Java identifiers. Leave halfwidth forms at one cell.
-    return (codePoint >= 0x2e80 && codePoint <= 0xa4cf)
-            || (codePoint >= 0xa960 && codePoint <= 0xa97f)
-            || (codePoint >= 0xac00 && codePoint <= 0xd7a3)
-            || (codePoint >= 0xf900 && codePoint <= 0xfaff)
-            || (codePoint >= 0xfe30 && codePoint <= 0xfe6f)
-            || (codePoint >= 0xff01 && codePoint <= 0xff60)
-            || (codePoint >= 0xffe0 && codePoint <= 0xffe6)
-            || (codePoint >= 0x16fe0 && codePoint <= 0x18dff)
-            || (codePoint >= 0x1aff0 && codePoint <= 0x1b2ff)
-            || (codePoint >= 0x20000 && codePoint <= 0x3fffd)
-        ? 2
-        : 1;
   }
 
   /**
