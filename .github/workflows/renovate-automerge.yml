@@ -14,7 +14,8 @@ permissions: {}
 jobs:
   approve:
     name: Approve and enable auto-merge
-    if: github.event.workflow_run.event == 'pull_request'
+    # Forking Renovate opens these PRs in apache/nullaway only, so a fork has nothing to approve.
+    if: github.repository == 'apache/nullaway' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
