@@ -2,6 +2,7 @@ package com.uber.nullaway.generics;
 
 import static com.google.common.truth.Truth.assertWithMessage;
 
+import com.google.common.base.Verify;
 import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.NullAway;
 import java.util.ArrayList;
@@ -13,15 +14,49 @@ public class MismatchMessageRenderTests {
 
   @Test
   public void aMessageThatFailsToBuildFallsBackToOneLineWithTheFailure() {
-    NullabilityMismatchMessage.buildListener =
+    assertFallback(
         () -> {
-          throw new IllegalStateException("probe");
-        };
+          Verify.verify(false, "first\nsecond");
+        },
+        "com.google.common.base.VerifyException: first second");
+  }
+
+  @Test
+  public void aJavacAssertionWhileBuildingTheMessageAlsoFallsBack() {
+    assertFallback(
+        () -> {
+          throw new AssertionError("probe");
+        },
+        "java.lang.AssertionError: probe");
+  }
+
+  /**
+   * Compiles one mismatch while building its message runs {@code failure}, and checks that the
+   * error is reported on one line that quotes {@code quoted} and its first frame in NullAway's
+   * code.
+   */
+  private void assertFallback(Runnable failure, String quoted) {
+    String start =
+        "incompatible types: java.util.List<java.lang.@org.jspecify.annotations.Nullable String>"
+            + " cannot be converted to java.util.List<java.lang.String>. NullAway failed to explain"
+            + " which nullability differs ("
+            + quoted
+            + " at com.uber.nullaway.generics.MismatchMessageRenderTests.";
+    String end =
+        "). Report this NullAway bug with the code that triggers it at"
+            + " https://github.com/uber/NullAway/issues to get the detailed message.";
+    NullabilityMismatchMessage.buildListener = failure;
     try {
       CompilationTestHelper.newInstance(NullAway.class, getClass())
           .setArgs(
               JSpecifyJavacConfig.withJSpecifyModeArgs(
                   List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+          .expectErrorMessage(
+              "FALLBACK",
+              message -> {
+                String firstLine = message.lines().findFirst().orElse("");
+                return firstLine.contains(start) && firstLine.endsWith(end);
+              })
           .addSourceLines(
               "Test.java",
               """
@@ -31,7 +66,7 @@ public class MismatchMessageRenderTests {
               @NullMarked
               class Test {
                 void test(List<@Nullable String> source) {
-                  // BUG: Diagnostic contains: incompatible types: java.util.List<java.lang.@org.jspecify.annotations.Nullable String> cannot be converted to java.util.List<java.lang.String>. NullAway failed to explain which nullability differs (java.lang.IllegalStateException: probe). Report this NullAway bug with the code that triggers it at https://github.com/uber/NullAway/issues to get the detailed message
+                  // BUG: Diagnostic matches: FALLBACK
                   List<String> target = source;
                 }
               }

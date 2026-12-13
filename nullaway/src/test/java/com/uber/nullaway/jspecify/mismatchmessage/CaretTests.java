@@ -53,7 +53,7 @@ public class CaretTests extends MismatchMessageTestBase {
                 target: Box<? extends List<String>>
                                            ^^^^^^
                 path: type argument for T of Box -> upper bound of wildcard -> type argument for E of List
-                note: capture of ? is the captured type argument for T of Box, whose upper bound is ArrayList<@Nullable String> (JLS 5.1.10)
+                note: capture of ? is the captured type argument for T of Box, whose upper bound is ArrayList<@Nullable String>.
             """),
         """
         static class Box<T extends ArrayList<@Nullable String>> {}
@@ -171,12 +171,12 @@ public class CaretTests extends MismatchMessageTestBase {
             1. path: type argument for K of Map -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
+               note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
          \s
             2. path: type argument for V of Map -> upper bound of wildcard
                source: @Nullable Object
                target: Object
-               note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
+               note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
         """,
         """
         static <T extends @Nullable Object> Map<T, T> duplicate(List<T> x) {

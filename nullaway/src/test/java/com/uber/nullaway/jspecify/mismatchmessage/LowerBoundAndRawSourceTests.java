@@ -103,7 +103,7 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
                                      ^^^^^^
                 target: List<? super @Nullable String>
                                      ^^^^^^^^^^^^^^^^
-                reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
+                reason: ? super @Nullable String requires a type argument that allows null, which String does not.
             """,
             "ALSO_INSIDE",
             """
@@ -113,8 +113,36 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
                 target: List<? super @Nullable List<@Nullable String>>
                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                 reason: the target's ? super bound @Nullable List<@Nullable String> must be a subtype of List<String>.
+            """,
+            "ARRAY",
+            """
+            incompatible nullability in wildcard lower bound for E of List: source has String [] where target requires a supertype of String @Nullable []
+                source: List<? super String []>
+                                     ^^^^^^^^^
+                target: List<? super String @Nullable []>
+                                     ^^^^^^^^^^^^^^^^^^^
+                reason: ? super String @Nullable [] requires a type argument that allows null, which String [] does not.
+            """,
+            "ARRAY_ALSO_INSIDE",
+            """
+            incompatible nullability in wildcard lower bound for E of List: source has String [] where target requires a supertype of @Nullable String @Nullable []
+                source: List<? super String []>
+                                     ^^^^^^^^^
+                target: List<? super @Nullable String @Nullable []>
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                reason: the target's ? super bound @Nullable String @Nullable [] must be a subtype of String [].
             """),
         """
+        static void takeNullableArrayLower(List<? super String @Nullable []> l) {}
+        static void takeNullableElementsLower(List<? super @Nullable String @Nullable []> l) {}
+        void nonNullArrayLowerBound(List<? super String []> l) {
+          // BUG: Diagnostic matches: ARRAY
+          takeNullableArrayLower(l);
+        }
+        void nonNullElementsLowerBound(List<? super String []> l) {
+          // BUG: Diagnostic matches: ARRAY_ALSO_INSIDE
+          takeNullableElementsLower(l);
+        }
         static void takeNonNullLower(List<? super String> l) {}
         static void takeNullableLower(List<? super @Nullable String> l) {}
         static void takeNullableBoxLower(List<? super @Nullable List<@Nullable String>> l) {}
@@ -141,7 +169,7 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
                                 ^^^^^^
             target: Base<? super @Nullable String>
                                  ^^^^^^^^^^^^^^^^
-            reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
+            reason: ? super @Nullable String requires a type argument that allows null, which String does not.
         """,
         """
         static class Base<T extends @Nullable Object> {}
@@ -169,12 +197,12 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
             1. path: type argument for K of Map -> lower bound of wildcard
                source: String
                target: a supertype of @Nullable String
-               reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
+               reason: ? super @Nullable String requires a type argument that allows null, which String does not.
          \s
             2. path: type argument for V of Map -> lower bound of wildcard
                source: String
                target: a supertype of @Nullable String
-               reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
+               reason: ? super @Nullable String requires a type argument that allows null, which String does not.
         """,
         """
         static void takeLower(Map<? super @Nullable String, ? super @Nullable String> m) {}
@@ -314,6 +342,100 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
         void twoLowerBoundsThenATypeArgument(List<? super List<? super Box<@Nullable String>>> l) {
           // BUG: Diagnostic matches: TWO_LOWER_BOUNDS_THEN_A_TYPE_ARGUMENT
           takeTwoBoxes(l);
+        }
+        """);
+  }
+
+  @Test
+  public void aLowerBoundOfAnotherTypeWithTheSameErasureKeepsTheSubtypeReason() {
+    assertMessage(
+        """
+        incompatible nullability in wildcard lower bound for T of Base: source has String where target requires a supertype of @Nullable T
+            source: Base<? super String>
+                                 ^^^^^^
+            target: Base<? super @Nullable T>
+                                 ^^^^^^^^^^^
+            reason: the target's ? super bound @Nullable T must be a subtype of String.
+        """,
+        """
+        static class Base<T extends @Nullable Object> {}
+        <T extends String> void test(Base<? super String> s) {
+          // BUG: Diagnostic matches: MESSAGE
+          Base<? super @Nullable T> t = s;
+        }
+        """);
+  }
+
+  @Test
+  public void theShortLowerBoundReasonHoldsForASourceWithoutTypeArguments() {
+    assertMessage(
+        """
+        incompatible nullability in wildcard lower bound for T of Base: source has String where target requires a supertype of @Nullable String
+            source:           Fixed
+            source supertype: Base<String>
+                                   ^^^^^^
+            target:           Base<? super @Nullable String>
+                                           ^^^^^^^^^^^^^^^^
+            reason: ? super @Nullable String requires a type argument that allows null, which String does not.
+        """,
+        """
+        static class Base<T extends @Nullable Object> {}
+        static class Fixed extends Base<String> {}
+        void test(Fixed s) {
+          // BUG: Diagnostic matches: MESSAGE
+          Base<? super @Nullable String> t = s;
+        }
+        """);
+  }
+
+  @Test
+  public void aLowerBoundRelationStatesNothingFalseForTypeVariablesOrANullableTarget() {
+    assertMessages(
+        Map.of(
+            "TYPE_VARIABLE",
+            """
+            incompatible nullability in wildcard lower bound for E of List: source has T where target requires a supertype of @Nullable T
+                source: List<T>
+                             ^
+                target: List<? super @Nullable T>
+                                     ^^^^^^^^^^^
+                reason: the target's ? super bound @Nullable T must be a subtype of T.
+            """,
+            "NULLABLE_TARGET",
+            """
+            incompatible nullability in nested type argument for A of Base: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                source: Token<? super @Nullable Base<String>>
+                                                     ^^^^^^
+                target: Token<? super @Nullable Fixed>
+                path: type argument for T of Token -> lower bound of wildcard -> type argument for A of Base
+                reason: the target's ? super bound @Nullable Fixed must be a subtype of @Nullable Base<String>.
+            """,
+            "INTERFACE_BOUND",
+            """
+            incompatible nullability in nested type argument for A of Shape: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                source: Token<? super Shape<String>>
+                                            ^^^^^^
+                target: Token<? super T>
+                path: type argument for T of Token -> lower bound of wildcard -> type argument for A of Shape
+                reason: the target's ? super bound T must be a subtype of Shape<String>.
+                note: T extends Shape<@Nullable String>.
+            """),
+        """
+        static class Token<T extends @Nullable Object> {}
+        static class Base<A extends @Nullable Object> {}
+        static class Fixed extends Base<@Nullable String> {}
+        interface Shape<A extends @Nullable Object> {}
+        <T extends @Nullable Object> void typeVariable(List<T> s) {
+          // BUG: Diagnostic matches: TYPE_VARIABLE
+          List<? super @Nullable T> t = s;
+        }
+        void nullableTarget(Token<? super @Nullable Base<String>> s) {
+          // BUG: Diagnostic matches: NULLABLE_TARGET
+          Token<? super @Nullable Fixed> t = s;
+        }
+        <T extends Shape<@Nullable String>> void interfaceBound(Token<? super Shape<String>> s) {
+          // BUG: Diagnostic matches: INTERFACE_BOUND
+          Token<? super T> t = s;
         }
         """);
   }

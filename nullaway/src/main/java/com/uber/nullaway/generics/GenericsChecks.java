@@ -481,7 +481,7 @@ public final class GenericsChecks {
               try {
                 return new NullabilityMismatchMessage(this, config, handler, state)
                     .build(targetType, sourceType);
-              } catch (RuntimeException e) {
+              } catch (RuntimeException | AssertionError e) {
                 return NullabilityMismatchMessage.fallback(targetType, sourceType, e);
               }
             },

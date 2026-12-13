@@ -14,7 +14,7 @@ public class CapturedIntersectionNoteTests extends MismatchMessageTestBase {
                     ^^^^^^^^^^^^
             target: Box<String>
                         ^^^^^^
-            note: capture of ? is a captured wildcard whose upper bound is Box<@Nullable String> & Marker (JLS 5.1.10)
+            note: capture of ? is a captured wildcard whose upper bound is Box<@Nullable String> & Marker.
         """,
         """
         interface Marker {}

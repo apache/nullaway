@@ -2247,7 +2247,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                                     ^^^^^^^^^^^^
                         target: Foo<?>
                                     ^ implicit upper bound: Object (from T of Foo)
-                        note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
+                        note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
                     """))
         .addSourceLines(
             "Test.java",
@@ -2295,7 +2295,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                                     ^^^^^^^^^^^^^^^^^^^^^^
                         target: Foo<? extends Object>
                                               ^^^^^^
-                        note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
+                        note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
                     """))
         .addSourceLines(
             "Test.java",

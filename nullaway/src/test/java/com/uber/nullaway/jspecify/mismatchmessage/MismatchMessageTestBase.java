@@ -144,10 +144,10 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
 
   /** A note that states the bound of a marked target wildcard, or of the supertype compared. */
   private static final Pattern TARGET_BOUND =
-      Pattern.compile("^(?:the marked .+ in the target has|when comparing .+, NullAway uses the) ");
+      Pattern.compile("^(?:the marked .+ in the target has|for the marked .+, NullAway uses the) ");
 
-  /** The citation a captured wildcard note ends its bound with. */
-  private static final String CITATION = " (JLS 5.1.10)";
+  /** What precedes the bound in a note on a captured wildcard. */
+  private static final String CAPTURED_BOUND = " whose upper bound is ";
 
   /** What precedes the bound in a note on an implicit bound. */
   private static final String IMPLICIT_BOUND = " implicit upper bound ";
@@ -229,13 +229,10 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
    * follows, or {@code null} where it states none.
    */
   private static @Nullable String statedBound(String note) {
-    int citation = note.indexOf(CITATION);
-    if (citation >= 0) {
-      String beforeCitation = note.substring(0, citation);
-      int at = beforeCitation.lastIndexOf("upper bound is ");
-      return at < 0 ? null : beforeCitation.substring(at + "upper bound is ".length());
-    }
-    String lead = note.startsWith("when comparing ") ? " uses the upper bound " : IMPLICIT_BOUND;
+    String lead =
+        note.startsWith("for the marked ")
+            ? " uses the upper bound "
+            : note.contains(CAPTURED_BOUND) ? CAPTURED_BOUND : IMPLICIT_BOUND;
     int at = note.indexOf(lead);
     if (at < 0 || !note.endsWith(".")) {
       return null;

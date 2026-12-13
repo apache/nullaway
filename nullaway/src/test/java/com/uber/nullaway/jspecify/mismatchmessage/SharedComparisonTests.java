@@ -57,12 +57,12 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
             1. path: type argument for T of Box -> upper bound of wildcard -> type argument for A of Pair -> type argument for E of List -> lower bound of wildcard
                source: String
                target: a supertype of @Nullable String
-               reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
+               reason: ? super @Nullable String requires a type argument that allows null, which String does not.
          \s
             2. path: type argument for T of Box -> upper bound of wildcard -> type argument for B of Pair -> type argument for E of List -> lower bound of wildcard
                source: String
                target: a supertype of @Nullable String
-               reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
+               reason: ? super @Nullable String requires a type argument that allows null, which String does not.
         """,
         """
         interface Pair<A, B> {}
@@ -844,11 +844,20 @@ public class SharedComparisonTests extends MismatchMessageTestBase {
         .expectErrorMessage(
             "CELL",
             paths(
-                "type argument for X of Nested",
-                "type argument for Y of Nested",
-                cell + "type argument for E of Cell",
-                cell
-                    + "type argument for F of Cell -> upper bound of wildcard -> type argument for E of List"))
+                    "type argument for X of Nested",
+                    "type argument for Y of Nested",
+                    cell + "type argument for E of Cell",
+                    cell
+                        + "type argument for F of Cell -> upper bound of wildcard -> type argument for E of List")
+                .and(
+                    message ->
+                        message.contains(
+                                "note: the marked ? in the source has implicit upper bound"
+                                    + " Pair<Cell<@Nullable String, ?>, Cell<@Nullable String, ?>>"
+                                    + " (from T of Cells).")
+                            && message.contains(
+                                "note: the marked ? in the target has implicit upper bound"
+                                    + " Pair<Cell<String, ?>, Cell<String, ?>> (from T of Nested).")))
         .expectErrorMessage(
             "NESTED",
             paths(visible + x, visible + y, visible + first, implicit + x, implicit + first))

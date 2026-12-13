@@ -22,7 +22,7 @@ public class NoteTests extends MismatchMessageTestBase {
             target: List<String> []
                          ^^^^^^
             path: component type -> type argument for E of List
-            note: capture of ? is a captured wildcard whose upper bound is List<@Nullable String> (JLS 5.1.10)
+            note: capture of ? is a captured wildcard whose upper bound is List<@Nullable String>.
         """,
         """
         interface Box<T extends List<@Nullable String>> {
@@ -48,7 +48,7 @@ public class NoteTests extends MismatchMessageTestBase {
                 target: List<? super Sub<?>>
                                          ^
                 path: type argument for E of List -> lower bound of wildcard -> type argument for T of Base -> upper bound of wildcard
-                note: when comparing Sub<?> as Base<?>, NullAway uses the upper bound @Nullable Object.
+                note: for the marked ? in the target, NullAway uses the upper bound @Nullable Object.
                 reason: the target's ? super bound Sub<?> must be a subtype of Base<? extends Object>.
             """,
             "SAME_BOUND",
@@ -886,7 +886,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                ^^^^^^^^^^^^
                 target: Legacy<? extends Object>
                                          ^^^^^^
-                note: capture of ? is the captured type argument for T of Legacy, whose upper bound is @Nullable Object (JLS 5.1.10); the bound is @Nullable because Legacy is unannotated
+                note: capture of ? is the captured type argument for T of Legacy, whose upper bound is @Nullable Object; the bound is @Nullable because Legacy is unannotated.
             """,
             "CAPTURED_IN_A_SUBCLASS",
             """
@@ -911,7 +911,7 @@ public class NoteTests extends MismatchMessageTestBase {
                             ^^^^^^^^^^^^
                 target: Box<? extends Object>
                                       ^^^^^^
-                note: capture of ? is the captured type argument for T of Box, whose upper bound is @Nullable Object (JLS 5.1.10)
+                note: capture of ? is the captured type argument for T of Box, whose upper bound is @Nullable Object.
             """,
             "SUBSTITUTED_INTO_ANOTHER_CLASS",
             """
@@ -926,12 +926,12 @@ public class NoteTests extends MismatchMessageTestBase {
                 1. path: type argument for K of Map -> upper bound of wildcard
                    source: @Nullable Object
                    target: Object
-                   note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
+                   note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
              \s
                 2. path: type argument for V of Map -> upper bound of wildcard
                    source: @Nullable Object
                    target: Object
-                   note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
+                   note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
             """,
             "SUBSTITUTED_WITH_A_BOUND_ON_ANOTHER_CAPTURE",
             """
@@ -948,7 +948,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                ^^^^^^^^^^^^
                 target: Map<?, ? extends List<?>>
                                          ^^^^^^^
-                note: capture of ? is a captured wildcard whose upper bound is @Nullable List<U> (JLS 5.1.10)
+                note: capture of ? is a captured wildcard whose upper bound is @Nullable List<U>.
             """,
             "SUBSTITUTED_WITH_A_BOUND_ON_A_TYPE_VARIABLE_OF_A_CLASS_NOT_PRINTED",
             """
@@ -957,7 +957,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                ^^^^^^^^^^^^
                 target: Map<?, ? extends List<?>>
                                          ^^^^^^^
-                note: capture of ? is a captured wildcard whose upper bound is @Nullable List<V> (JLS 5.1.10)
+                note: capture of ? is a captured wildcard whose upper bound is @Nullable List<V>.
             """,
             "EARLIER_VIEW",
             """
@@ -980,12 +980,12 @@ public class NoteTests extends MismatchMessageTestBase {
                 1. path: type argument for K of Map -> upper bound of wildcard
                    source: @Nullable Object
                    target: Object
-                   note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
+                   note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
              \s
                 2. path: type argument for V of Map -> upper bound of wildcard
                    source: @Nullable Object
                    target: Object
-                   note: capture of ? is a captured wildcard whose upper bound is @Nullable Object (JLS 5.1.10)
+                   note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
             """),
         """
         static class Box<T extends @Nullable Object> {}
@@ -1085,7 +1085,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                       ^^^^^^^^^^^^
                     target: Box<? extends Object>
                                           ^^^^^^
-                    note: capture of ? is the captured type argument for T of LegacySub, whose upper bound is @Nullable Object (JLS 5.1.10)
+                    note: capture of ? is the captured type argument for T of LegacySub, whose upper bound is @Nullable Object.
                 """),
             Map.entry(
                 "UNANNOTATED_SUBCLASS_WITH_A_PARAMETERIZED_BOUND",
@@ -1151,7 +1151,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                                         ^^^^^^^^^^^^
                     target: DepLegacy<?, ? extends Object>
                                                    ^^^^^^
-                    note: capture of ? is the captured type argument for B of DepLegacy, whose upper bound is @Nullable String (JLS 5.1.10)
+                    note: capture of ? is the captured type argument for B of DepLegacy, whose upper bound is @Nullable String.
                 """),
             Map.entry(
                 "UNANNOTATED_CLASS_WITH_A_BOUND_IN_A_GENERIC_ENCLOSING_TYPE",
@@ -1211,7 +1211,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                    ^^^^^^^^^^^^
                     target: Legacy<? extends Object>
                                              ^^^^^^
-                    note: capture of ? is the captured type argument for T of Legacy, whose upper bound is @Nullable Object (JLS 5.1.10); the bound is @Nullable because Legacy is unannotated
+                    note: capture of ? is the captured type argument for T of Legacy, whose upper bound is @Nullable Object; the bound is @Nullable because Legacy is unannotated.
                 """),
             Map.entry(
                 "UNANNOTATED_CLASS_DIFFERING_BELOW_ITS_IMPLICITLY_NULLABLE_BOUND",
@@ -1232,7 +1232,7 @@ public class NoteTests extends MismatchMessageTestBase {
                     target: NestedLegacy<? extends @Nullable List<String>>
                                                                   ^^^^^^
                     path: type argument for T of NestedLegacy -> upper bound of wildcard -> type argument for E of List
-                    note: capture of ? is the captured type argument for T of NestedLegacy, whose upper bound is @Nullable List<@Nullable String> (JLS 5.1.10)
+                    note: capture of ? is the captured type argument for T of NestedLegacy, whose upper bound is @Nullable List<@Nullable String>.
                 """),
             Map.entry(
                 "ANNOTATED",
@@ -1387,7 +1387,7 @@ public class NoteTests extends MismatchMessageTestBase {
                              ^^^^^^^^^^^^
                 target: Self<? extends Comparable<?>>
                                        ^^^^^^^^^^^^^
-                note: capture of ? is the captured type argument for T of Self, whose upper bound is @Nullable Comparable<T> (JLS 5.1.10)
+                note: capture of ? is the captured type argument for T of Self, whose upper bound is @Nullable Comparable<T>.
             """,
             "SUBCLASS_DECLARING_THE_SAME_BOUND",
             """
@@ -1396,7 +1396,7 @@ public class NoteTests extends MismatchMessageTestBase {
                                 ^^^^^^^^^^^^
                 target: Self<? extends Comparable<?>>
                                        ^^^^^^^^^^^^^
-                note: capture of ? is the captured type argument for U of SubSelf, whose upper bound is @Nullable Comparable<U> (JLS 5.1.10)
+                note: capture of ? is the captured type argument for U of SubSelf, whose upper bound is @Nullable Comparable<U>.
             """,
             "SUBCLASS_DECLARING_ANOTHER_BOUND",
             """
@@ -1421,7 +1421,8 @@ public class NoteTests extends MismatchMessageTestBase {
                                                   ^^^^^^^^^^^^
                 target: Outer<?>.Inner<? extends List<?>>
                                                  ^^^^^^^
-                note: capture of ? is the captured type argument for I of Inner, whose upper bound is @Nullable List<O> (JLS 5.1.10)
+                note: capture of ? is the captured type argument for I of Inner, whose upper bound is @Nullable List<O>.
+                note: O is the first type argument of Outer.
             """,
             "INNER_SUBCLASS",
             """
@@ -1438,7 +1439,8 @@ public class NoteTests extends MismatchMessageTestBase {
                                           ^^^^^^^^^^^^
                 target: Dep<?, ? extends List<?>>
                                          ^^^^^^^
-                note: capture of ? is the captured type argument for B of Dep, whose upper bound is @Nullable List<? extends A> (JLS 5.1.10)
+                note: capture of ? is the captured type argument for B of Dep, whose upper bound is @Nullable List<? extends A>.
+                note: A is the first type argument of Dep.
             """,
             "ARRAY_IN_BOUND",
             """
@@ -1447,7 +1449,8 @@ public class NoteTests extends MismatchMessageTestBase {
                                                ^^^^^^^^^^^^
                 target: ArrayDep<?, ? extends List<?>>
                                               ^^^^^^^
-                note: capture of ? is the captured type argument for B of ArrayDep, whose upper bound is @Nullable List<A []> (JLS 5.1.10)
+                note: capture of ? is the captured type argument for B of ArrayDep, whose upper bound is @Nullable List<A []>.
+                note: A is the first type argument of ArrayDep.
             """,
             "CAPTURE_OF_ANOTHER_TYPE_IN_BOUND",
             """
@@ -1552,7 +1555,8 @@ public class NoteTests extends MismatchMessageTestBase {
                                                ^^^^^^^^^^^^
                 target: ArrayDep<?, ? extends List<?>>
                                               ^^^^^^^
-                note: capture of ? is the captured type argument for B of ArrayDep, whose upper bound is @Nullable List<A []> (JLS 5.1.10)
+                note: capture of ? is the captured type argument for B of ArrayDep, whose upper bound is @Nullable List<A []>.
+                note: A is the first type argument of ArrayDep.
             """,
             "CAPTURE_IN_AN_ARRAY",
             """
@@ -1680,7 +1684,7 @@ public class NoteTests extends MismatchMessageTestBase {
                     target: Low<? extends List<? super @Nullable String>>
                                                        ^^^^^^^^^^^^^^^^
                     path: type argument for T of Low -> upper bound of wildcard -> type argument for E of List -> lower bound of wildcard
-                    reason: ? super @Nullable String requires a type argument that allows null. The source could have String as its type argument.
+                    reason: ? super @Nullable String requires a type argument that allows null, which String does not.
                 """),
             Map.entry(
                 "BOUND_HOLDS_AN_INNER_CLASS",
@@ -2053,14 +2057,11 @@ public class NoteTests extends MismatchMessageTestBase {
     makeHelper()
         .expectErrorMessage(
             "LIST",
-            message ->
-                message.contains(
-                    "for C of Alt, whose upper bound is @Nullable List<B> (JLS 5.1.10)"))
+            message -> message.contains("for C of Alt, whose upper bound is @Nullable List<B>."))
         .expectErrorMessage(
             "MAP",
             message ->
-                message.contains(
-                    "for C of Triple, whose upper bound is @Nullable Map<B, A> (JLS 5.1.10)"))
+                message.contains("for C of Triple, whose upper bound is @Nullable Map<B, A>."))
         .addSourceLines(
             "Test.java",
             nullMarkedClass(
@@ -2238,10 +2239,10 @@ public class NoteTests extends MismatchMessageTestBase {
             message ->
                 message.contains("and 1 other differing position:")
                     && message.contains(
-                        "when comparing Same<?> as Pair<?, ?>, NullAway uses the upper bound"
+                        "for the marked ? in the target, NullAway uses the upper bound"
                             + " @Nullable Object.")
                     && message.contains(
-                        "when comparing Same<?> as Pair<?, ?>, NullAway uses the upper bound"
+                        "for the marked ? in the target, NullAway uses the upper bound"
                             + " List<@Nullable String>.")
                     && message.contains("reason: the target's ? super bound Same<?>"))
         .addSourceLines(
@@ -2532,5 +2533,56 @@ public class NoteTests extends MismatchMessageTestBase {
         && note > first
         && note == message.lastIndexOf(explanation)
         && (note < second ? 1 : 2) == entry;
+  }
+
+  @Test
+  public void aTargetBoundComparedThroughAnEnclosingTypeIsNotClaimedForItsWildcard() {
+    assertMessage(
+        """
+        incompatible nullability in nested wildcard upper bound for T of Base: source has Object where target requires a supertype of @Nullable Object
+            source: List<? super Base<? extends Object>>
+                                                ^^^^^^
+            target: List<? super Outer<?>.Sub>
+                                       ^
+            path: type argument for E of List -> lower bound of wildcard -> type argument for T of Base -> upper bound of wildcard
+            note: for the marked ? in the target, NullAway uses the upper bound @Nullable Object.
+            reason: the target's ? super bound Outer<?>.Sub must be a subtype of Base<? extends Object>.
+        """,
+        """
+        static class Base<T extends @Nullable Object> {}
+        static class Outer<U extends String> {
+          class Sub extends Base<U> {}
+        }
+        void test(List<? super Base<? extends Object>> s) {
+          // BUG: Diagnostic matches: MESSAGE
+          List<? super Outer<?>.Sub> t = s;
+        }
+        """);
+  }
+
+  @Test
+  public void aTargetBoundComparedThroughAnInnerClassIsNotClaimedForAnOuterSupertype() {
+    assertMessage(
+        """
+        incompatible nullability in nested wildcard upper bound for P of Parent: source has Object where target requires a supertype of @Nullable Object
+            source: List<? super Base<? extends Parent<? extends Object>>>
+                                                                 ^^^^^^
+            target: List<? super Outer<?>.Child>
+                                       ^
+            path: type argument for E of List -> lower bound of wildcard -> type argument for T of Base -> type argument for P of Parent -> upper bound of wildcard
+            note: for the marked ? in the target, NullAway uses the upper bound @Nullable Object.
+            reason: the target's ? super bound Outer<?>.Child must be a subtype of Base<? extends Parent<? extends Object>>.
+        """,
+        """
+        interface Base<T extends @Nullable Object> {}
+        interface Parent<P extends @Nullable Object> {}
+        static class Outer<U extends String> implements Parent<Integer> {
+          class Child implements Base<Parent<U>> {}
+        }
+        void test(List<? super Base<? extends Parent<? extends Object>>> s) {
+          // BUG: Diagnostic matches: MESSAGE
+          List<? super Outer<?>.Child> t = s;
+        }
+        """);
   }
 }

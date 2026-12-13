@@ -123,9 +123,9 @@ import org.jspecify.annotations.Nullable;
  * marked ? in the source has implicit upper bound B (from T of C).}, with {@code (from T of C)}
  * only where the declared bound agrees. Both sides follow that rule. Each distinct explanation
  * appears once per marked position. A bound that still contains a compiler capture gets no label or
- * note. Where the check took a target bound from a supertype whose type parameter the printed class
- * declares with another bound, the note names that supertype instead: {@code when comparing Sub<?>
- * as Base<?>, NullAway uses the upper bound B.}
+ * note. A target bound the declaration does not confirm, such as one taken from a supertype whose
+ * type parameter the printed class declares with another bound, gets a note that claims only what
+ * the check used: {@code for the marked ? in the target, NullAway uses the upper bound B.}
  *
  * <p>Labels and notes substitute concrete arguments of the printed class and its enclosing types. A
  * wildcard or capture keeps its formal name where the comparison establishes the correspondence,
@@ -218,14 +218,34 @@ final class NullabilityMismatchMessage {
    *
    * @param targetType the type the pseudo-assignment assigns to
    * @param sourceType the type of the value assigned
-   * @param failure what {@link #build} threw
+   * @param failure what {@link #build} threw; the message quotes it on one line with its first
+   *     frame in NullAway's code, so a report locates the failure
    */
-  static String fallback(Type targetType, Type sourceType, RuntimeException failure) {
+  static String fallback(Type targetType, Type sourceType, Throwable failure) {
+    StackTraceElement thrower = thrower(failure.getStackTrace());
+    // diff-coverage: ignore -- a JVM may omit stack traces
+    String quoted =
+        failure.toString().replaceAll("\\R", " ") + (thrower == null ? "" : " at " + thrower);
     return String.format(
         "incompatible types: %s cannot be converted to %s. NullAway failed to explain which"
             + " nullability differs (%s). Report this NullAway bug with the code that triggers it at"
-            + " https://github.com/uber/NullAway/issues to get the detailed message",
-        sourceType, targetType, failure);
+            + " https://github.com/uber/NullAway/issues to get the detailed message.",
+        sourceType, targetType, quoted);
+  }
+
+  /**
+   * Returns the first frame of {@code trace} in NullAway's code, or the first frame where none is,
+   * since a failure is usually thrown by a library call such as {@code Verify} on NullAway's
+   * behalf.
+   */
+  private static @Nullable StackTraceElement thrower(StackTraceElement[] trace) {
+    for (StackTraceElement frame : trace) {
+      if (frame.getClassName().startsWith("com.uber.nullaway.")) {
+        return frame;
+      }
+    }
+    // diff-coverage: ignore -- every failure in message building passes through NullAway's code
+    return trace.length == 0 ? null : trace[0];
   }
 
   /**
@@ -624,8 +644,8 @@ final class NullabilityMismatchMessage {
    * printed class verifies. Other printable bounds get one note per distinct bound at each caret,
    * including a caret under a lower-bounded wildcard. A bound verified against the printed class
    * names its type parameter, and {@code parameters} receives a note for each other type parameter
-   * that bound prints. A bound the check took from a supertype whose type parameter the printed
-   * class declares with another bound names that supertype instead.
+   * that bound prints. A bound the declaration does not verify gets a note that says only that
+   * NullAway used it.
    */
   private @Nullable String explainTargetBounds(
       Type targetType,
@@ -666,47 +686,24 @@ final class NullabilityMismatchMessage {
           continue;
         }
         explained.add(bound);
-        String view = label == null && holder != null ? comparedView(mismatch, holder) : null;
-        if (view != null) {
-          notes.put(
-              index, "when comparing " + view + ", NullAway uses the upper bound " + printed + ".");
-        } else {
-          Type wildcard =
-              nodeAt(targetType, Objects.requireNonNull(mismatch.targetCaret()).steps());
+        Type wildcard = nodeAt(targetType, Objects.requireNonNull(mismatch.targetCaret()).steps());
+        String printedWildcard = prettyType(Objects.requireNonNull(wildcard));
+        if (label == null) {
+          // the bound is the one the check compared, which need not be the wildcard's own where the
+          // path to it crosses a type the message does not print, so the note claims no more
           notes.put(
               index,
-              implicitBoundNote(
-                  prettyType(Objects.requireNonNull(wildcard)), TARGET_LABEL, printed, named, ""));
+              "for the marked "
+                  + printedWildcard
+                  + " in the target, NullAway uses the upper bound "
+                  + printed
+                  + ".");
+        } else {
+          notes.put(index, implicitBoundNote(printedWildcard, TARGET_LABEL, printed, named, ""));
         }
       }
     }
     return null;
-  }
-
-  /**
-   * Returns {@code Sub<?> as Base<?>} where the check compared the bound of the target wildcard
-   * held by {@code holder} with the bound of a type parameter of {@code Base}, a supertype of the
-   * printed class, or {@code null} where it compared that of the printed class or the path does not
-   * show which.
-   */
-  private @Nullable String comparedView(
-      NullabilityMismatches.Mismatch mismatch, PrintedHolder holder) {
-    // where the comparison follows a type variable of a supertype back to the wildcard, it takes
-    // as many steps as the caret, and the step at the caret's depth names the type parameter whose
-    // bound it took
-    int depth = Objects.requireNonNull(mismatch.targetCaret()).steps().size();
-    var steps = mismatch.path().steps();
-    if (steps.size() <= depth
-        || steps.get(depth - 1).kind() != TypePath.Step.Kind.TYPE_ARGUMENT
-        || steps.get(depth).kind() != TypePath.Step.Kind.WILDCARD_UPPER_BOUND) {
-      return null; // diff-coverage: ignore -- a hidden target bound follows a type argument
-    }
-    Symbol.ClassSymbol owner = typeVariableOwner(steps.get(depth - 1).formal());
-    if (owner == null || owner.equals(holder.type().tsym)) {
-      return null;
-    }
-    Type view = TypeSubstitutionUtils.asSuper(state.getTypes(), holder.type(), owner, config);
-    return view == null ? null : prettyType(holder.type()) + " as " + prettyType(view);
   }
 
   /**
@@ -734,6 +731,17 @@ final class NullabilityMismatchMessage {
         : formal.tsym.getSimpleName() + " of " + owner.getSimpleName();
   }
 
+  /** Maps each type parameter of {@code owner} to its zero-based position. */
+  private static Map<Symbol, Integer> parameterPositions(Symbol.ClassSymbol owner) {
+    Map<Symbol, Integer> positions = new HashMap<>();
+    int position = 0;
+    // javac's List is linked, so walk it once instead of indexing it
+    for (Symbol.TypeVariableSymbol parameter : owner.getTypeParameters()) {
+      positions.put(parameter, position++);
+    }
+    return positions;
+  }
+
   /**
    * Returns {@code X is the first type argument of Box.} for each type parameter other than the one
    * at the caret that the declared bound of {@code holder} prints. Such a type parameter prints by
@@ -741,6 +749,7 @@ final class NullabilityMismatchMessage {
    */
   private static List<String> typeParameterNotes(PrintedHolder holder) {
     List<String> notes = new ArrayList<>();
+    Map<Symbol.ClassSymbol, Map<Symbol, Integer>> positions = new HashMap<>();
     Type.TypeVar own = holder.formal();
     printsTypeVariable(
         holder.declaredBound(),
@@ -751,7 +760,10 @@ final class NullabilityMismatchMessage {
                 String.format(
                     "%s is %s of %s.",
                     variable.tsym.getSimpleName(),
-                    typeArgumentAt(owner.getTypeParameters().indexOf(variable.tsym)),
+                    typeArgumentAt(
+                        positions
+                            .computeIfAbsent(owner, NullabilityMismatchMessage::parameterPositions)
+                            .getOrDefault(variable.tsym, -1)),
                     owner.getSimpleName()));
           }
           // keep searching: every type parameter the bound prints gets its note
@@ -840,8 +852,7 @@ final class NullabilityMismatchMessage {
       if (differsOnlyInTopLevelNullness(lowerBound)) {
         detail.append(
             String.format(
-                "? super %s requires a type argument that allows null. The source could have %s"
-                    + " as its type argument.",
+                "? super %s requires a type argument that allows null, which %s does not.",
                 prettyType(targetInput), prettyType(sourceInput)));
       } else {
         detail.append(
@@ -867,8 +878,11 @@ final class NullabilityMismatchMessage {
       NullabilityMismatches.LowerBoundComparison lowerBound) {
     Type targetInput = lowerBound.targetInput();
     Type sourceInput = lowerBound.sourceInput();
+    // a type variable without @Nullable may still be instantiated with a nullable type, so it does
+    // not refuse null, and only the subtype wording holds for it
     if (!checks.isNullableAnnotated(targetInput)
-        || !ASTHelpers.isSameType(targetInput, sourceInput, state)) {
+        || sourceInput instanceof Type.TypeVar
+        || !state.getTypes().isSameType(targetInput, sourceInput)) {
       return false;
     }
     if (targetInput instanceof Type.ArrayType array
@@ -893,7 +907,10 @@ final class NullabilityMismatchMessage {
    * no caret because the node the check compared is in the view only.
    */
   private @Nullable String declaredSupertype(Type targetInput, Type sourceInput) {
+    // the supertype view drops a top-level @Nullable, so a nullable target would read as a subtype
+    // of a non-null type
     if (sourceInput.isCompound()
+        || checks.isNullableAnnotated(targetInput)
         || !(sourceInput.tsym instanceof Symbol.ClassSymbol superclass)
         || targetInput.tsym.equals(superclass)) {
       return null;
@@ -902,8 +919,13 @@ final class NullabilityMismatchMessage {
     if (view == null) {
       return null;
     }
+    // a type variable extends its bounds, whether they are classes or interfaces
     String relation =
-        superclass.isInterface() && !targetInput.tsym.isInterface() ? "implements" : "extends";
+        superclass.isInterface()
+                && targetInput instanceof Type.ClassType
+                && !targetInput.tsym.isInterface()
+            ? "implements"
+            : "extends";
     return prettyType(targetInput) + " " + relation + " " + prettyType(view) + ".";
   }
 
@@ -992,7 +1014,10 @@ final class NullabilityMismatchMessage {
       return SourceBoundExplanation.NONE;
     }
     if (printedNode instanceof Type.CapturedType) {
-      return SourceBoundExplanation.note(capturedWildcardNote(wildcard, origin, bound));
+      return new SourceBoundExplanation(
+          capturedWildcardNote(wildcard, origin, bound),
+          null,
+          origin == null ? List.of() : typeParameterNotes(origin.holder()));
     }
     if (wildcard.kind == BoundKind.EXTENDS) {
       return SourceBoundExplanation.NONE; // diff-coverage: ignore -- the bound is explicit
@@ -1281,10 +1306,9 @@ final class NullabilityMismatchMessage {
       Type.WildcardType wildcard, @Nullable BoundOrigin origin, String bound) {
     String captured = "capture of " + prettyType(wildcard);
     return origin == null
-        ? String.format(
-            "%s is a captured wildcard whose upper bound is %s (JLS 5.1.10)", captured, bound)
+        ? String.format("%s is a captured wildcard whose upper bound is %s.", captured, bound)
         : String.format(
-            "%s is the captured type argument for %s, whose upper bound is %s (JLS 5.1.10)%s",
+            "%s is the captured type argument for %s, whose upper bound is %s%s.",
             captured, origin.named(), bound, origin.unannotatedEnding());
   }
 
