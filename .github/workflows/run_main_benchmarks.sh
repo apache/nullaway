@@ -7,7 +7,7 @@ set -euxo pipefail
 cd -- "$BENCHMARK_DIR"
 mkdir -- main
 cd -- main
-git clone https://github.com/uber/NullAway.git
+git clone https://github.com/apache/nullaway.git NullAway
 cd -- NullAway
 
 ./gradlew jmh --no-daemon
