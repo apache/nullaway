@@ -2773,12 +2773,12 @@ public final class GenericsChecks {
         && !isQualifierOf(parentConstructorCall, expressionTree)) {
       Type parentClassType = getTreeType(parentConstructorCall, parentState, calledFromDataflow);
       if (parentClassType != null) {
+        Type.MethodType parentCtorType =
+            constructorTypeAtCall(
+                parentConstructorCall, parentClassType, parentState, calledFromDataflow);
         return new TargetTypeAndAssignmentKind(
             getFormalParameterTypeForArgument(
-                parentConstructorCall,
-                constructorTypeAtCall(
-                    parentConstructorCall, parentClassType, parentState, calledFromDataflow),
-                expressionTree),
+                parentConstructorCall, parentCtorType, expressionTree),
             false);
       }
     }
@@ -3827,16 +3827,15 @@ public final class GenericsChecks {
               getTreeType(parentConstructorCall, state.withPath(parentPath), calledFromDataflow);
         }
         if (parentClassType != null) {
+          Type.MethodType parentCtorType =
+              constructorTypeAtCall(
+                  parentConstructorCall,
+                  parentClassType,
+                  state.withPath(parentPath),
+                  calledFromDataflow);
           return new CallAndContext(
               call,
-              getFormalParameterTypeForArgument(
-                  parentConstructorCall,
-                  constructorTypeAtCall(
-                      parentConstructorCall,
-                      parentClassType,
-                      state.withPath(parentPath),
-                      calledFromDataflow),
-                  call),
+              getFormalParameterTypeForArgument(parentConstructorCall, parentCtorType, call),
               false);
         }
       }
