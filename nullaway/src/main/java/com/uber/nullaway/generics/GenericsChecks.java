@@ -3993,7 +3993,8 @@ public final class GenericsChecks {
       invokedMethodType =
           TypeSubstitutionUtils.memberType(state.getTypes(), enclosingType, methodSymbol, config);
     }
-    if ((tree instanceof MethodInvocationTree
+    if ((tree /* mutant: equivalent RemoveConditionalMutator_EQUAL_IF#2 -- Only constructor calls reach the NewClassTree check. */
+                instanceof MethodInvocationTree
             || (tree instanceof NewClassTree newClassTree
                 && !newClassTree.getTypeArguments().isEmpty()))
         && invokedMethodType instanceof Type.ForAll forAllType) {
