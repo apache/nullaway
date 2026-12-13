@@ -288,9 +288,9 @@ public class ShapeGuidedInferenceTests extends NullAwayTestsBase {
                 forward.get(0).get().length();
                 // BUG: Diagnostic contains: dereferenced expression
                 reverse.get(0).get().length();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Box: source has @Nullable String where target requires String
                 List<? extends Box<String>> invalid = pick(nullable, new Boxes<>());
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Box: source has @Nullable String where target requires String
                 List<? extends Box<String>> invalidReverse = pick(new Boxes<>(), nullable);
                 // BUG: Diagnostic contains: incompatible types
                 List<? extends Box<@Nullable String>> explicit = pick(nullable, new Boxes<String>());
@@ -319,9 +319,9 @@ public class ShapeGuidedInferenceTests extends NullAwayTestsBase {
                 Outer<@Nullable String>.Inner forward = pick(nullable, alsoNullable);
                 Outer<@Nullable String>.Inner reverse = pick(alsoNullable, nullable);
                 Outer<String>.Inner cleanResult = pick(clean, clean);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Outer: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 Outer<@Nullable String>.Inner invalidForward = pick(nullable, clean);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of Outer: source has @Nullable String where target requires String
                 Outer<@Nullable String>.Inner invalidReverse = pick(clean, nullable);
               }
             }

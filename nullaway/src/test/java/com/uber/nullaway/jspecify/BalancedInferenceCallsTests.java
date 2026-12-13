@@ -257,11 +257,11 @@ public class BalancedInferenceCallsTests extends NullAwayTestsBase {
             source(
                 """
                 List<String> wrongTarget(List<@Nullable String> a, List<@Nullable String> b) {
-                  // BUG: Diagnostic contains: incompatible types
+                  // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                   return %s;
                 }
                 void nested(List<String> nonNull, List<@Nullable String> nullable) {
-                  // BUG: Diagnostic contains: incompatible types
+                  // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                   acceptsNonNull(pick(%s, %s));
                   acceptsNonNull(%s);
                   acceptsNullable(%s);

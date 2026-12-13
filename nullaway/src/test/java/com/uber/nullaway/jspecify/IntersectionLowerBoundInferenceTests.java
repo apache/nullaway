@@ -207,9 +207,9 @@ public class IntersectionLowerBoundInferenceTests extends NullAwayTestsBase {
                 @Nullable First<String>[] reverse = pick(b, a);
                 @Nullable Second<String>[] secondForward = pick(a, b);
                 @Nullable Second<String>[] secondReverse = pick(b, a);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable First<String> & @Nullable Second<String> where target requires First<String>
                 First<String>[] invalidForward = pick(a, b);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable First<String> & @Nullable Second<String> where target requires First<String>
                 First<String>[] invalidReverse = pick(b, a);
               }
             }
@@ -249,13 +249,13 @@ public class IntersectionLowerBoundInferenceTests extends NullAwayTestsBase {
                 List<@Nullable String> reverse = pick(b, a);
                 List<@Nullable String>[] arrayForward = pick(aa, bb);
                 List<@Nullable String>[] arrayReverse = pick(bb, aa);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 List<String> invalidForward = pick(a, b);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 List<String> invalidReverse = pick(b, a);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 List<String>[] invalidArrayForward = pick(aa, bb);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 List<String>[] invalidArrayReverse = pick(bb, aa);
                 // BUG: Diagnostic contains: dereferenced expression
                 pick(a, b).get(0).length();
@@ -277,9 +277,9 @@ public class IntersectionLowerBoundInferenceTests extends NullAwayTestsBase {
                 pick(b, a).get(0).length();
                 @Nullable List<String>[] arrayForward = pick(aa, bb);
                 @Nullable List<String>[] arrayReverse = pick(bb, aa);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable AbstractList<String> & @Nullable Serializable & @Nullable Cloneable where target requires List<String>
                 List<String>[] invalidArrayForward = pick(aa, bb);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable AbstractList<String> & @Nullable Serializable & @Nullable Cloneable where target requires List<String>
                 List<String>[] invalidArrayReverse = pick(bb, aa);
               }
             }
@@ -343,13 +343,13 @@ public class IntersectionLowerBoundInferenceTests extends NullAwayTestsBase {
               static <X extends @Nullable Object> X pick(X a, X b) { return a; }
               void test(List<@Nullable String> a, List<String> b,
                   List<@Nullable String>[] aa, List<String>[] bb) {
-                // BUG: Diagnostic contains: List<String> cannot be converted to List<@Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 pick(a, b);
-                // BUG: Diagnostic contains: List<@Nullable String> cannot be converted to List<String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 pick(b, a);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 pick(aa, bb);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 pick(bb, aa);
               }
             }
@@ -476,13 +476,13 @@ public class IntersectionLowerBoundInferenceTests extends NullAwayTestsBase {
                 new Elements(null);
               }
               void invariantConflicts(List<String> elements, List<String[]> arrays) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 new Elements(elements);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 new Elements(elements) {};
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested array component type: an array component in an invariant type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 new Arrays(arrays);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested array component type: an array component in an invariant type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 new Arrays(arrays) {};
               }
             }

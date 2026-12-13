@@ -487,7 +487,12 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
         .hasSize(1);
     assertThat(
             diagnostics.stream()
-                .filter(message -> message.contains("cannot be converted"))
+                .filter(
+                    message ->
+                        message.contains(
+                            "incompatible nullability in array component type: source has"
+                                + " AbstractList<@Nullable String> & Serializable & Cloneable"
+                                + " @Nullable [] where target requires List<String> []"))
                 .toList())
         .hasSize(1);
   }
@@ -519,7 +524,12 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
         .hasSize(1);
     assertThat(
             diagnostics.stream()
-                .filter(message -> message.contains("cannot be converted"))
+                .filter(
+                    message ->
+                        message.contains(
+                            "incompatible nullability in array component type: source has"
+                                + " List<String> @Nullable [] where target requires"
+                                + " List<@Nullable String> []"))
                 .toList())
         .hasSize(1);
   }
@@ -553,8 +563,10 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
             "Caller.java:14: [NullAway] incompatible types: arguments 'b' (LinkedList<String>)"
                 + " and 'a' (ArrayList<@Nullable String>) have conflicting nullability for type"
                 + " variable X",
-            "Caller.java:15: [NullAway] incompatible types: List<@Nullable String> cannot be"
-                + " converted to List<String>");
+            "Caller.java:15: [NullAway] incompatible nullability in type argument for E of List:"
+                + " source has @Nullable String where target requires String"
+                + " source: List<@Nullable String> ^^^^^^^^^^^^^^^^"
+                + " target: List<String> ^^^^^^");
   }
 
   /**
@@ -859,7 +871,7 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
                 + " required");
   }
 
-  /** Nested declaration-bound violations are reported once as ordinary incompatibilities. */
+  /** Bound errors retain ordinary incompatibilities and name the violated declaration once. */
   @Test
   public void nestedDeclarationBoundViolationReportedOnce() {
     JavaFileObject callerSource =
@@ -883,10 +895,14 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
 
     assertThat(compileAndReportDiagnostics(List.of(callerSource)))
         .containsExactly(
-            "Caller.java:10: [NullAway] incompatible types: Box<@Nullable String> cannot be"
-                + " converted to Box<String>",
-            "Caller.java:11: [NullAway] incompatible types: Bad cannot be converted to Box<String>"
-                + " (Bad is a subtype of Box<@Nullable String>)");
+            "Caller.java:10: [NullAway] incompatible nullability in type argument for T of Box:"
+                + " source has @Nullable String where target requires String"
+                + " source: Box<@Nullable String> ^^^^^^^^^^^^^^^^ target: Box<String> ^^^^^^",
+            "Caller.java:11: [NullAway] incompatible nullability in type argument for T of Box:"
+                + " source has @Nullable String where target requires String; inferred type for T"
+                + " of method <T>boundedId(T) violates upper bound Box<String>"
+                + " source:           Bad source supertype: Box<@Nullable String> ^^^^^^^^^^^^^^^^"
+                + " target:           Box<String> ^^^^^^");
   }
 
   /**
@@ -917,10 +933,13 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
 
     assertThat(compileAndReportDiagnostics(List.of(callerSource)))
         .containsExactly(
-            "Caller.java:9: [NullAway] incompatible types: Box<String> cannot be converted to"
-                + " Box<@Nullable String>",
-            "Caller.java:10: [NullAway] incompatible types: Box<@Nullable String> cannot be"
-                + " converted to Box<String>");
+            "Caller.java:9: [NullAway] incompatible nullability in type argument for T of Box:"
+                + " a non-wildcard type argument must have the same nullability in source and target;"
+                + " source has String where target requires @Nullable String"
+                + " source: Box<String> ^^^^^^ target: Box<@Nullable String> ^^^^^^^^^^^^^^^^",
+            "Caller.java:10: [NullAway] incompatible nullability in type argument for T of Box:"
+                + " source has @Nullable String where target requires String"
+                + " source: Box<@Nullable String> ^^^^^^^^^^^^^^^^ target: Box<String> ^^^^^^");
   }
 
   /**
@@ -1044,7 +1063,7 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
     return fileName + ":" + diagnostic.getLineNumber() + ": " + message;
   }
 
-  /** Each independent nested bound violation gets exactly one diagnostic on its own call line. */
+  /** Each independent bound violation names its declaration once on its own source line. */
   @Test
   public void independentNestedDeclarationBoundViolationsReportedOnceOnDistinctLines() {
     JavaFileObject callerSource =
@@ -1073,10 +1092,16 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
 
     assertThat(compileAndReportDiagnostics(List.of(callerSource)))
         .containsExactly(
-            "Caller.java:14: [NullAway] incompatible types: Bad cannot be converted to Box<String>"
-                + " (Bad is a subtype of Box<@Nullable String>)",
-            "Caller.java:15: [NullAway] incompatible types: Bad cannot be converted to Box<String>"
-                + " (Bad is a subtype of Box<@Nullable String>)");
+            "Caller.java:14: [NullAway] incompatible nullability in type argument for E of Box:"
+                + " source has @Nullable String where target requires String; inferred type for T"
+                + " of method <T>boundedId(T) violates upper bound Box<String>"
+                + " source:           Bad source supertype: Box<@Nullable String> ^^^^^^^^^^^^^^^^"
+                + " target:           Box<String> ^^^^^^",
+            "Caller.java:15: [NullAway] incompatible nullability in type argument for E of Box:"
+                + " source has @Nullable String where target requires String; inferred type for T"
+                + " of method <T>boundedId(T) violates upper bound Box<String>"
+                + " source:           Bad source supertype: Box<@Nullable String> ^^^^^^^^^^^^^^^^"
+                + " target:           Box<String> ^^^^^^");
   }
 
   @Test

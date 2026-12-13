@@ -669,13 +669,13 @@ public class JSpecifyJDKModelsTest extends NullAwayTestsBase {
                     new Box<>(CompletableFuture.allOf()).get();
               }
               void diamondConstructorRejectsNonNullPayload() {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of CompletableFuture: source has @Nullable Void where target requires Void
                 CompletableFuture<Void> invalid = new Box<>(CompletableFuture.allOf()).get();
               }
               void inferredDiamondConstructorPreservesNullablePayload() {
                 var future = new Box<>(CompletableFuture.allOf()).get();
                 CompletableFuture<@Nullable Void> valid = future;
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of CompletableFuture: source has @Nullable Void where target requires Void
                 CompletableFuture<Void> invalid = future;
                 // BUG: Diagnostic contains: dereferenced expression
                 future.join().toString();
@@ -722,14 +722,14 @@ public class JSpecifyJDKModelsTest extends NullAwayTestsBase {
               void inferredIdentityPreservesNullablePayload() {
                 var future = identity(CompletableFuture.allOf());
                 CompletableFuture<@Nullable Void> valid = future;
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of CompletableFuture: source has @Nullable Void where target requires Void
                 CompletableFuture<Void> invalid = future;
                 // BUG: Diagnostic contains: dereferenced expression
                 future.join().toString();
               }
               void nestedIdentityRejectsNonNullPayload() {
                 CompletableFuture<@Nullable Void> valid = identity(identity(CompletableFuture.allOf()));
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of CompletableFuture: source has @Nullable Void where target requires Void
                 CompletableFuture<Void> invalid = identity(identity(CompletableFuture.allOf()));
               }
             }

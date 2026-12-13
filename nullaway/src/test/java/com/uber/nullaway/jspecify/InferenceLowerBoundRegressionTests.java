@@ -62,9 +62,9 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
                 concreteForward.iterator().next().length();
                 // BUG: Diagnostic contains: dereferenced expression
                 concreteReverse.iterator().next().length();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has @Nullable String where target requires String
                 Collection<? extends String> invalidForward = pick(nullable, nonNull);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has @Nullable String where target requires String
                 Collection<? extends String> invalidReverse = pick(nonNull, nullable);
               }
             }
@@ -99,9 +99,9 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
                 forward.get(0).length();
                 // BUG: Diagnostic contains: dereferenced expression
                 reverse.get(0).length();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has @Nullable String where target requires String
                 List<? extends String> invalidForward = pick(nullable, nonNull);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has @Nullable String where target requires String
                 List<? extends String> invalidReverse = pick(nonNull, nullable);
               }
             }
@@ -138,9 +138,9 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
                 List<? super @Nullable String> cleanReverse = pick(alsoNullable, nullable);
                 cleanForward.add(null);
                 cleanReverse.add(null);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has String where target requires a supertype of @Nullable String
                 List<? super @Nullable String> invalidForward = pick(nullable, nonNull);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has String where target requires a supertype of @Nullable String
                 List<? super @Nullable String> invalidReverse = pick(nonNull, nullable);
               }
             }
@@ -170,9 +170,9 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
                 forward.get(0).get(0).length();
                 // BUG: Diagnostic contains: dereferenced expression
                 reverse.get(0).get(0).length();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard upper bound for E of List: source has @Nullable String where target requires String
                 List<? extends List<? extends String>> invalidForward = pick(nullable, nonNull);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard upper bound for E of List: source has @Nullable String where target requires String
                 List<? extends List<? extends String>> invalidReverse = pick(nonNull, nullable);
               }
               void invariantInsideWildcard(ArrayList<? extends List<@Nullable String>> nullable,
@@ -224,9 +224,9 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
                 b.get(0).length();
                 // BUG: Diagnostic contains: dereferenced expression
                 reverse.get(0).length();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 List<String> invalidForward = pick(ln, new ArrayList<>());
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 List<String> invalidReverse = pick(new ArrayList<>(), ln);
                 // BUG: Diagnostic contains: incompatible types
                 List<@Nullable String> explicitForward = pick(ln, new ArrayList<String>());
@@ -269,7 +269,7 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
                 List<? extends @Nullable String> bca = pick(b, c, a);
                 List<? extends @Nullable String> cab = pick(c, a, b);
                 List<? extends @Nullable String> cba = pick(c, b, a);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has @Nullable String where target requires String
                 List<? extends String> invalid = pick(b, c, a);
               }
               void superBounds(ArrayList<? super @Nullable String> a,
@@ -280,14 +280,14 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
                 List<? super String> bca = pick(b, c, a);
                 List<? super String> cab = pick(c, a, b);
                 List<? super String> cba = pick(c, b, a);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has String where target requires a supertype of @Nullable String
                 List<? super @Nullable String> invalid = pick(a, b, c);
               }
               void diamond(List<@Nullable String> ln) {
                 List<@Nullable String> first = pick(ln, new ArrayList<>(), new LinkedList<>());
                 List<@Nullable String> middle = pick(new ArrayList<>(), ln, new LinkedList<>());
                 List<@Nullable String> last = pick(new ArrayList<>(), new LinkedList<>(), ln);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 List<String> invalid = pick(new ArrayList<>(), new LinkedList<>(), ln);
               }
               void thirdInvariantConflict(ArrayList<? extends List<@Nullable String>> a,
@@ -323,27 +323,27 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
                 List<? super String[][]> reverse = pick(arrays, elements);
                 forward.add(new String[0][0]);
                 reverse.add(new String[0][0]);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested array component type: source has String where target requires a supertype of @Nullable String
                 List<? super @Nullable String[][]> invalidForward = pick(elements, arrays);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested array component type: source has String [] where target requires a supertype of String @Nullable []
                 List<? super String[] @Nullable []> invalidReverse = pick(arrays, elements);
               }
               void nestedExtends(ArrayList<? super List<? extends @Nullable String>> nullable,
                   LinkedList<? super List<? extends String>> nonNull) {
                 List<? super List<? extends String>> forward = pick(nullable, nonNull);
                 List<? super List<? extends String>> reverse = pick(nonNull, nullable);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard upper bound for E of List: source has String where target requires a supertype of @Nullable String
                 List<? super List<? extends @Nullable String>> invalidForward = pick(nullable, nonNull);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard upper bound for E of List: source has String where target requires a supertype of @Nullable String
                 List<? super List<? extends @Nullable String>> invalidReverse = pick(nonNull, nullable);
               }
               void nestedSuper(ArrayList<? super List<? super @Nullable String>> nullable,
                   LinkedList<? super List<? super String>> nonNull) {
                 List<? super List<? super @Nullable String>> forward = pick(nullable, nonNull);
                 List<? super List<? super @Nullable String>> reverse = pick(nonNull, nullable);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard lower bound for E of List: source has @Nullable String where target requires String
                 List<? super List<? super String>> invalidForward = pick(nullable, nonNull);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard lower bound for E of List: source has @Nullable String where target requires String
                 List<? super List<? super String>> invalidReverse = pick(nonNull, nullable);
               }
             }
@@ -545,7 +545,11 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
     assertThat(
             diagnostics.stream()
                 .filter(
-                    message -> message.startsWith("21:") && message.contains("incompatible types"))
+                    message ->
+                        message.startsWith("21:")
+                            && message.contains(
+                                "incompatible nullability in type argument for E of List:"
+                                    + " source has @Nullable String where target requires String"))
                 .toList())
         .hasSize(1);
   }
@@ -591,7 +595,11 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
     assertThat(
             diagnostics.stream()
                 .filter(
-                    message -> message.startsWith("20:") && message.contains("incompatible types"))
+                    message ->
+                        message.startsWith("20:")
+                            && message.contains(
+                                "incompatible nullability in type argument for E of List:"
+                                    + " source has @Nullable String where target requires String"))
                 .toList())
         .hasSize(1);
   }
