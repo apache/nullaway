@@ -131,8 +131,37 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
                 target: List<? super @Nullable String @Nullable []>
                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
                 reason: the target's ? super bound @Nullable String @Nullable [] must be a subtype of String [].
+            """,
+            "PARAMETERIZED",
+            """
+            incompatible nullability in wildcard lower bound for E of List: source has List<String> where target requires a supertype of @Nullable List<String>
+                source: List<? super List<String>>
+                                     ^^^^^^^^^^^^
+                target: List<? super @Nullable List<String>>
+                                     ^^^^^^^^^^^^^^^^^^^^^^
+                reason: ? super @Nullable List<String> requires a type argument that allows null, which List<String> does not.
+            """,
+            "ENCLOSING_ALSO_INSIDE",
+            """
+            incompatible nullability in wildcard lower bound for E of List: source has Outer<String>.Inner where target requires a supertype of Outer<@Nullable String>.@Nullable Inner
+                source: List<? super Outer<String>.Inner>
+                                     ^^^^^^^^^^^^^^^^^^^
+                target: List<? super Outer<@Nullable String>.@Nullable Inner>
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                reason: the target's ? super bound Outer<@Nullable String>.@Nullable Inner must be a subtype of Outer<String>.Inner.
             """),
         """
+        static class Outer<T extends @Nullable Object> {
+          class Inner {}
+        }
+        void nonNullParameterizedLowerBound(List<? super List<String>> l) {
+          // BUG: Diagnostic matches: PARAMETERIZED
+          List<? super @Nullable List<String>> t = l;
+        }
+        void nonNullEnclosingLowerBound(List<? super Outer<String>.Inner> l) {
+          // BUG: Diagnostic matches: ENCLOSING_ALSO_INSIDE
+          List<? super Outer<@Nullable String>.@Nullable Inner> t = l;
+        }
         static void takeNullableArrayLower(List<? super String @Nullable []> l) {}
         static void takeNullableElementsLower(List<? super @Nullable String @Nullable []> l) {}
         void nonNullArrayLowerBound(List<? super String []> l) {
@@ -419,6 +448,16 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
                 path: type argument for T of Token -> lower bound of wildcard -> type argument for A of Shape
                 reason: the target's ? super bound T must be a subtype of Shape<String>.
                 note: T extends Shape<@Nullable String>.
+            """,
+            "INTERFACE_EXTENDS",
+            """
+            incompatible nullability in nested type argument for A of Shape: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                source: Token<? super Shape<String>>
+                                            ^^^^^^
+                target: Token<? super Tile>
+                path: type argument for T of Token -> lower bound of wildcard -> type argument for A of Shape
+                reason: the target's ? super bound Tile must be a subtype of Shape<String>.
+                note: Tile extends Shape<@Nullable String>.
             """),
         """
         static class Token<T extends @Nullable Object> {}
@@ -432,6 +471,11 @@ public class LowerBoundAndRawSourceTests extends MismatchMessageTestBase {
         void nullableTarget(Token<? super @Nullable Base<String>> s) {
           // BUG: Diagnostic matches: NULLABLE_TARGET
           Token<? super @Nullable Fixed> t = s;
+        }
+        interface Tile extends Shape<@Nullable String> {}
+        void interfaceExtends(Token<? super Shape<String>> s) {
+          // BUG: Diagnostic matches: INTERFACE_EXTENDS
+          Token<? super Tile> t = s;
         }
         <T extends Shape<@Nullable String>> void interfaceBound(Token<? super Shape<String>> s) {
           // BUG: Diagnostic matches: INTERFACE_BOUND
