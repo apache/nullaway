@@ -162,10 +162,12 @@ public class TypeSubstitutionUtils {
   /**
    * Returns a copy of an unbounded wildcard with a new implicit upper bound.
    *
-   * <p>Under JSpecify, an unbounded wildcard uses the upper bound of the formal type variable to
-   * which it is passed. javac stores that formal type variable in {@link Type.WildcardType#bound}.
-   * This method copies both the wildcard and that type variable before updating the latter's upper
-   * bound, so the wildcard remains unbounded and shared javac types are not mutated.
+   * <p>For structural comparison, NullAway bounds an unbounded wildcard by the upper bound of the
+   * formal type variable to which it is passed, where the JSpecify spec bounds it by {@code Object}
+   * with the nullness operator of its scope. javac stores that formal type variable in {@link
+   * Type.WildcardType#bound}. This method copies both the wildcard and that type variable before
+   * updating the latter's upper bound, so the wildcard remains unbounded and shared javac types are
+   * not mutated.
    *
    * @param wildcard the unbounded wildcard to copy
    * @param upperBound the new implicit upper bound
