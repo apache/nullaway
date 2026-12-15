@@ -104,6 +104,12 @@ automatically formats code before it is committed.
 Always end commit messages, including drafts, with `Assisted-by: <tool> (<model-id>)`, never `Co-Authored-By:`.
 Keep existing trailers and add yours when amending someone else's commit.
 
+# Explaining NullAway behavior
+
+In replies, PR descriptions and ADRs, when a short Java example is clearer than prose, show the code, the relevant
+diagnostic or outcome, then explain why.  When comparing outcomes, reuse the input where possible.  Quote only
+verified diagnostics and label predictions.
+
 # Pull requests
 
 Pull requests are squash-merged: the description becomes the body of the single commit that lands on the target branch,
