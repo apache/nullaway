@@ -50,12 +50,18 @@ The old message explains why a list counts as a collection but leaves the reader
 
 These goals apply to assignments, arguments, and returns in JSpecify mode.
 
-- **For Java developers**, make the failure understandable without knowing capture conversion or looking up the
-  JDK model. A reader should be able to point to the two parts that disagree, even in a deeply nested type.
-- **For coding agents**, give enough evidence to investigate the right declaration without guessing which API
-  contract to change. An agent, an IDE problem list or a CI annotation may see only the first line.
-- **For both**, keep each claim true across the cases that share a message. When the checker cannot establish
-  where a bound came from, a less specific explanation is preferable to a plausible but false attribution.
+- **G1. Clarity for Java developers.** A developer should understand why a conversion fails, even in a
+  deeply nested type, without knowing capture conversion or looking up the JDK model.
+- **G2. Usefulness for coding agents.** An agent that sees only the first line in a build log should
+  know which part of the type to investigate without assuming which declaration needs to change.
+- **G3. Accuracy.** Every claim should hold in every case where it appears. When a more specific
+  explanation could mislead the reader, prefer a less specific one that remains true.
+- **G4. Consistency.** Once readers learn how to interpret one message, they should be able to read
+  the next one the same way across assignments, arguments, returns, and levels of nesting.
+- **G5. Performance.** Detailed diagnostics should add no work to successful checks. Explaining a
+  failure should remain practical even when many type arguments share deeply nested bounds.
+- **G6. Maintainability.** A change to the checker's compatibility rules should carry over to the
+  explanation without requiring a second implementation of those rules.
 
 ## Decision
 
@@ -100,7 +106,7 @@ differ from the target. Only the values violate the wildcard constraint.
 ### Justification
 
 Earlier drafts used `found` and `required` in the type lines, then `source` and `target` in the notes.
-One pair of names saves readers from mapping the terms back and forth (R2). We kept `source has Object`
+One pair of names saves readers from mapping the terms back and forth (G4, R2). We kept `source has Object`
 over `source may be Object` because the summary describes a type at a position, not a possible runtime value.
 
 `List<String>` cannot stand in for `List<@Nullable String>` because the recipient could add null. Saying
@@ -109,12 +115,12 @@ that `String` cannot be assigned to `@Nullable String` would be false.
 In a small trial on eight seeded Calcite cases, coding agents produced 22 fully correct fixes in 24 runs
 with each format. On the `addAll` case they averaged 23 tool calls with the old message and 11 with an
 early prototype. With three runs per format per case, this suggests where an explicit bound can save
-investigation (R4). It does not establish an improvement in fix accuracy.
+investigation (G2, R4). It does not establish an improvement in fix accuracy.
 
 An earlier formatter had its own copy of the compatibility rules. It applied the exact-match rule for
-invariant type arguments to array elements and blamed differences the checker accepted. Sharing the
-checker's rules keeps the explanation consistent as those rules evolve. The first pass can stop at the
-first failure. We pay for a second pass only when a reader needs the explanation (R5–R6).
+invariant type arguments to array elements and blamed differences the checker accepted. We accept the
+cost of a second pass to keep the explanation accurate as the rules evolve (G3, G6). Only errors that
+NullAway reports incur that cost (G5, R5–R6).
 
 ### Alternatives considered
 
@@ -218,8 +224,9 @@ void test(Token<? super Slot<? extends Object>> t) {
 The target permits Slot<?> as input, but the source only guarantees it can accept Slot<? extends Object>.
 ```
 
-For a list, the reader can picture a call to `add`. What would they call on an empty `Token`?
-The **PR** states the subtype requirement that applies to both classes.
+For a list, the reader can picture a call to `add`. An empty `Token` offers no such operation.
+Here accuracy (G3) takes priority over the familiar explanation (G1). The **PR** states the subtype
+requirement that applies to both classes.
 
 ```text
     reason: the target's ? super bound Slot<?> must be a subtype of Slot<? extends Object>.
