@@ -69,6 +69,9 @@ These rules cover how NullAway reports generic nullability mismatches.
 - **R5** (performance). Defer all work needed only for the diagnostic until a check fails and NullAway
   determines that it will report the error. When building the message, compare shared type pairs once
   per comparison context and render the written source type only once, even when showing its supertype too.
+- **R6** (consistency with the checker). To explain a reported mismatch, rerun the same compatibility
+  check once with recording enabled. Use the rejected comparisons from that pass to identify the failing
+  positions. Only the first pass decides whether the types are compatible.
 
 ### Confirmation
 
@@ -81,6 +84,10 @@ checks run before message construction. In the [generics tests](../../nullaway/s
 `MismatchMessageWorkTests` checks that an excluded class builds no message and counts repeated comparisons.
 `MismatchMessageRenderTests` counts renders of the source type. `TraversalCostTests` in the diagnostic tests
 checks how often NullAway visits shared bounds and comparisons as nesting increases.
+
+For R6, verify that `NullabilityMismatchMessage.build` uses the recorded comparisons and ignores the second
+verdict. `CaretTests.caretSkipsATypeArgumentTheTargetAccepts` checks a `Map` whose keys and values both
+differ from the target. Only the values violate the wildcard constraint.
 
 ### Justification
 
@@ -96,8 +103,10 @@ with each format. On the `addAll` case they averaged 23 tool calls with the old 
 early prototype. With three runs per format per case, this suggests where an explicit bound can save
 investigation (R4). It does not establish an improvement in fix accuracy.
 
-Recording every mismatch requires more work than deciding whether two types are compatible. The check can
-stop at the first failure. For a reported error, we accept one extra pass to collect the details (R5).
+An earlier formatter had its own copy of the compatibility rules. It applied the exact-match rule for
+invariant type arguments to array elements and blamed differences the checker accepted. Sharing the
+checker's rules keeps the explanation consistent as those rules evolve. The first pass can stop at the
+first failure. We pay for a second pass only when a reader needs the explanation (R5–R6).
 
 ### Alternatives considered
 
