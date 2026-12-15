@@ -17,18 +17,38 @@ List<Object> copy(List<?> list) {
 }
 ```
 
-Before [PR #1828](https://github.com/uber/NullAway/pull/1828), NullAway reported this error at `addAll`.
+[PR #1828](https://github.com/uber/NullAway/pull/1828) changes how NullAway explains the error at `result.addAll(list)`.
+
+**Before**
 
 ```text
 incompatible types: List<?> cannot be converted to Collection<? extends Object> (List<?> is a subtype of Collection<?>)
 ```
 
-The parenthesis seems to contradict the error. The missing fact is what `?` allows. In the JSpecify JDK model,
-`List` declares `E extends @Nullable Object`. The list may contain null. In this `@NullMarked` example, the
-destination requires non-null elements.
+**After**
 
-The PR has three goals for assignments, arguments and returns
-in JSpecify mode.
+```text
+incompatible nullability in wildcard upper bound for E of Collection: source has @Nullable Object where target requires Object
+    source: List<?>
+                 ^ implicit upper bound: @Nullable Object (from E of List)
+    target: Collection<? extends Object>
+                                 ^^^^^^
+```
+
+The old message explains why a list counts as a collection but leaves the reader to figure out why
+`addAll` rejects it. The list may contain null elements, and `result` requires non-null elements.
+
+- **The first line** identifies the conflicting bounds, `@Nullable Object` and `Object`, even if an IDE
+  shows only the summary. It names `E of Collection` because the parameter type of `addAll` is a
+  `Collection`, whose type parameter `E` represents its elements.
+- **The source line** shows the caller's `List<?>`. The caret points to `?`, and the label explains
+  where its hidden bound comes from. In the JSpecify JDK model, `List` declares `E extends @Nullable Object`.
+- **The target line** shows what `addAll` expects for a destination of type `List<Object>`. The carets
+  underline the explicit bound `Object` so the reader can compare it directly with the hidden bound above.
+
+### Goals
+
+These goals apply to assignments, arguments, and returns in JSpecify mode.
 
 - **For Java developers**, make the failure understandable without knowing capture conversion or looking up the
   JDK model. A reader should be able to point to the two parts that disagree, even in a deeply nested type.
@@ -39,23 +59,11 @@ in JSpecify mode.
 
 ## Decision
 
-We will name the innermost mismatch in the first line and mark the corresponding positions in the two Java types.
-We will explain hidden bounds and the direction of the check where the printed types alone leave them unclear.
-
-```text
-incompatible nullability in wildcard upper bound for E of Collection: source has @Nullable Object where target requires Object
-    source: List<?>
-                 ^ implicit upper bound: @Nullable Object (from E of List)
-    target: Collection<? extends Object>
-                                 ^^^^^^
-```
-
-`Collection` supplies the position checked by `addAll`. `List` supplies the bound of the
-wildcard the caller wrote.
+We will mark the parts of the source and target types that disagree on nullability and explain the
+requirement at each reported position. To identify those positions, NullAway will rerun the same
+compatibility check with recording enabled only after it decides to report an error.
 
 ### Rules
-
-These rules cover how NullAway reports generic nullability mismatches.
 
 - **R1** (summary). Identify the first failing position and the two types compared there. Indicate omitted
   nesting and count any other differing positions.
