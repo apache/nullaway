@@ -148,4 +148,5 @@ Apache NullAway is an effort undergoing incubation at The Apache Software Founda
 
 ## License
 
-NullAway is licensed under the MIT license.  See the LICENSE.txt file for more information.
+NullAway is licensed under the Apache License, Version 2.0. See [LICENSE.txt](LICENSE.txt)
+and [NOTICE](NOTICE). Incorporated third-party material retains its original terms.
