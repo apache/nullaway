@@ -60,7 +60,42 @@ DOs and DON'Ts
 * DO include tests when adding new features. When fixing bugs, start with adding a test that highlights how the current behavior is broken.
 * DO keep the discussions focused. When a new or related topic comes up it's often better to create new issue than to side track the discussion.
 
-* DON'T submit PRs that alter licensing related files or headers. If you believe there's a problem with them, file an issue and we'll be happy to discuss it.
+* DON'T remove third-party copyright notices or relicense copied code. Discuss licensing changes with the project maintainers and update the inventory when adding third-party material.
+
+Distribution licensing
+----------------------
+
+License generation follows [JMeter's approach](https://github.com/apache/jmeter/blob/master/src/licenses/build.gradle.kts),
+using `GatherLicenseTask` and `Apache2LicenseRenderer` from
+`com.github.vlsi.gradle:stage-vote-release-plugin:3.0.2`. The scopes are separate:
+
+- Root `sourceLicenseDir` (with `renderLicenseForSource`) prepares
+  `build/licenses/source` for the tracked source distribution.
+- Module `projectLicenseDir` (with `gatherProjectLicenses` and
+  `renderProjectLicense`) prepares `build/licenses/project` for that module's
+  code, including only its incorporated source contributions.
+- Shadow-module `binaryLicenseDir` (with `gatherBinaryLicenses` and
+  `renderLicenseForBinary`) prepares `build/licenses/binary` for its packaged
+  resolved dependencies and contributions from included project components.
+
+Release JARs package only their applicable generated tree under `META-INF/`; do not add
+root `THIRD_PARTY.md` or all checked-in legal texts to binaries. Generated binary
+output is authoritative for dependency selection. Do not maintain a second
+resolved dependency catalog in source documentation. Apache-2.0 is covered by the canonical project
+license without extra copies; WALA's EPL-2.0 text needs an exception because plugin 3.0.2 cannot
+supply it. For missing legal resources or incorrect detection use only
+[documented, exact-version exceptions](licenses/exceptions/README.md), re-review
+them on upgrades, and request upstream fixes. Build and inspect the applicable
+outputs after changes, following [RELEASING.md](RELEASING.md); successful
+gathering and rendering do not establish redistribution permission.
+
+The development-only JMH fat benchmark is outside release-license generation
+and packaging. The archive checker skips `jmh/*-jmh.jar` by default; explicitly
+checking it fails as `not covered by release licensing`. JMH's thin/source JARs
+retain their own-source Pig licensing. Before distributing a fat benchmark,
+wire its actual dependency graph through binary gathering and complete legal
+review; do not infer coverage from a passing release check. No benchmark-only
+exception texts are maintained.
 
 Code coverage and mutation testing
 ----------------------------------
