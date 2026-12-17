@@ -577,10 +577,12 @@ class TemporaryGitRepositoryTests(unittest.TestCase):
             self.assertEqual(b"target.py", alias.read_bytes())
             self.assertEqual(original, target.read_bytes())
 
-    def test_documentation_and_git_metadata_preserve_original_bytes(self):
+    def test_spark_style_exemptions_preserve_original_bytes(self):
         fixtures = {
             "README.md": b"# Project documentation\r\n",
             "nested/README.MD": b"# Nested documentation\n",
+            "docs/guide.txt": b"Plain text documentation\r\n",
+            "fixtures/sample.json": b'{"fixture": true}\n',
             ".github/PULL_REQUEST_TEMPLATE.md": b"Describe your change here.\n",
             "nested/AGENTS.md": b"# Nested agent instructions\n",
             "LICENSED.md": (comment(ASF_TEXT, "markup") + "\n\nKeep this existing notice.\n").encode(),

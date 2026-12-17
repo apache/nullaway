@@ -26,11 +26,11 @@ Only Uber-only license headers are replaced. Other copyright/license notices
 (including mixed Google/Uber notices and generated Gradle wrappers) are retained.
 This mechanical migration assumes the copyright owners have authorized it.
 Binaries, upstream patches, JSON (which cannot contain comments), and the legal
-LICENSE/NOTICE texts, licenses/ directory, Markdown documentation, and Git
-ignore/attribute files are excluded under the reviewed project scope. Untracked
-files and build output are never visited. In Java, an Uber-only MIT block
-immediately after the package declaration is removed before migrating the top header. Source
-strings and other body comments are not modified.
+LICENSE/NOTICE texts, licenses/ directory, Markdown, plain-text/data files,
+and Git ignore/attribute files are excluded under the reviewed Apache Spark-style
+scope. Untracked files and build output are never visited. In Java, an Uber-only
+MIT block immediately after the package declaration is removed before migrating
+the top header. Source strings and other body comments are not modified.
 """
 
 import argparse
@@ -75,17 +75,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.'''
 
 # Explicitly enumerate formats so new binary or structured formats are not
-# accidentally treated as source code. Markdown and Git metadata are deliberately
-# omitted per project review. ServiceLoader descriptors support #.
+# accidentally treated as source code. Markdown, plain-text/data, JSON and Git
+# metadata follow the reviewed Apache Spark-style exclusions. ServiceLoader
+# descriptors support #.
 STYLES = {
     **dict.fromkeys((".java", ".gradle", ".kts", ".buggy"), "block"),
     **dict.fromkeys((".py", ".sh", ".properties", ".yml", ".yaml", ".toml",
                      ".gmk", ".config", ".template", ".Plugin"), "hash"),
-
     ".xml": "markup",
 }
 NAMED_STYLES = {
-
     "config/hooks/pre-commit": "hash",
     "config/hooks/pre-commit-stub": "hash",
 }
