@@ -305,6 +305,56 @@ public class MismatchMessageWorkTests {
         .isEqualTo(8);
   }
 
+  /**
+   * Each Pi is the argument of one wildcard check, but both type arguments of P(i+1) reach that
+   * check, so without sharing the checks against Pi double at every level.
+   */
+  @Test
+  public void repeatedWildcardChecksOfDeclaredSupertypesRunOncePerLevel() {
+    StringBuilder source =
+        new StringBuilder(
+            """
+            interface Pair<A, B> {}
+            interface Box<T> {}
+            interface L0<T extends @Nullable Object> {}
+            interface V0 extends L0<@Nullable String> {}
+            """);
+    for (int i = 1; i <= 8; i++) {
+      String target = i == 1 ? "L0<? extends Object>" : "L" + (i - 1) + "<?>";
+      source.append(
+          """
+          interface L%d<T extends Pair<? extends %s, ? extends %s>> {}
+          interface P%d extends Pair<V%d, V%d> {}
+          interface V%d extends L%d<P%d> {}
+          """
+              .formatted(i, target, target, i, i - 1, i - 1, i, i, i));
+    }
+    AtomicInteger checks = new AtomicInteger();
+    RecordingGraph.wildcardListener =
+        type -> {
+          if (type.tsym.getSimpleName().toString().matches("P\\d+")) {
+            checks.incrementAndGet();
+          }
+        };
+    try {
+      compileMismatch(
+          source
+              .append(
+                  """
+                  interface Written extends Box<V8> {}
+                  static void take(Box<? extends L8<?>> b) {}
+                  void test(Written source) {
+                    // BUG: Diagnostic contains: incompatible nullability
+                    take(source);
+                  }
+                  """)
+              .toString());
+    } finally {
+      RecordingGraph.wildcardListener = null;
+    }
+    assertWithMessage("wildcard checks against P1 to P8").that(checks.get()).isEqualTo(8);
+  }
+
   /** Compiles a generic conversion while the test measures diagnostic work. */
   private void compileMismatch(String members) {
     CompilationTestHelper.newInstance(NullAway.class, getClass())

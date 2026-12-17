@@ -38,6 +38,12 @@ final class RecordingGraph {
    */
   @VisibleForTesting static volatile @Nullable Consumer<Type> concreteListener;
 
+  /**
+   * Receives the RHS type argument of each wildcard containment check that runs rather than reusing
+   * an earlier run. Only tests set it, to count the checks a diagnostic repeats.
+   */
+  @VisibleForTesting static volatile @Nullable Consumer<Type> wildcardListener;
+
   /** An annotated class type. Its children are interned keys, so hashing it walks no type graph. */
   private record ClassTypeKey(
       CheckIdenticalNullabilityVisitor.ParameterizationKey parameterization,
@@ -175,7 +181,9 @@ final class RecordingGraph {
    * while the first run is still computing it, and {@code true} keeps the root result right whether
    * or not the first run has finished.
    *
-   * @param key equal for two containment checks the visitor treats as the same check
+   * @param key equal for two containment checks the visitor treats as the same check. It is the
+   *     visitor's {@code ContainmentKey}, typed {@code Object} so that the record stays private to
+   *     the visitor.
    */
   boolean compareWildcard(
       Type.WildcardType lhsWildcard, Type rhsTypeArgument, Object key, BooleanSupplier comparison) {
@@ -189,6 +197,10 @@ final class RecordingGraph {
     if (previous != null) {
       mismatches.reuse(previous);
       return true;
+    }
+    var listener = wildcardListener;
+    if (listener != null) {
+      listener.accept(rhsTypeArgument);
     }
     var trace = new NullabilityMismatches.WildcardComparison(this::key);
     wildcards.put(key, trace);
