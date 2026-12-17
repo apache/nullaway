@@ -1,27 +1,26 @@
-# Applicable exemptions adapted from Apache Spark's RAT configuration:
-# https://github.com/apache/spark/blob/d402fbca304a66815a443f9e95484dbe5878a1c2/dev/.rat-excludes
+# NullAway's reviewed header-audit scope.
+# ASF policy: https://www.apache.org/legal/src-headers.html#faq-exceptions
 # Project review: https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155
 #
-# This file uses Python fnmatch globs against full Git-relative paths, not
-# Spark's RAT regular expressions. A glob * also matches nested path segments.
-# Only applicable categories are translated; Spark-specific directories and
-# named Java-source exemptions are not copied. Code remains audited.
+# Patterns are Python fnmatch globs against full Git-relative paths. A glob *
+# also matches nested path segments. Exclusions follow file roles below, not
+# blanket code-directory or named Java-file exceptions. Code remains audited.
 
 # Legal texts are the notices themselves, not files needing an ASF header.
 LICENSE.txt
 NOTICE
 licenses/*
 
-# Spark exempts Markdown and Git metadata. Markdown includes agent instructions
-# and their CLAUDE.md symlink aliases; preserve existing notices in these files.
+# Documentation and Git metadata are outside the reviewed header-audit scope.
+# This includes agent instructions and CLAUDE.md aliases; preserve existing notices.
 *.[mM][dD]
 .gitignore
 **/.gitignore
 .gitattributes
 **/.gitattributes
 
-# Spark's plain-text/data and JSON exemptions. These cover this exclusion list
-# and renovate.json too; JSON cannot carry a source-comment header.
+# Plain-text/data and JSON exclusions cover this list and renovate.json too.
+# JSON cannot carry a source-comment header; packaged licensing still applies.
 *.txt
 *.json
 

@@ -136,14 +136,13 @@ files. Add new files to Git before checking them. The report is written to
 `build/license-check/rat-report.xml`; untracked files and build outputs are not
 scanned. Missing, unrecognized or unapproved headers fail the check.
 
-`config/license-exclusions.txt` adapts the applicable exemptions from
-[Apache Spark's RAT configuration](https://github.com/apache/spark/blob/d402fbca304a66815a443f9e95484dbe5878a1c2/dev/.rat-excludes),
-following the [project review decision](https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155).
-The shared categories are Markdown, plain-text/data files, JSON, Git ignore/
-attribute files, and legal texts. Spark's regular expressions are translated to
-full-path Python globs; tests cover nested paths. Spark-specific directories,
-test fixtures and named Java-source exemptions are not copied into NullAway.
-NullAway's own upstream patches and binary resources remain explicitly listed.
+`config/license-exclusions.txt` defines NullAway's header-audit scope following
+the [project review decision](https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155).
+Excluded roles are Markdown documentation, plain-text/data files, JSON, Git
+ignore/attribute files, and legal texts. The list uses full-path Python globs;
+tests cover nested paths and verify that ordinary code remains audited.
+Upstream patches and binary resources remain explicitly listed. No blanket
+code-directory or named Java-file exceptions are used.
 Do not exclude code extensions or modules to silence failures. These are project
 review decisions, not blanket ASF exemptions for those file types. Preserve
 third-party notices rather than replacing them with ASF headers.

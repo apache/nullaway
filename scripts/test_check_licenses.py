@@ -193,7 +193,7 @@ class ExclusionTests(TemporaryFilesTestCase):
             "sample-app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
         ], checker.exclusions(Path(__file__).resolve().parents[1]))
 
-    def test_globs_exclude_only_reviewed_paths_not_extensions_or_unknown_files(self):
+    def test_exemptions_leave_code_and_unreviewed_files_audited(self):
         excluded = checker.exclusions(Path(__file__).resolve().parents[1])
         omitted = [pattern for pattern in excluded if not any(c in pattern for c in "*?[")]
         omitted += ["licenses/upstream.txt", "licenses/nested/NOTICE", "README.md", "AGENTS.md",
