@@ -26,9 +26,10 @@ import org.jspecify.annotations.Nullable;
  * <p>Without a recorder, the visitor caches successful wildcard containment checks. Reuse it across
  * checks while the types and their annotations remain unchanged.
  *
- * <p>A visitor with a {@link NullabilityMismatches} recorder serves one root comparison. It
- * continues after a rejection so the diagnostic can name every rejected position. Repeated
- * comparisons link to the first visit's trace. The root result agrees with the ordinary check.
+ * <p>A visitor with a {@link NullabilityMismatches} recorder serves one root comparison and
+ * continues after a rejection, so that the diagnostic can name every rejected position. It runs the
+ * same comparisons as an ordinary visitor, and its root result agrees with the ordinary check. Its
+ * {@link RecordingGraph} runs each shared comparison once; an ordinary visitor has none.
  */
 public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<Boolean, Type> {
   private final VisitorState state;
@@ -112,8 +113,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
 
   /**
    * Creates a visitor that, where {@code mismatches} is not {@code null}, records in it each
-   * comparison it rejects. A recording visitor serves a single root comparison. Repeated wildcard
-   * comparisons link to the first visit, including when that visit is still in progress.
+   * comparison it rejects. A recording visitor serves a single root comparison.
    */
   CheckIdenticalNullabilityVisitor(
       VisitorState state,
@@ -460,9 +460,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * @param rhsUpperBound the upper bound of {@code rhsTypeArgument}
    * @param key identifies this comparison: {@code lhsWildcard}, {@code rhsTypeArgument}, their
    *     position, and the parameterized types that contain them, before their bounds are computed
-   * @return whether {@code lhsWildcard} contains {@code rhsTypeArgument}. Recursive visits
-   *     provisionally return {@code true}. When recording, every repeat returns {@code true} after
-   *     linking to the first visit, even if that visit already rejected the comparison.
+   * @return whether {@code lhsWildcard} contains {@code rhsTypeArgument}. A check that a recursive
+   *     bound reaches again while it runs returns {@code true} provisionally. A recording visitor
+   *     returns {@code true} for every repeated check, as {@link RecordingGraph#compareWildcard}
+   *     explains.
    */
   private boolean wildcardContains(
       Type.WildcardType lhsWildcard,
@@ -565,7 +566,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     Type lhsBound = castToNonNull(lhsWildcard.getSuperBound());
     Type.WildcardType rhsWildcard = GenericsUtils.asWildcard(rhsTypeArgument);
     if (rhsWildcard != null && rhsWildcard.kind != BoundKind.SUPER) {
-      // Inference can supply a wildcard with no lower bound. We skip that comparison.
+      // This case cannot occur outside of inference: if the rhs is ? extends T, that is never
+      // assignable to ? super S, since the rhs could be an arbitrary subtype of T (which may be a
+      // subtype of S).
+      // TODO handle when we implement inference
       return true;
     }
     Type rhsBound =
