@@ -577,15 +577,37 @@ class TemporaryGitRepositoryTests(unittest.TestCase):
             self.assertEqual(b"target.py", alias.read_bytes())
             self.assertEqual(original, target.read_bytes())
 
+    def test_documentation_and_git_metadata_preserve_original_bytes(self):
+        fixtures = {
+            "README.md": b"# Project documentation\r\n",
+            "nested/README.MD": b"# Nested documentation\n",
+            ".github/PULL_REQUEST_TEMPLATE.md": b"Describe your change here.\n",
+            "nested/AGENTS.md": b"# Nested agent instructions\n",
+            "LICENSED.md": (comment(ASF_TEXT, "markup") + "\n\nKeep this existing notice.\n").encode(),
+            ".gitignore": b"build/\n",
+            "nested/.gitignore": b"cache/\n",
+            ".gitattributes": b"*.txt text eol=lf\n",
+            "nested/.gitattributes": b"*.txt -text\n",
+        }
+        for name, data in fixtures.items():
+            self.write(name, data)
+        self.track(*fixtures)
+        for arguments in (("--check",), (), ("--check",)):
+            result, report = self.run_main(*arguments)
+            self.assertEqual(0, result)
+            self.assertIn("0 file(s)", report)
+            for name, original in fixtures.items():
+                self.assertEqual(original, (self.root / name).read_bytes(), name)
+                self.assertNotIn("Updated " + name, report)
+
     def test_named_and_extension_styles_are_applied(self):
         fixtures = {
-            ".gitignore": ("hash", "build/\n"),
             "config/hooks/pre-commit": ("hash", "#!/bin/sh\necho ok\n"),
             "example.gradle.kts": ("block", "plugins {}\n"),
             "example.java.buggy": ("block", "class Example {}\n"),
             "settings.toml": ("hash", "enabled = true\n"),
             "META-INF/services/com.sun.source.util.Plugin": ("hash", "example.Plugin\n"),
-            "README.md": ("markup", "# Example\n"),
+
             "manifest.xml": ("markup", '<?xml version="1.0"?>\n<manifest/>\n'),
         }
         for name, (_, body) in fixtures.items():
