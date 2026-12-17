@@ -577,7 +577,7 @@ class TemporaryGitRepositoryTests(unittest.TestCase):
             self.assertEqual(b"target.py", alias.read_bytes())
             self.assertEqual(original, target.read_bytes())
 
-    def test_spark_style_exemptions_preserve_original_bytes(self):
+    def test_reviewed_exemptions_preserve_original_bytes(self):
         fixtures = {
             "README.md": b"# Project documentation\r\n",
             "nested/README.MD": b"# Nested documentation\n",

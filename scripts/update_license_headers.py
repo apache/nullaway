@@ -19,17 +19,17 @@
 Run `python scripts/update_license_headers.py` to apply, or pass `--check`
 to report pending changes without writing. Requires Python 3 and Git.
 
-Header text follows Apache Commons Lang's ArrayUtils.java:
-https://github.com/apache/commons-lang/blob/master/src/main/java/org/apache/commons/lang3/ArrayUtils.java
+Header text follows the ASF source-header policy:
+https://www.apache.org/legal/src-headers.html#headers
 
 Only Uber-only license headers are replaced. Other copyright/license notices
 (including mixed Google/Uber notices and generated Gradle wrappers) are retained.
 This mechanical migration assumes the copyright owners have authorized it.
 Binaries, upstream patches, JSON (which cannot contain comments), and the legal
 LICENSE/NOTICE texts, licenses/ directory, Markdown, plain-text/data files,
-and Git ignore/attribute files are excluded under the reviewed Apache Spark-style
-scope. Untracked files and build output are never visited. In Java, an Uber-only
-MIT block immediately after the package declaration is removed before migrating
+and Git ignore/attribute files are excluded under the reviewed project scope.
+Untracked files and build output are never visited. In Java, an Uber-only MIT
+block immediately after the package declaration is removed before migrating
 the top header. Source strings and other body comments are not modified.
 """
 
@@ -76,7 +76,7 @@ THE SOFTWARE.'''
 
 # Explicitly enumerate formats so new binary or structured formats are not
 # accidentally treated as source code. Markdown, plain-text/data, JSON and Git
-# metadata follow the reviewed Apache Spark-style exclusions. ServiceLoader
+# metadata follow the reviewed project exclusions. ServiceLoader
 # descriptors support #.
 STYLES = {
     **dict.fromkeys((".java", ".gradle", ".kts", ".buggy"), "block"),
