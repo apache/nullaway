@@ -178,7 +178,8 @@ class ExclusionTests(TemporaryFilesTestCase):
             "**/.gitignore",
             ".gitattributes",
             "**/.gitattributes",
-            "renovate.json",
+            "*.txt",
+            "*.json",
             ".github/third-party/calcite/sql-select-operator-hints.patch",
             ".github/third-party/spring-framework/37528-content-caching-response-wrapper.patch",
             "gradle/wrapper/gradle-wrapper.jar",
@@ -198,11 +199,14 @@ class ExclusionTests(TemporaryFilesTestCase):
         omitted += ["licenses/upstream.txt", "licenses/nested/NOTICE", "README.md", "AGENTS.md",
                     "CLAUDE.md", "nested/README.MD", "nested/README.Md",
                     ".github/third-party/README.md", ".github/PULL_REQUEST_TEMPLATE.md",
-                    "nested/.gitignore", "nested/.gitattributes"]
+                    "nested/.gitignore", "nested/.gitattributes", "renovate.json", "Renovate.json",
+                    "new-module/settings.json", "new-module/LICENSE.txt", "docs/example.txt",
+                    "fixtures/example.txt", "config/license-exclusions.txt"]
         included = [
-            "src/Main.java", ".github/workflows/check.yml", "new-module/NOTICE",
-            "new-module/LICENSE.txt", "licenses-backup/upstream.txt", "Renovate.json",
-            "new-module/settings.json", "new-module/dependency.jar", "new-module/model.astubx",
+            "src/Main.java", "src/TimSort.java", "src/LimitedInputStream.java",
+            "src/GangliaReporter.java", ".github/workflows/check.yml", "new-module/NOTICE",
+            "new-module/settings.properties", "licenses-backup/upstream.java",
+            "new-module/dependency.jar", "new-module/model.astubx",
             "new-module/testKeyStore.jks", "new-module/image.png", "new-module/change.patch",
             ".github/third-party/calcite/new.patch", ".github/third-party/new-project/source.java",
             "gradle/wrapper/other.jar", "sample-app/src/main/res/mipmap-xxhdpi/new.png",

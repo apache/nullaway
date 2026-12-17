@@ -1,56 +1,46 @@
-# Licensed to the Apache Software Foundation (ASF) under one or more
-# contributor license agreements.  See the NOTICE file distributed with
-# this work for additional information regarding copyright ownership.
-# The ASF licenses this file to You under the Apache License, Version 2.0
-# (the "License"); you may not use this file except in compliance with
-# the License.  You may obtain a copy of the License at
+# Applicable exemptions adapted from Apache Spark's RAT configuration:
+# https://github.com/apache/spark/blob/d402fbca304a66815a443f9e95484dbe5878a1c2/dev/.rat-excludes
+# Project review: https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155
 #
-#      https://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
-# Python fnmatch globs against complete Git-relative paths, case-sensitive.
-# Do not exclude code extensions, new modules, or whole third-party trees.
+# This file uses Python fnmatch globs against full Git-relative paths, not
+# Spark's RAT regular expressions. A glob * also matches nested path segments.
+# Only applicable categories are translated; Spark-specific directories and
+# named Java-source exemptions are not copied. Code remains audited.
 
 # Legal texts are the notices themselves, not files needing an ASF header.
 LICENSE.txt
 NOTICE
 licenses/*
 
-# Project-reviewed Spark-style scope, not a blanket ASF policy exemption:
-# https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155
-# Markdown includes agent instructions and their CLAUDE.md symlink aliases.
+# Spark exempts Markdown and Git metadata. Markdown includes agent instructions
+# and their CLAUDE.md symlink aliases; preserve existing notices in these files.
 *.[mM][dD]
 .gitignore
 **/.gitignore
 .gitattributes
 **/.gitattributes
 
-# Strict JSON does not permit a comment header.
-renovate.json
+# Spark's plain-text/data and JSON exemptions. These cover this exclusion list
+# and renovate.json too; JSON cannot carry a source-comment header.
+*.txt
+*.json
 
-# Verbatim upstream patch payloads; prepending source comments can break patches.
+# NullAway-specific verbatim upstream patch payloads; comments can break patches.
 .github/third-party/calcite/sql-select-operator-hints.patch
 .github/third-party/spring-framework/37528-content-caching-response-wrapper.patch
 
-# Upstream binary wrapper; contains its own META-INF/LICENSE (THIRD_PARTY.md).
+# Binary wrapper with its own embedded license; see source provenance review.
 gradle/wrapper/gradle-wrapper.jar
 
-# Binary serialized models: no text header can be inserted. Provenance and
-# outstanding redistribution review are recorded individually in THIRD_PARTY.md.
+# NullAway-specific binary models: a text header would corrupt serialization.
+# Their provenance/redistribution review remains separate from header exemptions.
 nullaway/src/main/resources/jspecify-jdk.astubx
 jar-infer/android-jarinfer-models-sdk28/src/main/resources/jarinfer.astubx
 jar-infer/android-jarinfer-models-sdk29/src/main/resources/jarinfer.astubx
 jar-infer/android-jarinfer-models-sdk30/src/main/resources/jarinfer.astubx
 jar-infer/android-jarinfer-models-sdk31/src/main/resources/jarinfer.astubx
 
-# Binary test keystore, not source or an embedded third-party library.
+# Binary test fixture and sample assets; do not introduce blanket JAR/Java skips.
 jar-infer/jar-infer-lib/src/test/resources/testKeyStore.jks
-
-# Binary sample assets; provenance review is recorded in THIRD_PARTY.md.
 sample-app/src/main/res/mipmap-xxhdpi/ic_launcher.png
 sample-app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png
