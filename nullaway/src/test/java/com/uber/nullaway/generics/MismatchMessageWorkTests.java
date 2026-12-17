@@ -216,7 +216,7 @@ public class MismatchMessageWorkTests {
   @Test
   public void repeatedTypesBuildOneKeyPerJavacObject() {
     var shapes = new IdentityHashMap<com.sun.tools.javac.code.Type, Integer>();
-    CheckIdenticalNullabilityVisitor.shapeListener = type -> shapes.merge(type, 1, Integer::sum);
+    RecordingGraph.shapeListener = type -> shapes.merge(type, 1, Integer::sum);
     try {
       compileMismatch(
           """
@@ -230,7 +230,7 @@ public class MismatchMessageWorkTests {
           }
           """);
     } finally {
-      CheckIdenticalNullabilityVisitor.shapeListener = null;
+      RecordingGraph.shapeListener = null;
     }
     assertWithMessage("key constructions per javac type")
         .that(shapes.values())
@@ -289,7 +289,7 @@ public class MismatchMessageWorkTests {
               .formatted(i, i - 1, pair));
     }
     AtomicInteger pairs = new AtomicInteger();
-    CheckIdenticalNullabilityVisitor.concreteListener =
+    RecordingGraph.concreteListener =
         type -> {
           if (type.tsym.getSimpleName().contentEquals("P")) {
             pairs.incrementAndGet();
@@ -298,7 +298,7 @@ public class MismatchMessageWorkTests {
     try {
       compileMismatch(source.append(members).toString());
     } finally {
-      CheckIdenticalNullabilityVisitor.concreteListener = null;
+      RecordingGraph.concreteListener = null;
     }
     assertWithMessage("comparisons of %s in eight shared bounds", pair)
         .that(pairs.get())

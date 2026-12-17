@@ -2,7 +2,6 @@ package com.uber.nullaway.generics;
 
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Equivalence;
 import com.google.errorprone.VisitorState;
 import com.sun.tools.javac.code.BoundKind;
@@ -12,13 +11,11 @@ import com.sun.tools.javac.code.Types;
 import com.uber.nullaway.Config;
 import com.uber.nullaway.handlers.Handler;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.lang.model.type.NullType;
 import javax.lang.model.type.TypeKind;
 import org.jspecify.annotations.Nullable;
@@ -34,9 +31,6 @@ import org.jspecify.annotations.Nullable;
  * comparisons link to the first visit's trace. The root result agrees with the ordinary check.
  */
 public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<Boolean, Type> {
-  @VisibleForTesting static volatile @Nullable Consumer<Type> shapeListener;
-  @VisibleForTesting static volatile @Nullable Consumer<Type> concreteListener;
-
   private final VisitorState state;
   private final GenericsChecks genericsChecks;
   private final Config config;
@@ -65,117 +59,31 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    */
   private @Nullable IdentityHashMap<Type.WildcardType, Set<Type>> activeWildcardComparisons;
 
-  /** A class symbol, enclosing type, and all type arguments for a containment check. */
-  private record ParameterizationKey(
-      Equivalence.Wrapper<Symbol.TypeSymbol> symbol, Object enclosing, List<Object> arguments) {}
-
   /**
-   * An annotated type argument that javac can rebuild during substitution. Its children are
-   * interned keys, so hashing a parameterization never recursively walks its shared type graph.
+   * A class symbol, enclosing type, and all type arguments for a containment check. The ordinary
+   * check keys the enclosing type and the arguments by object identity, a recording check by the
+   * keys its {@link RecordingGraph} interns.
    */
-  private record ClassTypeKey(
-      ParameterizationKey parameterization, boolean raw, List<Symbol.TypeSymbol> annotations) {}
+  record ParameterizationKey(
+      Equivalence.Wrapper<Symbol.TypeSymbol> symbol, Object enclosing, List<Object> arguments) {
 
-  /** An array's component key and the annotations on this dimension. */
-  private record ArrayTypeKey(Object component, List<Symbol.TypeSymbol> annotations) {}
-
-  /** A wildcard's stated constraint. An implicit upper bound comes from its containing type. */
-  private record WildcardTypeKey(
-      BoundKind kind, @Nullable Object bound, List<Symbol.TypeSymbol> annotations) {}
-
-  /**
-   * A use of a type variable or capture. The variable symbol identifies its declaration or capture
-   * conversion. Use-site annotations, attached bounds, and the captured wildcard determine how the
-   * use is compared.
-   */
-  private record TypeVariableKey(
-      Equivalence.Wrapper<Symbol.TypeSymbol> declaration,
-      Equivalence.Wrapper<Type> upperBound,
-      Equivalence.Wrapper<Type> lowerBound,
-      @Nullable Object capturedWildcard,
-      List<Symbol.TypeSymbol> annotations) {}
-
-  /**
-   * Shares comparison nodes within one diagnostic. Interns class, array, wildcard, and type
-   * variable uses with matching components and annotations during diagnostic recording. Variable
-   * keys retain the symbol and attached bound identities, so separate captures stay distinct.
-   * Intersections and other types use object identity.
-   */
-  private final class RecordingGraph {
-    private final Map<ContainmentKey, NullabilityMismatches.WildcardComparison> wildcards =
-        new HashMap<>();
-    private final Map<WildcardPair, NullabilityMismatches.WildcardComparison> active =
-        new HashMap<>();
-    private final Map<ConcretePair, CompletedComparison> completed = new HashMap<>();
-    private final IdentityHashMap<Type, Object> byIdentity = new IdentityHashMap<>();
-    private final Map<Object, Object> keys = new HashMap<>();
-
-    /** Returns the interned key for {@code type}. */
-    Object key(@Nullable Type type) {
-      if (type == null) {
-        return Equivalence.identity().wrap(null);
-      }
-      Object cached = byIdentity.get(type);
-      if (cached != null) {
-        return cached;
-      }
-      Object interned = keys.computeIfAbsent(shape(type), ignored -> new Object());
-      byIdentity.put(type, interned);
-      return interned;
-    }
-
-    /** Returns the components of a recording key, or the type identity for other types. */
-    private Object shape(Type type) {
-      var listener = shapeListener;
-      if (listener != null) {
-        listener.accept(type);
-      }
-      if (type instanceof Type.ClassType classType && !classType.isIntersection()) {
-        return new ClassTypeKey(
-            parameterizationKey(classType), classType.isRaw(), annotations(classType));
-      }
-      if (type instanceof Type.ArrayType array) {
-        return new ArrayTypeKey(key(array.elemtype), annotations(array));
-      }
-      if (type instanceof Type.WildcardType wildcard) {
-        return new WildcardTypeKey(
-            wildcard.kind,
-            wildcard.kind == BoundKind.UNBOUND ? null : key(wildcard.type),
-            annotations(wildcard));
-      }
-      if (type instanceof Type.TypeVar variable) {
-        return new TypeVariableKey(
-            Equivalence.identity().wrap(variable.tsym),
-            Equivalence.identity().wrap(variable.getUpperBound()),
-            Equivalence.identity().wrap(variable.getLowerBound()),
-            variable instanceof Type.CapturedType capture ? key(capture.wildcard) : null,
-            annotations(variable));
-      }
-      return Equivalence.identity().wrap(type);
-    }
-
-    /** Returns the declarations of the type-use annotations on one node. */
-    private static List<Symbol.TypeSymbol> annotations(Type type) {
-      return type.getAnnotationMirrors().stream().map(annotation -> annotation.type.tsym).toList();
+    /** Keys {@code type}, using {@code keyOf} for its enclosing type and type arguments. */
+    static ParameterizationKey of(Type.ClassType type, Function<@Nullable Type, Object> keyOf) {
+      return new ParameterizationKey(
+          Equivalence.identity().wrap(type.tsym),
+          keyOf.apply(type.getEnclosingType()),
+          type.getTypeArguments().stream().map(keyOf).toList());
     }
   }
 
-  /** The identity guard for recursive bounds whose enclosing captures keep changing. */
-  private record WildcardPair(Equivalence.Wrapper<Type> lhs, Equivalence.Wrapper<Type> rhs) {}
-
-  private record ConcretePair(Object lhs, Object rhs) {}
-
-  private record CompletedComparison(
-      boolean result, NullabilityMismatches.SharedComparison trace) {}
-
+  /**
+   * Runs shared comparisons once where this visitor records; {@code null} for an ordinary check.
+   */
   private final @Nullable RecordingGraph recordingGraph;
 
   /** Keys each part of the class parameterization in the current comparison mode. */
   private ParameterizationKey parameterizationKey(Type.ClassType type) {
-    return new ParameterizationKey(
-        Equivalence.identity().wrap(type.tsym),
-        typeKey(type.getEnclosingType()),
-        type.getTypeArguments().stream().map(this::typeKey).toList());
+    return ParameterizationKey.of(type, this::typeKey);
   }
 
   /** Uses identity for ordinary checks and the recording keys for diagnostics. */
@@ -218,7 +126,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     this.config = config;
     this.handler = handler;
     this.mismatches = mismatches;
-    this.recordingGraph = mismatches == null ? null : new RecordingGraph();
+    this.recordingGraph = mismatches == null ? null : new RecordingGraph(mismatches);
   }
 
   /**
@@ -532,29 +440,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       reject(NullabilityMismatches.Relation.SAME, isLHSNullableAnnotated, lhsType, rhsType);
       return false;
     }
-    if (mismatches == null) {
+    if (recordingGraph == null) {
       return lhsType.accept(this, rhsType);
     }
-    ConcretePair pair = new ConcretePair(typeKey(lhsType), typeKey(rhsType));
-    var completed = castToNonNull(recordingGraph).completed;
-    CompletedComparison previous = completed.get(pair);
-    if (previous != null) {
-      mismatches.reuse(previous.trace());
-      return previous.result();
-    }
-    var listener = concreteListener;
-    if (listener != null) {
-      listener.accept(lhsType);
-    }
-    var trace = new NullabilityMismatches.SharedComparison(this::typeKey);
-    var saved = mismatches.begin(trace);
-    try {
-      boolean result = lhsType.accept(this, rhsType);
-      completed.put(pair, new CompletedComparison(result, trace));
-      return result;
-    } finally {
-      mismatches.restore(saved);
-    }
+    return recordingGraph.compareConcrete(lhsType, rhsType, () -> lhsType.accept(this, rhsType));
   }
 
   /**
@@ -581,32 +470,12 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       Type rhsTypeArgument,
       Type rhsUpperBound,
       ContainmentKey key) {
-    if (mismatches != null) {
-      // One recording covers one root check. A repeat contributes its edge to the graph.
-      // The first visit already contributes the result to the root, even if still in progress.
-      var graph = castToNonNull(recordingGraph);
-      var pair =
-          new WildcardPair(
-              Equivalence.identity().wrap(lhsWildcard),
-              Equivalence.identity().wrap(rhsTypeArgument));
-      var previous = graph.active.get(pair);
-      if (previous == null) {
-        previous = graph.wildcards.get(key);
-      }
-      if (previous != null) {
-        mismatches.reuse(previous);
-        return true;
-      }
-      var trace = new NullabilityMismatches.WildcardComparison(this::typeKey);
-      graph.wildcards.put(key, trace);
-      graph.active.put(pair, trace);
-      var saved = mismatches.begin(trace);
-      try {
-        return compareBounds(lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound);
-      } finally {
-        mismatches.restore(saved);
-        graph.active.remove(pair);
-      }
+    if (recordingGraph != null) {
+      return recordingGraph.compareWildcard(
+          lhsWildcard,
+          rhsTypeArgument,
+          key,
+          () -> compareBounds(lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound));
     }
     if (successfulWildcardComparisons != null && successfulWildcardComparisons.contains(key)) {
       return true;
