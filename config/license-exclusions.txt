@@ -14,18 +14,21 @@
 # limitations under the License.
 
 # Python fnmatch globs against complete Git-relative paths, case-sensitive.
-# Do not exclude source extensions, new modules, or whole third-party trees.
+# Do not exclude code extensions, new modules, or whole third-party trees.
 
 # Legal texts are the notices themselves, not files needing an ASF header.
 LICENSE.txt
 NOTICE
 licenses/*
 
-# Agent instructions omit boilerplate to avoid loading it into every context.
-AGENTS.md
-# Git symlink to those instructions; do not follow it or require a header in
-# the target-name placeholder used by Git on Windows.
-CLAUDE.md
+# Project-reviewed Spark-style scope, not a blanket ASF policy exemption:
+# https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155
+# Markdown includes agent instructions and their CLAUDE.md symlink aliases.
+*.[mM][dD]
+.gitignore
+**/.gitignore
+.gitattributes
+**/.gitattributes
 
 # Strict JSON does not permit a comment header.
 renovate.json

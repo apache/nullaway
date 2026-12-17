@@ -136,9 +136,10 @@ files. Add new files to Git before checking them. The report is written to
 `build/license-check/rat-report.xml`; untracked files and build outputs are not
 scanned. Missing, unrecognized or unapproved headers fail the check.
 
-`config/license-exclusions.txt` records narrow exceptions for legal texts,
-upstream patches, binary resources, strict JSON and agent instructions. Do not
-exclude source extensions or modules to silence failures. Exclusions are project
+`config/license-exclusions.txt` excludes Markdown documentation and Git ignore/
+attribute files following the [project review decision](https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155),
+as well as legal texts, upstream patches, binary resources and strict JSON.
+Do not exclude code extensions or modules to silence failures. These are project
 review decisions, not blanket ASF exemptions for those file types. Preserve
 third-party notices rather than replacing them with ASF headers.
 

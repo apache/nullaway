@@ -173,8 +173,11 @@ class ExclusionTests(TemporaryFilesTestCase):
             "LICENSE.txt",
             "NOTICE",
             "licenses/*",
-            "AGENTS.md",
-            "CLAUDE.md",
+            "*.[mM][dD]",
+            ".gitignore",
+            "**/.gitignore",
+            ".gitattributes",
+            "**/.gitattributes",
             "renovate.json",
             ".github/third-party/calcite/sql-select-operator-hints.patch",
             ".github/third-party/spring-framework/37528-content-caching-response-wrapper.patch",
@@ -191,8 +194,11 @@ class ExclusionTests(TemporaryFilesTestCase):
 
     def test_globs_exclude_only_reviewed_paths_not_extensions_or_unknown_files(self):
         excluded = checker.exclusions(Path(__file__).resolve().parents[1])
-        omitted = [pattern for pattern in excluded if pattern != "licenses/*"]
-        omitted += ["licenses/upstream.txt", "licenses/nested/NOTICE"]
+        omitted = [pattern for pattern in excluded if not any(c in pattern for c in "*?[")]
+        omitted += ["licenses/upstream.txt", "licenses/nested/NOTICE", "README.md", "AGENTS.md",
+                    "CLAUDE.md", "nested/README.MD", "nested/README.Md",
+                    ".github/third-party/README.md", ".github/PULL_REQUEST_TEMPLATE.md",
+                    "nested/.gitignore", "nested/.gitattributes"]
         included = [
             "src/Main.java", ".github/workflows/check.yml", "new-module/NOTICE",
             "new-module/LICENSE.txt", "licenses-backup/upstream.txt", "Renovate.json",
