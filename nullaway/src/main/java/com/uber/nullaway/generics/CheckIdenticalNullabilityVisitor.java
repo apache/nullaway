@@ -460,10 +460,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * @param rhsUpperBound the upper bound of {@code rhsTypeArgument}
    * @param key identifies this comparison: {@code lhsWildcard}, {@code rhsTypeArgument}, their
    *     position, and the parameterized types that contain them, before their bounds are computed
-   * @return whether {@code lhsWildcard} contains {@code rhsTypeArgument}. A check that a recursive
-   *     bound reaches again while it runs returns {@code true} provisionally. A recording visitor
-   *     returns {@code true} for every repeated check, as {@link RecordingGraph#compareWildcard}
-   *     explains.
+   * @return whether {@code lhsWildcard} contains {@code rhsTypeArgument}. A check repeated within
+   *     the same outermost wildcard check returns {@code true} without running again, as {@link
+   *     #provisionalWildcardComparisons} explains; in a recording visitor every repeated check
+   *     does, as {@link RecordingGraph#compareWildcard} explains.
    */
   private boolean wildcardContains(
       Type.WildcardType lhsWildcard,

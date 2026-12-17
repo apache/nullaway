@@ -171,8 +171,9 @@ final class RecordingGraph {
    * {@code true} without running the comparison, even where the first run rejected. The root result
    * stays right: the visitor combines every result with a logical AND, so the first run's {@code
    * false} reaches the root through the caller of the first run. Unlike {@link #compareConcrete},
-   * the graph stores no result to return, because a recursive bound can reach the check again while
-   * the first run is still computing it.
+   * the graph stores no result for a wildcard check: a recursive bound can reach the check again
+   * while the first run is still computing it, and {@code true} keeps the root result right whether
+   * or not the first run has finished.
    *
    * @param key equal for two containment checks the visitor treats as the same check
    */
