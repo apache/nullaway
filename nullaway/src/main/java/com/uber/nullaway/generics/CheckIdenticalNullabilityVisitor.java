@@ -27,9 +27,9 @@ import org.jspecify.annotations.Nullable;
  * checks while the types and their annotations remain unchanged.
  *
  * <p>A visitor with a {@link NullabilityMismatches} recorder serves one root comparison and
- * continues after a rejection, so that the diagnostic can name every rejected position. It runs the
- * same comparisons as an ordinary visitor, and its root result agrees with the ordinary check. Its
- * {@link RecordingGraph} runs each shared comparison once; an ordinary visitor has none.
+ * continues after a rejection, so that the diagnostic can name every rejected position. It applies
+ * the same comparison rules as an ordinary visitor, and its root result agrees with the ordinary
+ * check. Its {@link RecordingGraph} runs each shared comparison once; an ordinary visitor has none.
  */
 public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<Boolean, Type> {
   private final VisitorState state;
