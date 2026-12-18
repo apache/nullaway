@@ -1103,6 +1103,100 @@ public class JSpecifyArrayTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void elementOfFinalArrayCheckedOutsideNestedMethod() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.List;
+            import org.jspecify.annotations.Nullable;
+            class Test {
+              static int k = 0;
+              static final @Nullable String[] STATIC_ARR = {"a", null};
+              final @Nullable String[] arr = {"a", null};
+              final Holder[] holders = {new Holder()};
+              final @Nullable String f = null;
+              static class Holder {
+                final @Nullable String f = null;
+              }
+              void lambdaAfterIndexChanges() {
+                if (arr[k] != null) {
+                  // BUG: Diagnostic contains: dereferenced expression 'arr[k]' is @Nullable
+                  Runnable r = () -> arr[k].length();
+                  k = 1;
+                  r.run();
+                }
+              }
+              void lambdaAfterElementChanges(int i) {
+                if (arr[i] != null) {
+                  // BUG: Diagnostic contains: dereferenced expression 'arr[i]' is @Nullable
+                  Runnable r = () -> arr[i].length();
+                  arr[i] = null;
+                  r.run();
+                }
+              }
+              void lambdaWithConstantIndex() {
+                if (arr[0] != null) {
+                  // BUG: Diagnostic contains: dereferenced expression 'arr[0]' is @Nullable
+                  Runnable r = () -> arr[0].length();
+                }
+              }
+              void lambdaOnElementOfStaticFinalArray() {
+                if (STATIC_ARR[k] != null) {
+                  // BUG: Diagnostic contains: dereferenced expression 'STATIC_ARR[k]' is @Nullable
+                  Runnable r = () -> STATIC_ARR[k].length();
+                }
+              }
+              void lambdaOnFinalFieldOfArrayElement() {
+                if (holders[0].f != null) {
+                  // BUG: Diagnostic contains: dereferenced expression 'holders[0].f' is @Nullable
+                  Runnable r = () -> holders[0].f.length();
+                }
+              }
+              void anonymousClassAfterIndexChanges() {
+                if (arr[k] != null) {
+                  Runnable r =
+                      new Runnable() {
+                        @Override
+                        public void run() {
+                          // BUG: Diagnostic contains: dereferenced expression 'arr[k]' is @Nullable
+                          arr[k].length();
+                        }
+                      };
+                  k = 1;
+                  r.run();
+                }
+              }
+              void dereferenceOutsideLambda() {
+                if (arr[k] != null) {
+                  arr[k].length();
+                }
+              }
+              void checkInsideLambda() {
+                Runnable r =
+                    () -> {
+                      if (arr[k] != null) {
+                        arr[k].length();
+                      }
+                    };
+              }
+              void synchronousLambda(List<String> l) {
+                if (arr[k] != null) {
+                  l.forEach(s -> arr[k].length());
+                }
+              }
+              void lambdaOnFinalField() {
+                if (f != null) {
+                  Runnable r = () -> f.length();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void typeUseAndDeclarationAnnotationOnArray() {
     makeHelper()
         .addSourceLines(
