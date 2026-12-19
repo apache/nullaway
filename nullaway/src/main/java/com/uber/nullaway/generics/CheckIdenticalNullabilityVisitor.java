@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiFunction;
 import javax.lang.model.type.NullType;
 import javax.lang.model.type.TypeKind;
 import org.jspecify.annotations.Nullable;
@@ -31,6 +32,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   private final GenericsChecks genericsChecks;
   private final Config config;
   private final Handler handler;
+  private final @Nullable BiFunction<Symbol.ClassSymbol, Type, Type> prepareSupertype;
 
   /** Successful containment checks, reusable for the lifetime of this visitor. */
   private @Nullable Set<ContainmentKey> successfulWildcardComparisons;
@@ -100,12 +102,41 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     }
   }
 
+  /**
+   * Creates a visitor that compares nested nullness using supertype clauses as declared.
+   *
+   * @param state the visitor state for the comparison
+   * @param genericsChecks the checker that compares nested and array component types
+   * @param config the NullAway configuration used to interpret nullness annotations
+   * @param handler the handler used to resolve wildcard bounds
+   */
   CheckIdenticalNullabilityVisitor(
       VisitorState state, GenericsChecks genericsChecks, Config config, Handler handler) {
+    this(state, genericsChecks, config, handler, null);
+  }
+
+  /**
+   * Creates a visitor for comparing nested nullness.
+   *
+   * @param state the visitor state for the comparison
+   * @param genericsChecks the checker that compares nested and array component types
+   * @param config the NullAway configuration used to interpret nullness annotations
+   * @param handler the handler used to resolve wildcard bounds
+   * @param prepareSupertype a function that supplies the type to substitute into for each supertype
+   *     clause, given its declaring class or interface and declared supertype. Pass {@code null} to
+   *     use each declared supertype directly.
+   */
+  CheckIdenticalNullabilityVisitor(
+      VisitorState state,
+      GenericsChecks genericsChecks,
+      Config config,
+      Handler handler,
+      @Nullable BiFunction<Symbol.ClassSymbol, Type, Type> prepareSupertype) {
     this.state = state;
     this.genericsChecks = genericsChecks;
     this.config = config;
     this.handler = handler;
+    this.prepareSupertype = prepareSupertype;
   }
 
   /**
@@ -142,19 +173,31 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     if (lhsType.isIntersection()) {
       return handleIntersectionType((Type.IntersectionClassType) lhsType, rhsType);
     }
+    return mismatchedSupertype(lhsType, rhsType) == null;
+  }
+
+  /**
+   * Compares nested nullability after viewing the right-hand type as the left-hand class or
+   * interface.
+   *
+   * @param lhsType a non-intersection class or interface type
+   * @param rhsType the type to compare after resolving any wildcard or capture
+   * @return the substituted supertype used in the comparison if nullability differs, or {@code
+   *     null} if the types are compatible or the comparison is skipped
+   */
+  @Nullable Type mismatchedSupertype(Type.ClassType lhsType, Type rhsType) {
     Types types = state.getTypes();
-    // The base type of rhsType may be a subtype of lhsType's base type.  In such cases, we must
-    // compare lhsType against the supertype of rhsType with a matching base type.
     Type rhsTypeAsSuper =
-        TypeSubstitutionUtils.asSuper(types, rhsType, (Symbol.ClassSymbol) lhsType.tsym, config);
+        TypeSubstitutionUtils.asSuper(
+            types, rhsType, (Symbol.ClassSymbol) lhsType.tsym, config, prepareSupertype);
     if (rhsTypeAsSuper == null) {
       // Surprisingly, this can in fact occur, in cases involving raw types.  See, e.g.,
       // GenericsTests#issue1082 and https://github.com/uber/NullAway/pull/1086. Bail out.
-      return true;
+      return null;
     }
     // bail out of checking raw types for now
     if (rhsTypeAsSuper.isRaw() || lhsType.isRaw()) {
-      return true;
+      return null;
     }
     List<Type> lhsTypeArguments = lhsType.getTypeArguments();
     List<Type> rhsTypeArguments = rhsTypeAsSuper.getTypeArguments();
@@ -171,11 +214,13 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     if (config.handleWildcardGenerics()) {
       lhsParameterization = new ParameterizationKey(lhsType);
       rhsParameterization = new ParameterizationKey((Type.ClassType) rhsTypeAsSuper);
+      boolean prepareDeclarationBounds = prepareSupertype != null;
       lhsUpperBounds =
-          GenericsUtils.effectiveUpperBoundsForTypeArguments(lhsType, state, config, handler);
+          GenericsUtils.effectiveUpperBoundsForTypeArguments(
+              lhsType, state, config, handler, prepareDeclarationBounds);
       rhsUpperBounds =
           GenericsUtils.effectiveUpperBoundsForTypeArguments(
-              (Type.ClassType) rhsTypeAsSuper, state, config, handler);
+              (Type.ClassType) rhsTypeAsSuper, state, config, handler, prepareDeclarationBounds);
     }
     for (int i = 0; i < lhsTypeArguments.size(); i++) {
       Type lhsTypeArgument = lhsTypeArguments.get(i);
@@ -190,7 +235,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
           i,
           lhsParameterization,
           rhsParameterization)) {
-        return false;
+        return rhsTypeAsSuper;
       }
     }
     // If there is an enclosing type (for non-static inner classes), its type argument nullability
@@ -198,7 +243,9 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     // object, which gets handled by the fallback visitType() method
     // We use rhsTypeAsSuper here rather than rhsType, since rhsType may be a captured type
     // variable, whose getEnclosingType() returns null.
-    return lhsType.getEnclosingType().accept(this, rhsTypeAsSuper.getEnclosingType());
+    return lhsType.getEnclosingType().accept(this, rhsTypeAsSuper.getEnclosingType())
+        ? null
+        : rhsTypeAsSuper;
   }
 
   /** Check identical nullability for every type in the intersection */
@@ -219,7 +266,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       return true;
     }
     Type rhsComponentType = rhsArrayType.getComponentType();
-    return haveIdenticalNullability(lhsComponentType, rhsComponentType);
+    return haveCompatibleNullability(lhsComponentType, rhsComponentType);
   }
 
   @Override
@@ -231,8 +278,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * Returns whether the actual type argument on the right is contained by the formal type argument
    * on the left, following the JLS 4.5.1 notion of type-argument containment but interpreted with
    * <a href="https://jspecify.dev/docs/spec/#subtyping">JSpecify's nullability-aware subtype
-   * relation</a>. Non-wildcard pairs require matching nullability annotations and recursively
-   * matching nested type arguments. Wildcard formals are delegated to {@link #wildcardContains}.
+   * relation</a>. Non-wildcard pairs require matching nullability at each component where both
+   * types specify it. Wildcard formals are delegated to {@link #wildcardContains}.
    *
    * @param lhsTypeArgument the formal type argument on the left
    * @param rhsTypeArgument the actual type argument on the right whose containment is checked
@@ -292,17 +339,18 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         return true;
       }
     }
-    return haveIdenticalNullability(lhsTypeArgument, rhsTypeArgument);
+    return haveCompatibleNullability(lhsTypeArgument, rhsTypeArgument);
   }
 
   /**
-   * Returns whether two types have identical top-level nullability and compatible nested
-   * nullability.
+   * Returns whether the two types have compatible nested nullability and either match at the top
+   * level or have unspecified top-level nullness on either side.
    */
-  private boolean haveIdenticalNullability(Type lhsType, Type rhsType) {
+  private boolean haveCompatibleNullability(Type lhsType, Type rhsType) {
     boolean isLHSNullableAnnotated = genericsChecks.isNullableAnnotated(lhsType);
     boolean isRHSNullableAnnotated = genericsChecks.isNullableAnnotated(rhsType);
-    if (isLHSNullableAnnotated != isRHSNullableAnnotated) {
+    if (isLHSNullableAnnotated != isRHSNullableAnnotated
+        && !UnspecifiedNullness.eitherUnspecified(lhsType, rhsType)) {
       return false;
     }
     return lhsType.accept(this, rhsType);
@@ -311,10 +359,11 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   /**
    * Handles JLS 4.5.1 type-argument containment for wildcard formal type arguments, using
    * NullAway's nullability-aware subtype relation in place of plain Java subtyping. A formal {@code
-   * ? extends S} contains actual arguments whose upper bound is a subtype of {@code S}; a formal
+   * ? extends S} contains actual arguments whose upper bound is a subtype of {@code S}. A formal
    * {@code ? super S} contains concrete actuals {@code T} and wildcard actuals {@code ? super T}
-   * when {@code S <: T}; and a formal {@code ?} is treated as {@code ? extends B}, where {@code B}
-   * is the corresponding type variable's upper bound.
+   * when {@code S <: T}. A bare wildcard uses its effective upper bound for structural comparison.
+   * An unspecified nullness marker on either wildcard lets the compared upper bounds differ in
+   * top-level nullness while their nested components are still checked.
    *
    * @param lhsWildcard the formal wildcard type argument on the left
    * @param lhsUpperBound the upper bound of {@code lhsWildcard}
@@ -358,7 +407,13 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     try {
       boolean result =
           switch (lhsWildcard.kind) {
-            case UNBOUND, EXTENDS -> typeArgumentSubtype(lhsUpperBound, rhsUpperBound);
+            case UNBOUND, EXTENDS -> {
+              Type.WildcardType rhsWildcard = GenericsUtils.asWildcard(rhsTypeArgument);
+              boolean unspecifiedBound =
+                  UnspecifiedNullness.isUnspecified(lhsWildcard)
+                      || (rhsWildcard != null && UnspecifiedNullness.isUnspecified(rhsWildcard));
+              yield typeArgumentSubtype(lhsUpperBound, rhsUpperBound, unspecifiedBound);
+            }
             case SUPER -> superWildcardContains(lhsWildcard, rhsTypeArgument);
           };
       // A nested success may rely on an unfinished check, so cache results only after the outer
@@ -399,22 +454,26 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         return true;
       }
       Type rhsBound = castToNonNull(rhsWildcard.getSuperBound());
-      return typeArgumentSubtype(rhsBound, lhsBound);
+      return typeArgumentSubtype(rhsBound, lhsBound, false);
     }
-    return typeArgumentSubtype(rhsTypeArgument, lhsBound);
+    return typeArgumentSubtype(rhsTypeArgument, lhsBound, false);
   }
 
   /**
-   * Returns whether the actual type argument on the right is a nullability-aware subtype of the
-   * formal type argument on the left. This check first rejects flows from nullable to non-null at
-   * the top level of the type argument, then delegates to {@link
-   * GenericsChecks#subtypeParameterNullability(Type, Type, VisitorState)} for recursive nested
-   * checks.
+   * Checks whether {@code rhsType} is a nullability-aware subtype of {@code lhsType}.
+   *
+   * <p>A nullable {@code rhsType} is incompatible with a non-null {@code lhsType} unless either
+   * type has unspecified nullness or comes from a bare wildcard with an unspecified implicit upper
+   * bound. If the top-level compatibility check passes, the method then compares nested components
+   * using {@link GenericsChecks#subtypeParameterNullability(Type, Type, VisitorState)}.
    */
-  private boolean typeArgumentSubtype(Type lhsType, Type rhsType) {
+  private boolean typeArgumentSubtype(Type lhsType, Type rhsType, boolean unspecifiedBound) {
     boolean isLHSNullableAnnotated = genericsChecks.isNullableAnnotated(lhsType);
     boolean isRHSNullableAnnotated = genericsChecks.isNullableAnnotated(rhsType);
-    if (isRHSNullableAnnotated && !isLHSNullableAnnotated) {
+    if (isRHSNullableAnnotated
+        && !isLHSNullableAnnotated
+        && !unspecifiedBound
+        && !UnspecifiedNullness.eitherUnspecified(lhsType, rhsType)) {
       return false;
     }
     return genericsChecks.subtypeParameterNullability(lhsType, rhsType, state, this);

@@ -936,6 +936,31 @@ public class GenericsTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void methodReferencesIgnoreTypeArgumentNullnessOutsideJSpecifyMode() {
+    makeHelperWithoutJSpecifyMode()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.Nullable;
+            class Test {
+              interface Consumer<T extends @Nullable Object> { void put(T value); }
+              interface Supplier<T extends @Nullable Object> { T get(); }
+              static void consume(String value) {}
+              static @Nullable String supply() { return null; }
+              Consumer<@Nullable String> acceptsNonNullParameter() {
+                return Test::consume;
+              }
+              Supplier<@Nullable String> rejectsNullableReturn() {
+                // BUG: Diagnostic contains: referenced method returns @Nullable
+                return Test::supply;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void testForLambdasInAnAssignmentWithoutJSpecifyMode() {
     makeHelperWithoutJSpecifyMode()
         .addSourceLines(
@@ -2674,24 +2699,24 @@ public class GenericsTests extends NullAwayTestsBase {
         .doTest();
   }
 
-  /**
-   * Type-argument nullness of an override is compared only against a marked overridden method; the
-   * type arguments of an unmarked one have unspecified nullness, as for the parameters of an
-   * unmarked method a call passes arguments to.
-   */
   @Test
-  public void overrideTypeArgumentNullnessCheckedOnlyAgainstMarkedMethod() {
+  public void nestedOverrideNullnessChecksExplicitAnnotationsInUnmarkedSignatures() {
     makeHelper()
         .addSourceLines(
             "Test.java",
             """
             package com.uber;
+            import java.lang.annotation.ElementType;
+            import java.lang.annotation.Target;
             import java.util.List;
+            import java.util.Map;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.Nullable;
             @NullMarked
             class Test {
+              @Target(ElementType.TYPE_USE) @interface Tag {}
               @NullUnmarked
               interface UnmarkedListSupplier {
                 List<String> get();
@@ -2701,10 +2726,68 @@ public class GenericsTests extends NullAwayTestsBase {
                 void accept(List<String> list);
               }
               interface MarkedListSupplier {
-                List<String> get();
+                List<@NonNull String> get();
               }
               interface MarkedListConsumer {
-                void accept(List<String> list);
+                void accept(List<@NonNull String> list);
+              }
+              interface Box<T extends @Nullable Object> {}
+              interface StrictBox<T> {}
+              static class Outer<T extends @Nullable Object> {
+                class Inner<U extends @Nullable Object> {}
+              }
+              @NullUnmarked
+              interface Legacy<T extends @Nullable Object> {
+                Box<T> unspecifiedTypeVariable();
+                Box<Box<String>> unspecifiedNestedArgument();
+                Outer<String>.Inner<@NonNull String> unspecifiedEnclosingArgument();
+                Box<String[]> unspecifiedNestedArray();
+                <U extends @Nullable Object> Box<U> unspecifiedMethodTypeVariable();
+                <U extends @Nullable Object> Box<@Nullable U> nullableMethodTypeVariable();
+                Box<Box<@Tag @Nullable T>> nullableNestedArgument();
+                void nonNullArgument(Box<@NonNull T> box);
+                Map<String, @NonNull String> nonNullSecondArgument();
+                String[] unspecifiedArrayElement();
+                @NonNull String[] nonNullArrayElement();
+                Box<? extends String> unspecifiedWildcardBound();
+                Box<? extends @NonNull String> nonNullWildcardBound();
+                void superParam(Box<? super String> box);
+                void superParamNonNull(Box<? super @NonNull String> box);
+                void unspecifiedUnboundedWildcard(Box<?> box);
+                StrictBox<?> unspecifiedUnboundedReturn();
+              }
+              abstract static class LegacyOverride implements Legacy<@Nullable String> {
+                @Override public abstract Box<String> unspecifiedTypeVariable();
+                @Override public abstract Box<Box<@Nullable String>> unspecifiedNestedArgument();
+                @Override public abstract Outer<@Nullable String>.Inner<String> unspecifiedEnclosingArgument();
+                @Override public abstract Box<@Nullable String @Nullable []> unspecifiedNestedArray();
+                @Override public abstract <U> Box<@Nullable U> unspecifiedMethodTypeVariable();
+                @Override
+                // BUG: Diagnostic contains: Method returns Box<U>, but overridden method returns Box<@Nullable U>
+                public abstract <U> Box<U> nullableMethodTypeVariable();
+                @Override
+                // BUG: Diagnostic contains: Method returns Box<Box<String>>, but overridden method returns Box<Box<@Nullable String>>
+                public abstract Box<Box<String>> nullableNestedArgument();
+                @Override
+                // BUG: Diagnostic contains: Parameter has type Box<@Nullable String>, but overridden method has parameter type Box<@NonNull String>
+                public abstract void nonNullArgument(Box<@Nullable String> box);
+                @Override
+                // BUG: Diagnostic contains: Method returns Map<@Nullable String, @Nullable String>, but overridden method returns Map<String, @NonNull String>
+                public abstract Map<@Nullable String, @Nullable String> nonNullSecondArgument();
+                @Override public abstract @Nullable String[] unspecifiedArrayElement();
+                @Override
+                // BUG: Diagnostic contains: Method returns @Nullable String [], but overridden method returns @NonNull String []
+                public abstract @Nullable String[] nonNullArrayElement();
+                @Override public abstract Box<? extends @Nullable String> unspecifiedWildcardBound();
+                @Override
+                // BUG: Diagnostic contains: Method returns Box<? extends @Nullable String>, but overridden method returns Box<? extends @NonNull String>
+                public abstract Box<? extends @Nullable String> nonNullWildcardBound();
+                @Override public abstract void superParam(Box<? super @Nullable String> box);
+                @Override
+                // BUG: Diagnostic contains: Parameter has type Box<? super @Nullable String>, but overridden method has parameter type Box<? super @NonNull String>
+                public abstract void superParamNonNull(Box<? super @Nullable String> box);
+                @Override public abstract void unspecifiedUnboundedWildcard(Box<? extends Object> box);
+                @Override public abstract StrictBox<? extends @Nullable Object> unspecifiedUnboundedReturn();
               }
               static class UnmarkedReturn implements UnmarkedListSupplier {
                 @Override
@@ -2744,6 +2827,356 @@ public class GenericsTests extends NullAwayTestsBase {
                     throw new UnsupportedOperationException();
                   }
                 };
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void overrideDiagnosticsDistinguishInheritedNullnessInMixedScopes() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.Map;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface Box<T extends @Nullable Object> {}
+              static class Outer<T extends @Nullable Object> {
+                class Inner<U extends @Nullable Object> {}
+              }
+              interface Marked<T extends @Nullable Object> {
+                Map<T, String> read();
+                Map<String, String[]> markedArray();
+                <U extends @Nullable Object> Map<T, @NonNull U> projected();
+                void write(Map<T, String> value);
+                Map<String, T[]> array();
+                Map<String, ? extends T> wildcard();
+                Map<T, ? extends String> markedBound();
+                Map<String, ?> bareWildcard();
+                Map<String, ? extends String> explicitBound();
+                Outer<T>.Inner<String> inner();
+                <U extends @Nullable Object> Map<T, Map<U, String>> free();
+              }
+              @NullUnmarked interface UnmarkedMid extends Marked<String> {}
+              abstract static class FromUnmarked implements UnmarkedMid {
+                // BUG: Diagnostic contains: overridden method returns Map<String, @NonNull String>,
+                @Override public abstract Map<@Nullable String, @Nullable String> read();
+                // BUG: Diagnostic contains: overridden method returns Map<String, String []>,
+                @Override public abstract Map<@Nullable String, String[]> markedArray();
+                // BUG: Diagnostic contains: overridden method returns Map<String, @NonNull U>,
+                @Override public abstract <U extends @Nullable Object> Map<String, @Nullable U> projected();
+                // BUG: Diagnostic contains: overridden method has parameter type Map<String, @NonNull String>,
+                @Override public abstract void write(Map<@Nullable String, @Nullable String> value);
+                // BUG: Diagnostic contains: overridden method returns Map<@NonNull String, String @NonNull []>,
+                @Override public abstract Map<@Nullable String, String[]> array();
+                // BUG: Diagnostic contains: overridden method returns Map<@NonNull String, ? extends String>,
+                @Override public abstract Map<@Nullable String, ? extends String> wildcard();
+                // BUG: Diagnostic contains: overridden method returns Map<String, ? extends @NonNull String>,
+                @Override public abstract Map<String, ? extends @Nullable String> markedBound();
+                // BUG: Diagnostic contains: overridden method returns Map<String, ?>,
+                @Override public abstract Map<@Nullable String, ?> bareWildcard();
+                // BUG: Diagnostic contains: overridden method returns Map<String, ? extends String>,
+                @Override public abstract Map<@Nullable String, ? extends String> explicitBound();
+                // BUG: Diagnostic contains: overridden method returns Outer<String>.Inner<@NonNull String>,
+                @Override public abstract Outer<String>.Inner<@Nullable String> inner();
+                // BUG: Diagnostic contains: overridden method returns Map<String, @NonNull Map<U, @NonNull String>>,
+                @Override public abstract <U extends @Nullable Object> Map<String, Map<U, @Nullable String>> free();
+              }
+              @NullUnmarked
+              interface Legacy<T extends @Nullable Object> {
+                Map<String, T> nested();
+              }
+              interface MarkedMid extends Legacy<Box<String>> {}
+              abstract static class FromMarked implements MarkedMid {
+                // BUG: Diagnostic contains: overridden method returns Map<String, Box<@NonNull String>>,
+                @Override public abstract Map<@Nullable String, Box<@Nullable String>> nested();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void overrideWildcardUsesTheScopeOfItsFormalBound() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            @NullMarked
+            class Test {
+              interface Box<T extends @Nullable Object> {}
+              @NullUnmarked interface UnmarkedBox<T extends Box<String>> {}
+              @NullUnmarked interface DependentBox<T extends Box<String>, U extends T> {}
+              @NullUnmarked
+              interface AnnotatedBound<U extends @Nullable Object, T extends @Nullable Box<@Nullable U>> {}
+              interface MarkedDependentBox<T extends Box<String>, U extends T> {}
+              interface MarkedBox<T extends Box<? extends @Nullable String>> {}
+              interface Tag {}
+              @NullUnmarked interface IntersectionBox<T extends Box<String> & Tag> {}
+              @NullUnmarked
+              interface Legacy {
+                void unmarkedParameter(UnmarkedBox<?> value);
+                UnmarkedBox<?> unmarkedReturn();
+                DependentBox<?, ?> dependentReturn();
+                AnnotatedBound<@NonNull String, ?> projectedBound();
+                MarkedDependentBox<?, ?> markedDependentReturn();
+                void nestedParameter(Box<UnmarkedBox<?>> value);
+                void intersectionParameter(IntersectionBox<?> value);
+                void explicitNullableBound(MarkedBox<?> value);
+              }
+              abstract static class Impl implements Legacy {
+                @Override public abstract void unmarkedParameter(
+                    UnmarkedBox<? extends Box<@Nullable String>> value);
+                @Override public abstract UnmarkedBox<? extends Box<@Nullable String>>
+                    unmarkedReturn();
+                @Override public abstract DependentBox<?, ? extends Box<@Nullable String>>
+                    dependentReturn();
+                @Override public abstract AnnotatedBound<@NonNull String, ? extends Box<@Nullable String>>
+                    projectedBound();
+                @Override public abstract MarkedDependentBox<?, ? extends Box<@Nullable String>>
+                    // BUG: Diagnostic contains: mismatched type parameter nullability
+                    markedDependentReturn();
+                @Override public abstract void nestedParameter(
+                    Box<UnmarkedBox<? extends Box<@Nullable String>>> value);
+                @Override public abstract void intersectionParameter(
+                    IntersectionBox<? extends Box<@Nullable String>> value);
+                @Override
+                public abstract void explicitNullableBound(
+                    // BUG: Diagnostic contains: mismatched type parameter nullability
+                    MarkedBox<? extends Box<? extends String>> value);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void nestedOverrideNullnessUsesScopeOfSupertypeArguments() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            @NullMarked
+            class Test {
+              interface Box<T extends @Nullable Object> {}
+              @NullUnmarked
+              interface Legacy<T extends @Nullable Object> {
+                T get();
+                void put(T value);
+                Box<? extends T> view();
+              }
+              interface Marked<T extends @Nullable Object> { T get(); }
+
+              @NullUnmarked interface UnmarkedMid extends Legacy<Box<String>> {}
+              @NullUnmarked interface UnmarkedToMarked extends Marked<Box<String>> {}
+              interface Forward<T extends @Nullable Object> extends Marked<T> {}
+              @NullUnmarked interface UnmarkedToForward extends Forward<Box<String>> {}
+              @NullUnmarked interface UnmarkedGeneric<T extends @Nullable Object>
+                  extends Marked<Box<T>> {}
+              interface MarkedMid extends Legacy<Box<String>> {}
+              @NullUnmarked interface ExplicitMid extends Legacy<Box<@NonNull String>> {}
+
+              abstract static class FromUnmarked implements UnmarkedMid {
+                @Override public abstract Box<@Nullable String> get();
+                @Override public abstract void put(Box<@Nullable String> value);
+                @Override public abstract Box<? extends Box<@Nullable String>> view();
+              }
+              abstract static class FromMarkedMethod implements UnmarkedToMarked {
+                @Override public abstract Box<@Nullable String> get();
+              }
+              abstract static class ThroughMarkedForwarder implements UnmarkedToForward {
+                @Override public abstract Box<@Nullable String> get();
+              }
+              abstract static class ThroughUnmarkedGeneric implements UnmarkedGeneric<@NonNull String> {
+                @Override public abstract Box<@Nullable String> get();
+              }
+              abstract static class FromMarkedClause implements MarkedMid {
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable String> get();
+              }
+              abstract static class FromExplicitArgument implements ExplicitMid {
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable String> get();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void overrideSubstitutionPreservesNullExclusiveTypeVariableUses() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            @NullMarked
+            class Test {
+              interface Box<T extends @Nullable Object> {}
+              interface Root<T extends @Nullable Object> { T throughClause(); }
+              interface Strict<T, U extends T> extends Root<Box<U>> {
+                Box<T> implicitBound();
+                Box<U> dependentBound();
+                void put(Box<T> value);
+              }
+              interface Explicit<T extends @NonNull Object> { Box<T> explicitBound(); }
+              interface Tag {}
+              static class Base {}
+              static class Value extends Base implements Tag {}
+              interface Intersections<
+                  T extends @Nullable Base & Tag, U extends @Nullable Base & @Nullable Tag> {
+                Box<T> nonNullIntersection();
+                Box<U> nullableIntersection();
+              }
+              interface Permissive<T extends @Nullable Object, U extends T> {
+                Box<U> dependentNullableBound();
+                Box<T> nullableBound();
+                Box<@NonNull T> explicitUse();
+              }
+              @NullUnmarked
+              interface Legacy<T, U extends @NonNull Object> {
+                Box<T> unmarkedUse();
+                @NullMarked Box<T> unmarkedBound();
+                @NullMarked Box<U> explicitUnmarkedBound();
+              }
+              @NullUnmarked
+              interface Mid extends Strict<String, String>, Explicit<String>, Permissive<String, String>,
+                  Legacy<String, String>, Intersections<Value, Value> {}
+              abstract static class Impl implements Mid {
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable String> throughClause();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable String> implicitBound();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable String> dependentBound();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract void put(Box<@Nullable String> value);
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable String> explicitBound();
+                @Override public abstract Box<@Nullable String> dependentNullableBound();
+                @Override public abstract Box<@Nullable String> nullableBound();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable String> explicitUse();
+                @Override public abstract Box<@Nullable String> unmarkedUse();
+                @Override public abstract Box<@Nullable String> unmarkedBound();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable String> explicitUnmarkedBound();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<@Nullable Value> nonNullIntersection();
+                @Override public abstract Box<@Nullable Value> nullableIntersection();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void covariantOverrideLosesNullableTypeArgumentThroughNonNullBound() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+            interface Enumerable<T extends @Nullable Object> {
+              Enumerable<@Nullable T> defaultIfEmpty();
+            }
+            interface RawQueryable<T> extends Enumerable<T> {}
+            // The type argument in RawQueryable<T> also violates its bound (#1946).
+            interface Queryable<T extends @Nullable Object> extends RawQueryable<T> {
+              // BUG: Diagnostic contains: Method returns Queryable<@Nullable T>, which is a subtype of Enumerable<@NonNull T>, but the overridden method returns Enumerable<@Nullable T>. The type arguments have mismatched nullability.
+              @Override Queryable<@Nullable T> defaultIfEmpty();
+            }
+            interface ExplicitQueryable<T extends @Nullable Object> extends RawQueryable<@NonNull T> {
+              // BUG: Diagnostic contains: Method returns ExplicitQueryable<@Nullable T>, which is a subtype of Enumerable<@NonNull T>, but the overridden method returns Enumerable<@Nullable T>
+              @Override ExplicitQueryable<@Nullable T> defaultIfEmpty();
+            }
+            interface DirectQueryable<T extends @Nullable Object> extends Enumerable<T> {
+              @Override DirectQueryable<@Nullable T> defaultIfEmpty();
+            }
+            interface SameReturnClass extends Enumerable<String> {
+              // BUG: Diagnostic contains: Method returns Enumerable<String>, but overridden method returns Enumerable<@Nullable String>, which has mismatched type parameter nullability
+              @Override Enumerable<String> defaultIfEmpty();
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void covariantOverrideUsesScopeOfReturnSupertypeArguments() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            @NullMarked
+            class Test {
+              interface Box<T extends @Nullable Object> {}
+              interface Tag {}
+              @NullUnmarked interface UnmarkedChild extends Box<String> {}
+              @NullUnmarked interface ExplicitChild extends Box<@NonNull String> {}
+              interface MarkedChild extends Box<String> {}
+              interface NestedChild extends Box<Box<@Nullable String>> {}
+
+              @NullUnmarked
+              interface Legacy {
+                Box<@Nullable String> fromUnmarkedClause();
+                Box<@Nullable String> fromExplicitClause();
+                Box<@Nullable String> fromMarkedClause();
+                Box<? extends Box<@Nullable String>> fromNestedUnmarkedClause();
+              }
+              interface Marked {
+                Box<@Nullable String> fromUnmarkedClauseWithMarkedMethod();
+                Box<Box<String>> nestedArgument();
+                <T extends Box<String>> Box<@Nullable String> fromMarkedBound();
+                <T extends Box<String> & Tag> Box<@Nullable String> fromMarkedIntersection();
+                <T extends Box<@Nullable String> & Tag> Box<String> fromExplicitIntersection();
+                <T extends UnmarkedChild & Tag> Box<@Nullable String> throughUnmarkedClause();
+              }
+
+              abstract static class Impl implements Legacy, Marked {
+                @Override public abstract UnmarkedChild fromUnmarkedClause();
+                @Override public abstract UnmarkedChild fromUnmarkedClauseWithMarkedMethod();
+                @Override public abstract Box<? extends UnmarkedChild> fromNestedUnmarkedClause();
+                // BUG: Diagnostic contains: Method returns ExplicitChild, which is a subtype of Box<@NonNull String>, but the overridden method returns Box<@Nullable String>
+                @Override public abstract ExplicitChild fromExplicitClause();
+                // BUG: Diagnostic contains: Method returns MarkedChild, which is a subtype of Box<@NonNull String>, but the overridden method returns Box<@Nullable String>
+                @Override public abstract MarkedChild fromMarkedClause();
+                // BUG: Diagnostic contains: Method returns NestedChild, which is a subtype of Box<@NonNull Box<@Nullable String>>, but the overridden method returns Box<@NonNull Box<@NonNull String>>
+                @Override public abstract NestedChild nestedArgument();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract <T extends Box<String>> T fromMarkedBound();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract <T extends Box<String> & Tag> T fromMarkedIntersection();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract <T extends Box<@Nullable String> & Tag> T fromExplicitIntersection();
+                @Override public abstract <T extends UnmarkedChild & Tag> T throughUnmarkedClause();
               }
             }
             """)

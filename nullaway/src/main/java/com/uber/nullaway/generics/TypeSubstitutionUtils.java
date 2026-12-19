@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.DeclaredType;
 import org.jspecify.annotations.Nullable;
@@ -36,7 +37,7 @@ public class TypeSubstitutionUtils {
    * {@code TypeMetadataBuilder.cloneTypeWithMetadata} cannot be used here: on JDK 17 it throws an
    * {@code AssertionError}, and on JDK 21 and later it can return a plain class type.
    */
-  private static Type.IntersectionClassType rebuildIntersection(
+  static Type.IntersectionClassType rebuildIntersection(
       Type.IntersectionClassType original, List<Type> components) {
     return new Type.IntersectionClassType(
         components, (Symbol.ClassSymbol) original.tsym, original.allInterfaces);
@@ -67,6 +68,30 @@ public class TypeSubstitutionUtils {
    */
   public static @Nullable Type asSuper(
       Types types, Type subtype, Symbol.ClassSymbol superTypeSymbol, Config config) {
+    return asSuper(types, subtype, superTypeSymbol, config, null);
+  }
+
+  /**
+   * Returns the subtype as the requested supertype, preserving nullness annotations on type
+   * arguments from the inheritance path. For a type variable, the path starts at its upper bound.
+   *
+   * @param types the javac type utilities used to resolve the supertype
+   * @param subtype the starting type whose type arguments are substituted along the path
+   * @param superTypeSymbol the class or interface symbol that identifies the end of the path
+   * @param config the NullAway configuration used to interpret nullness annotations during
+   *     substitution
+   * @param prepareSupertype a function applied to each supertype clause on the inheritance path. It
+   *     receives the declaring class or interface and the declared supertype, then returns the type
+   *     to substitute into. Pass {@code null} to use each declared supertype directly.
+   * @return the supertype with annotations from the substituted type arguments, or {@code null} if
+   *     javac cannot resolve the supertype
+   */
+  static @Nullable Type asSuper(
+      Types types,
+      Type subtype,
+      Symbol.ClassSymbol superTypeSymbol,
+      Config config,
+      @Nullable BiFunction<Symbol.ClassSymbol, Type, Type> prepareSupertype) {
     Type asSuper = types.asSuper(subtype, superTypeSymbol);
     if (asSuper == null) {
       return null;
@@ -77,7 +102,7 @@ public class TypeSubstitutionUtils {
     }
     Type annotatedSupertype =
         inheritingType instanceof DeclaredType declaredType
-            ? getAnnotatedSupertype(declaredType, superTypeSymbol, types, config)
+            ? getAnnotatedSupertype(declaredType, superTypeSymbol, types, config, prepareSupertype)
             : null;
     if (annotatedSupertype == null) {
       return asSuper;
@@ -97,13 +122,39 @@ public class TypeSubstitutionUtils {
    * @return the type of {@code sym} as a member of {@code t}
    */
   public static Type memberType(Types types, Type t, Symbol sym, Config config) {
+    return memberType(types, t, sym, sym.type, config, null);
+  }
+
+  /**
+   * Returns the type of {@code sym} as a member of {@code t}.
+   *
+   * @param types the javac type utilities used to compute the member type and resolve supertypes
+   * @param t the type in which to view the member. For a type variable or capture, the member is
+   *     viewed in the capture of its upper bound.
+   * @param sym the member symbol, which identifies the class or interface that declares it
+   * @param declarationType the member's type in its declaring class or interface, with the nullness
+   *     annotations to carry through substitution
+   * @param config the NullAway configuration used to interpret nullness annotations during
+   *     substitution
+   * @param prepareSupertype a function applied to each supertype clause on the inheritance path. It
+   *     receives the declaring class or interface and the declared supertype, then returns the type
+   *     to substitute into. Pass {@code null} to use each declared supertype directly.
+   * @return the substituted member type with nullness annotations from {@code declarationType} and
+   *     the type arguments used to resolve the member
+   */
+  static Type memberType(
+      Types types,
+      Type t,
+      Symbol sym,
+      Type declarationType,
+      Config config,
+      @Nullable BiFunction<Symbol.ClassSymbol, Type, Type> prepareSupertype) {
     // javac's memberType needs a class type: a type variable or capture is replaced by its upper
     // bound, captured as javac does for a member access, so a wildcard in the bound such as
     // B extends Box<? extends T> gives the member the capture of that wildcard
     Type site = t instanceof DeclaredType ? t : types.capture(types.skipTypeVars(t, true));
-    Type origType = sym.type;
     Type memberType = types.memberType(site, sym);
-    Type annotationSource = origType;
+    Type annotationSource = declarationType;
     if (site instanceof Type.ClassType classType
         && !classType.isRaw()
         && sym.owner instanceof Symbol.ClassSymbol owner
@@ -111,7 +162,8 @@ public class TypeSubstitutionUtils {
       // annotatedOwner is the type of the class containing sym (a supertype of t), capturing any
       // annotations in extends and implements clauses on the inheritance path from subtype t, or
       // from its upper bound if t is a type variable
-      Type annotatedOwner = getAnnotatedSupertype(classType, owner, types, config);
+      Type annotatedOwner =
+          getAnnotatedSupertype(classType, owner, types, config, prepareSupertype);
       if (annotatedOwner instanceof Type.ClassType annotatedOwnerClassType
           && !annotatedOwnerClassType.isRaw()) {
         Type asMemberOfAnnotatedOwner = types.memberType(annotatedOwnerClassType, sym);
@@ -119,7 +171,7 @@ public class TypeSubstitutionUtils {
         // if its return type is declared as @NonNull T
         annotationSource =
             restoreExplicitNullabilityAnnotations(
-                origType, asMemberOfAnnotatedOwner, types, config);
+                declarationType, asMemberOfAnnotatedOwner, types, config);
       }
     }
     // Here, annotationSource is the type of the member in the superclass with all proper
@@ -143,7 +195,14 @@ public class TypeSubstitutionUtils {
    */
   public static Type restoreExplicitNullabilityAnnotations(
       Type origType, Type newType, Types types, Config config) {
-    return new RestoreNullnessAnnotationsVisitor(types, config).visit(newType, origType);
+    return new RestoreNullnessAnnotationsVisitor(types, config, null).visit(newType, origType);
+  }
+
+  /** Restores nested nullness from a formal bound while preserving the contextual root. */
+  static Type restoreBoundNullness(
+      Type declarationBound, Type contextualBound, Types types, Config config) {
+    return new RestoreNullnessAnnotationsVisitor(types, config, contextualBound)
+        .visit(contextualBound, declarationBound);
   }
 
   /**
@@ -157,27 +216,6 @@ public class TypeSubstitutionUtils {
     // as wrappers whose upper-bound accessors delegate to the original capture. Returning such a
     // wrapper would allow later javac operations to mutate compiler-owned state through our copy.
     return TYPE_METADATA_BUILDER.createDetachedCapturedType(type, wildcard, type.getUpperBound());
-  }
-
-  /**
-   * Returns a copy of an unbounded wildcard with a new implicit upper bound.
-   *
-   * <p>The copy stores {@code upperBound} on a copy of the formal type variable to which the
-   * wildcard is passed, which javac records in {@link Type.WildcardType#bound}. Both the wildcard
-   * and that type variable are copied, so the wildcard remains unbounded and shared javac types are
-   * not mutated.
-   *
-   * @param wildcard the unbounded wildcard to copy
-   * @param upperBound the new implicit upper bound
-   * @return the copied wildcard
-   */
-  public static Type.WildcardType replaceUnboundedWildcardUpperBound(
-      Type.WildcardType wildcard, Type upperBound) {
-    Verify.verify(wildcard.kind == BoundKind.UNBOUND, "wildcard must be unbounded");
-    Type.TypeVar formalTypeVariable =
-        Verify.verifyNotNull(
-            wildcard.bound, "unbounded wildcard has no corresponding formal type variable");
-    return replaceUnboundedWildcardUpperBound(wildcard, formalTypeVariable, upperBound);
   }
 
   /**
@@ -217,6 +255,32 @@ public class TypeSubstitutionUtils {
         TYPE_METADATA_BUILDER.createWildcardType(wildcard, wildcard.type);
     updatedWildcard.bound = updatedFormalTypeVariable;
     return updatedWildcard;
+  }
+
+  /**
+   * Replaces an implicit upper bound whose top-level nullness is specified by a library model and
+   * removes the unspecified nullness marker from the bare wildcard.
+   */
+  public static Type.WildcardType replaceImplicitWildcardUpperBoundFromModel(
+      Type.WildcardType wildcard, Type.TypeVar typeVariable, Type upperBound) {
+    return replaceImplicitWildcardUpperBound(
+        removeUnspecifiedWildcardBound(wildcard), typeVariable, upperBound);
+  }
+
+  /** Removes the unspecified nullness marker from the wildcard's annotations. */
+  private static Type.WildcardType removeUnspecifiedWildcardBound(Type.WildcardType wildcard) {
+    boolean unspecified = UnspecifiedNullness.isUnspecified(wildcard);
+    if (!unspecified) { // mutant: equivalent RemoveConditionalMutator_EQUAL_ELSE -- Redundant copy.
+      return wildcard;
+    }
+    List<Attribute.TypeCompound> annotations =
+        List.from(
+            wildcard.getAnnotationMirrors().stream()
+                .filter(annotation -> !UnspecifiedNullness.isMarker(annotation.type))
+                .toList());
+    return (Type.WildcardType)
+        TYPE_METADATA_BUILDER.cloneTypeWithMetadata(
+            wildcard, TYPE_METADATA_BUILDER.create(annotations));
   }
 
   /**
@@ -408,15 +472,16 @@ public class TypeSubstitutionUtils {
   }
 
   /**
-   * A visitor that restores explicit nullability annotations on types nested within another type to
-   * the corresponding positions in the visited type. If no annotations need to be restored, returns
-   * the visited type object itself.
+   * A visitor that restores nullness annotations on types nested within another type to the
+   * corresponding positions in the visited type. If no annotations need to be restored, returns the
+   * visited type object itself.
    */
   @SuppressWarnings("ReferenceEquality")
   private static class RestoreNullnessAnnotationsVisitor extends Types.MapVisitor<Type> {
 
     private final Types types;
     private final Config config;
+    private final @Nullable Type contextualBoundRoot;
 
     /** Formal target/source pairs, scoped to this restoration operation and allocated lazily. */
     private @Nullable IdentityHashMap<Type.TypeVar, IdentityHashMap<Type.TypeVar, BoundPair>>
@@ -588,9 +653,11 @@ public class TypeSubstitutionUtils {
       return completed.resultType;
     }
 
-    RestoreNullnessAnnotationsVisitor(Types types, Config config) {
+    RestoreNullnessAnnotationsVisitor(
+        Types types, Config config, @Nullable Type contextualBoundRoot) {
       this.types = types;
       this.config = config;
+      this.contextualBoundRoot = contextualBoundRoot;
     }
 
     @Override
@@ -695,6 +762,14 @@ public class TypeSubstitutionUtils {
     public Type visitWildcardType(Type.WildcardType wt, Type other) {
       if (!(other instanceof Type.WildcardType wildcardType)) {
         return restoreWildcardUpperBoundAnnotation(wt, wt.bound, other);
+      }
+      // A bare wildcard from unmarked code carries the UNSPECIFIED marker on the wildcard itself.
+      // If substitution gives wt an explicit extends bound, copy the marker onto that bound,
+      // where the containment check looks for it. Otherwise, copy it onto the wildcard itself.
+      if (UnspecifiedNullness.isUnspecified(wildcardType)) {
+        return wt.kind == BoundKind.EXTENDS
+            ? restoreWildcardUpperBoundAnnotation(wt, wt.bound, wildcardType)
+            : updateDirectNullabilityAnnotationsForType(wt, wildcardType);
       }
       // Unbounded and super wildcards have an implicit upper bound on the formal type variable.
       if (wt.kind != BoundKind.EXTENDS
@@ -891,13 +966,23 @@ public class TypeSubstitutionUtils {
      * Updates the nullability annotations on a type {@code t} based on the nullability annotations
      * on a type {@code other}. When {@code other} is an intersection, copies the nullness
      * annotation of the first explicit component that carries one and whose nullability matches the
-     * intersection's. If no such component exists, returns {@code t} unchanged.
+     * intersection's. For contextual bounds, preserves the root and existing qualifiers on
+     * components drawn from concrete types. A type-variable use still applies its operator to the
+     * substituted argument.
      *
      * @param t the type to update
      * @param other the type to update from
      * @return the updated type, or {@code t} if no updates were made
      */
     private Type updateDirectNullabilityAnnotationsForType(Type t, Type other) {
+      if (contextualBoundRoot == t
+          || (contextualBoundRoot != null
+              && !(other instanceof Type.TypeVar)
+              && (GenericsUtils.isAnnotatedAsNullable(t, config)
+                  || GenericsUtils.isAnnotatedAsNonNull(t, config)
+                  || UnspecifiedNullness.isUnspecified(t)))) {
+        return t;
+      }
       if (other instanceof Type.IntersectionClassType source) {
         for (Type component : GenericsUtils.nullabilityMatchingComponents(source, config)) {
           Type updated = updateDirectNullabilityAnnotationsForType(t, component);
@@ -914,7 +999,8 @@ public class TypeSubstitutionUtils {
         }
         String qualifiedName = annot.type.tsym.getQualifiedName().toString();
         if (Nullness.isNullableAnnotation(qualifiedName, config)
-            || Nullness.isNonNullAnnotation(qualifiedName, config)) {
+            || Nullness.isNonNullAnnotation(qualifiedName, config)
+            || UnspecifiedNullness.isMarker(annot.type)) {
           return typeWithAnnot(t, annot);
         }
       }

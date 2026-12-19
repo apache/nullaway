@@ -8,6 +8,7 @@ import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
+import com.uber.nullaway.Config;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -17,28 +18,32 @@ import org.jspecify.annotations.Nullable;
  * <p>This code is a modified and extended version of code in {@link
  * com.google.errorprone.util.Signatures}
  */
-final class GenericTypePrettyPrintingVisitor
-    extends Types.DefaultTypeVisitor<String, @Nullable Void> {
+final class GenericTypePrettyPrintingVisitor extends Types.DefaultTypeVisitor<String, Boolean> {
 
   private final VisitorState state;
+  private final @Nullable Config nonNullAnnotationConfig;
 
-  GenericTypePrettyPrintingVisitor(VisitorState state) {
+  /**
+   * With a configuration, prints non-null annotations and non-null defaults on nested types. The
+   * visitor argument is true at type arguments, array elements, and wildcard bounds.
+   */
+  GenericTypePrettyPrintingVisitor(VisitorState state, @Nullable Config nonNullAnnotationConfig) {
     this.state = state;
+    this.nonNullAnnotationConfig = nonNullAnnotationConfig;
   }
 
   @Override
-  public String visitWildcardType(Type.WildcardType t, @Nullable Void unused) {
-    // NOTE: we have not tested this code yet as we do not yet support wildcard types
+  public String visitWildcardType(Type.WildcardType t, Boolean unused) {
     StringBuilder sb = new StringBuilder();
     sb.append(t.kind);
     if (t.kind != BoundKind.UNBOUND) {
-      sb.append(t.type.accept(this, null));
+      sb.append(t.type.accept(this, true));
     }
     return sb.toString();
   }
 
   @Override
-  public String visitClassType(Type.ClassType t, @Nullable Void s) {
+  public String visitClassType(Type.ClassType t, Boolean nested) {
     if (t.isIntersection()) {
       return prettyIntersectionType((Type.IntersectionClassType) t);
     }
@@ -50,74 +55,82 @@ final class GenericTypePrettyPrintingVisitor
     StringBuilder sb = new StringBuilder();
     Type enclosingType = t.getEnclosingType();
     if (!ASTHelpers.isSameType(enclosingType, Type.noType, state)) {
-      sb.append(enclosingType.accept(this, null)).append('.');
+      sb.append(enclosingType.accept(this, false)).append('.');
     }
-    appendNullableAnnotationIfPresent(t, sb);
+    appendNullnessAnnotation(t, sb, nested);
     sb.append(t.tsym.getSimpleName());
     if (t.getTypeArguments().nonEmpty()) {
       sb.append('<');
       sb.append(
-          t.getTypeArguments().stream().map(a -> a.accept(this, null)).collect(joining(", ")));
+          t.getTypeArguments().stream().map(a -> a.accept(this, true)).collect(joining(", ")));
       sb.append(">");
     }
     return sb.toString();
   }
 
   /**
-   * Appends {@code "@Nullable "} to {@code sb} if {@code t} has a type-use {@code @Nullable}
-   * annotation. We ignore all other type use annotations, including {@code @NonNull} as it is the
-   * default
+   * Prints the nullness of a component. Only nested class and array types have an implicit non-null
+   * default here. A bare type variable can still admit null through its type argument.
    */
-  private void appendNullableAnnotationIfPresent(Type t, StringBuilder sb) {
+  private void appendNullnessAnnotation(Type t, StringBuilder sb, boolean useNonNullDefault) {
+    if (nonNullAnnotationConfig != null) {
+      if (GenericsUtils.isAnnotatedAsNullable(t, nonNullAnnotationConfig)) {
+        sb.append("@Nullable ");
+      } else if (GenericsUtils.isAnnotatedAsNonNull(t, nonNullAnnotationConfig)
+          || (useNonNullDefault && !UnspecifiedNullness.isUnspecified(t))) {
+        sb.append("@NonNull ");
+      }
+      return;
+    }
     for (Attribute.TypeCompound compound : t.getAnnotationMirrors()) {
-      String annotName = compound.type.accept(this, null);
+      String annotName = compound.type.accept(this, false);
       if ("Nullable".equals(annotName)) {
         sb.append("@Nullable ");
-        break;
+        return;
       }
     }
   }
 
   @Override
-  public String visitTypeVar(Type.TypeVar t, @Nullable Void unused) {
+  public String visitTypeVar(Type.TypeVar t, Boolean unused) {
     StringBuilder sb = new StringBuilder();
-    appendNullableAnnotationIfPresent(t, sb);
+    appendNullnessAnnotation(t, sb, false);
     sb.append(t.tsym.getSimpleName());
     return sb.toString();
   }
 
   private String prettyIntersectionType(Type.IntersectionClassType t) {
     return t.getBounds().stream()
-        .map(type -> ((Type) type).accept(this, null))
+        .map(type -> ((Type) type).accept(this, false))
         .collect(joining(" & "));
   }
 
   @Override
-  public String visitCapturedType(Type.CapturedType t, @Nullable Void s) {
+  public String visitCapturedType(Type.CapturedType t, Boolean unused) {
     StringBuilder sb = new StringBuilder();
-    appendNullableAnnotationIfPresent(t, sb);
+    appendNullnessAnnotation(t, sb, false);
     sb.append("capture of ");
-    sb.append(t.wildcard.accept(this, null));
+    sb.append(t.wildcard.accept(this, false));
     return sb.toString();
   }
 
   @Override
-  public String visitArrayType(Type.ArrayType t, @Nullable Void unused) {
+  public String visitArrayType(Type.ArrayType t, Boolean nested) {
     StringBuilder sb = new StringBuilder();
-    sb.append(t.elemtype.accept(this, null)).append(' ');
-    appendNullableAnnotationIfPresent(t, sb);
+    sb.append(t.elemtype.accept(this, true)).append(' ');
+    appendNullnessAnnotation(t, sb, nested);
     return sb.append("[]").toString();
   }
 
   @Override
-  public String visitErrorType(Type.ErrorType t, @Nullable Void unused) {
+  public String visitErrorType(Type.ErrorType t, Boolean unused) {
     // this arises for our synthetic @Nullable and @NonNull annotations; we just return the simple
     // name
     return t.tsym.getSimpleName().toString();
   }
 
   @Override
-  public String visitType(Type t, @Nullable Void s) {
+  public String visitType(Type t, Boolean unused) {
     return t.toString();
   }
 }
