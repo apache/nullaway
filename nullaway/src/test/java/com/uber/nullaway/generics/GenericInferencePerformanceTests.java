@@ -1,6 +1,7 @@
 package com.uber.nullaway.generics;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
 
@@ -142,7 +143,10 @@ public class GenericInferencePerformanceTests {
     }
   }
 
-  /** Counts supplier resolution when the same standalone PolyNull call is queried twice. */
+  /**
+   * Queries a standalone PolyNull call twice and counts inference runs through {@link
+   * Handler#onMethodReferenceReturnNullnessHint}.
+   */
   @BugPattern(summary = "Checks reuse of standalone PolyNull inference", severity = SUGGESTION)
   public static final class PolyNullInferenceWorkChecker extends BugChecker
       implements BugChecker.MethodTreeMatcher {
@@ -153,7 +157,7 @@ public class GenericInferencePerformanceTests {
         return NO_MATCH;
       }
       NullAway analysis = new NullAway(state.errorProneOptions().getFlags());
-      AtomicInteger supplierResolutions = new AtomicInteger();
+      AtomicInteger inferenceRuns = new AtomicInteger();
       Handler handler =
           new Handler() {
             @Override
@@ -169,7 +173,7 @@ public class GenericInferencePerformanceTests {
                 Type.MethodType functionalInterfaceMethodType,
                 boolean isUnbound,
                 VisitorState state) {
-              supplierResolutions.incrementAndGet();
+              inferenceRuns.incrementAndGet();
               return NullnessHint.UNKNOWN;
             }
           };
@@ -178,13 +182,16 @@ public class GenericInferencePerformanceTests {
       MethodInvocationTree call = (MethodInvocationTree) returnTree.getExpression();
       TreePath callPath = TreePath.getPath(state.getPath(), call);
       VisitorState callState = state.withPath(callPath);
-      for (int query = 0; query < 2; query++) {
-        assertThat(
+      for (int query = 1; query <= 2; query++) {
+        assertWithMessage("return nullness of orElseGet, query %s", query)
+            .that(
                 checks.getGenericReturnNullnessAtInvocation(
                     ASTHelpers.getSymbol(call), call, callPath, callState, false))
             .isEqualTo(Nullness.NONNULL);
       }
-      assertThat(supplierResolutions.get()).isEqualTo(1);
+      assertWithMessage("inference runs for two queries of optional.orElseGet(Test::fallback)")
+          .that(inferenceRuns.get())
+          .isEqualTo(1);
       return NO_MATCH;
     }
   }
