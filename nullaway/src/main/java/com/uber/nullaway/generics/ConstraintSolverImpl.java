@@ -1,6 +1,7 @@
 package com.uber.nullaway.generics;
 
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
+import static com.uber.nullaway.generics.TypeMetadataBuilder.TYPE_METADATA_BUILDER;
 
 import com.google.common.base.Verify;
 import com.google.errorprone.VisitorState;
@@ -12,12 +13,15 @@ import com.sun.tools.javac.code.Type.CapturedType;
 import com.sun.tools.javac.code.Type.ClassType;
 import com.sun.tools.javac.code.Type.TypeVar;
 import com.sun.tools.javac.code.Type.WildcardType;
+import com.sun.tools.javac.code.TypeTag;
 import com.sun.tools.javac.code.Types;
+import com.uber.nullaway.CodeAnnotationInfo;
 import com.uber.nullaway.Config;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.Nullness;
 import com.uber.nullaway.handlers.Handler;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
@@ -26,34 +30,49 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.NullType;
+import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
 import org.jspecify.annotations.Nullable;
 
 /**
- * An implementation of {@link ConstraintSolver} that uses a work-list algorithm to propagate
- * top-level nullability constraints over a graph of type variables and their sub-/supertype
- * relationships. Full annotated bounds supply nested nullness for supported substitutions.
+ * Propagates root nullness over variable edges, overlays structured annotation evidence onto
+ * javac's inferred Java types, and independently checks candidates against their bounds. Incomplete
+ * or inconsistent candidates remain available for compatibility diagnostics.
  */
 public final class ConstraintSolverImpl implements ConstraintSolver {
   private final Config config;
   private final Handler handler;
   private final VisitorState state;
   private @Nullable UnsatisfiableConstraintsException deferredFailure;
-  private final FullTypeBounds fullTypeBounds;
 
   /**
-   * Maps fresh symbols to their inference variables in registration order, which also determines
-   * result order. Other symbols are treated as fixed.
+   * Maps the symbol of each fresh type variable created by {@link #registerInferenceVariables(Tree,
+   * List, Map, Set, Map)} to the inference variable it represents. Only type variables with these
+   * symbols are treated as inference variables; all other type variables are fixed.
    */
   private final Map<Element, InferenceVariable> inferenceVariables = new LinkedHashMap<>();
+
+  /** Fresh type variable corresponding to each inference variable. */
+  private final Map<InferenceVariable, Type.TypeVar> freshTypeVariableForInferenceVariable =
+      new LinkedHashMap<>();
+
+  /** Authoritative Java shapes supplied by attribution, never inferred from nullness bounds. */
+  private final Map<InferenceVariable, Type> javacInstantiations = new LinkedHashMap<>();
+
+  /** Effective upper-bound nullability after receiver/class substitution. */
+  private final Map<InferenceVariable, Boolean> nullableAllowedForInferenceVariable =
+      new LinkedHashMap<>();
+
+  /** Variables whose declaration upper bounds are authoritative nullness contracts. */
+  private final Set<InferenceVariable> nullnessMarkedDeclarationBounds = new LinkedHashSet<>();
 
   public ConstraintSolverImpl(Config config, VisitorState state, NullAway analysis) {
     this.config = config;
     this.handler = analysis.getHandler();
     this.state = state;
-    this.fullTypeBounds = new FullTypeBounds(config, state, inferenceVariables);
   }
 
   /* ───────────────────── internal enums & data ───────────────────── */
@@ -66,12 +85,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
   /** Per-variable state (nullability, sub-/supertype edges). */
   private static final class VarState {
-    /**
-     * Indicates whether the type variable has a @Nullable upper bound, and thus can be @Nullable
-     * itself. Not strictly necessary for constraint solving, but allows us to give a more useful
-     * diagnostic if we get a contradiction due to the @NonNull upper bound, which could be helpful
-     * in the future.
-     */
+    /** Whether the effective declaration/model upper bound permits nullable instantiations. */
     final boolean nullableAllowed;
 
     NullnessState nullness = NullnessState.UNKNOWN;
@@ -81,6 +95,28 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
     /** Important to use a LinkedHashSet here for determinism in error messages. */
     final Set<InferenceVariable> subtypes = new LinkedHashSet<>();
+
+    /** Structural relationships survive explicit occurrence-level root nullness overrides. */
+    final Set<InferenceVariable> structuralSupertypes = new LinkedHashSet<>();
+
+    final Set<InferenceVariable> structuralSubtypes = new LinkedHashSet<>();
+
+    /**
+     * Structured evidence {@code S} with a constraint {@code S <: var}, including arrays, non-raw
+     * classes, and symbolic fixed type variables. Non-generic subclasses are kept because alignment
+     * to a generic supertype can expose nested nullability.
+     */
+    final Map<String, Type> lowerBoundTypes = new LinkedHashMap<>();
+
+    /** Fixed type-variable lower uses retained as declaration-diagnostic provenance. */
+    final Map<String, Type> fixedTypeVariableLowerBounds = new LinkedHashMap<>();
+
+    /**
+     * Structured types {@code S} with a constraint {@code var <: S}, in the order the constraints
+     * were added. A type appearing in both this map and {@link #lowerBoundTypes} arises from an
+     * equality constraint, e.g., between invariant type arguments.
+     */
+    final Map<String, Type> upperBoundTypes = new LinkedHashMap<>();
 
     VarState(boolean nullableAllowed) {
       this.nullableAllowed = nullableAllowed;
@@ -93,11 +129,56 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
    */
   private final Map<InferenceVariable, VarState> vars = new LinkedHashMap<>();
 
+  /** Incremented whenever a variable, structured bound, or variable edge is added. */
+  private int structuredConstraintVersion = 0;
+
+  /** Bound snapshots are reused until constraint generation changes the graph. */
+  private final Map<InferenceVariable, StructuredBounds> structuredBoundsCache =
+      new LinkedHashMap<>();
+
+  private int structuredBoundsCacheVersion = -1;
+
+  /** Successful comparison resolutions are shared within a solve, never across scalar updates. */
+  private final Map<InferenceVariable, Type> invariantEvidence = new LinkedHashMap<>();
+
+  /** Owned-symbol occurrences depend on registration, not on the constraint graph. */
+  private final IdentityHashMap<Type, Set<TypeVar>> referencedOccurrencesCache =
+      new IdentityHashMap<>();
+
+  /** Reuses substitutions when successive validation passes supply the same replacements. */
+  private final IdentityHashMap<Type, EvidenceSubstitution> evidenceSubstitutions =
+      new IdentityHashMap<>();
+
+  /** The exact relevant replacements and their annotation-preserving substituted source. */
+  private record EvidenceSubstitution(Map<Element, Type> replacements, Type result) {}
+
+  /** Declaration-bound fingerprints are computed once per solve. */
+  private final IdentityHashMap<Type, Map<String, Type>> declaredBoundsCache =
+      new IdentityHashMap<>();
+
+  /** Variables currently being structurally resolved for invariant comparison. */
+  private final Set<InferenceVariable> invariantResolutionInProgress = new LinkedHashSet<>();
+
+  /** Diagnostic annotation sources selected independently of structured candidate construction. */
+  private final Map<InferenceVariable, Type> declarationBoundFallbacks = new LinkedHashMap<>();
+
+  /** Active directed type pairs, separated by comparison mode and compared by identity. */
+  private final Map<String, IdentityHashMap<Type, Set<Type>>> activeBoundComparisons =
+      new LinkedHashMap<>();
+
+  /** Stable per-run IDs for symbols appearing in structural fingerprints. */
+  private final IdentityHashMap<Symbol, Integer> fingerprintSymbolIds = new IdentityHashMap<>();
+
   /* ───────────────────── public API ───────────────────── */
 
+  /** Registers stable fresh symbols and receiver-substituted contracts for this inference site. */
   @Override
   public Map<Element, Type.TypeVar> registerInferenceVariables(
-      Tree site, List<? extends Element> typeVariables, Map<Element, Type> javacInstantiations) {
+      Tree site,
+      List<? extends Element> typeVariables,
+      Map<? extends Element, ? extends Type> instantiatedUpperBounds,
+      Set<? extends Element> variablesWithNullnessMarkedBounds,
+      Map<? extends Element, ? extends Type> javacInstantiations) {
     // First create all the fresh type variables, since the upper bound of one type variable can
     // refer to others, e.g., <T extends Comparable<T>> or <T, U extends T>.
     Map<Element, Type.TypeVar> fresh = new LinkedHashMap<>();
@@ -109,38 +190,118 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     // Rebind references in upper bounds as well: following a bound such as V extends Box<T>
     // must lead to this site's fresh T, not back to the fixed declaration variable.
     Types types = state.getTypes();
+    Set<Element> receiverInstantiatedBounds = new LinkedHashSet<>();
     for (Map.Entry<Element, Type.TypeVar> entry : fresh.entrySet()) {
       Type.TypeVar declared = (Type.TypeVar) ((Symbol) entry.getKey()).type;
+      Type instantiatedUpperBound = instantiatedUpperBounds.get(entry.getKey());
+      Type upperBound =
+          instantiatedUpperBound != null ? instantiatedUpperBound : declared.getUpperBound();
+      Symbol.TypeVariableSymbol declaredSymbol = (Symbol.TypeVariableSymbol) entry.getKey();
+      boolean ownerIsUnannotated =
+          CodeAnnotationInfo.instance(state.context)
+              .isSymbolUnannotated(declaredSymbol.owner, config, handler);
+      if (instantiatedUpperBound != null
+          && !ownerIsUnannotated
+          && hasSuppliedBoundChange(instantiatedUpperBound, declared.getUpperBound())) {
+        receiverInstantiatedBounds.add(entry.getKey());
+      }
+
       entry
           .getValue()
           .setUpperBound(
-              TypeSubstitutionUtils.substituteTypeVariables(
-                  declared.getUpperBound(), fresh, types, config));
+              TypeSubstitutionUtils.substituteTypeVariables(upperBound, fresh, types, config));
     }
     for (Map.Entry<Element, Type.TypeVar> entry : fresh.entrySet()) {
-      InferenceVariable variable = new InferenceVariable(entry.getKey(), site);
-      inferenceVariables.put(entry.getValue().tsym, variable);
-    }
+      Type.TypeVar freshVar = entry.getValue();
+      boolean modeledNullable = hasNullableUpperBoundOverride(entry.getKey());
+      InferenceVariable inferenceVariable = new InferenceVariable(entry.getKey(), site);
 
-    fullTypeBounds.register(site, fresh, javacInstantiations);
+      inferenceVariables.put(freshVar.tsym, inferenceVariable);
+      freshTypeVariableForInferenceVariable.put(inferenceVariable, freshVar);
+      if (variablesWithNullnessMarkedBounds.contains(entry.getKey())) {
+        nullnessMarkedDeclarationBounds.add(inferenceVariable);
+      }
+      Type effectiveBound = freshVar.getUpperBound();
+      boolean inferredDependency =
+          effectiveBound instanceof TypeVar
+              && !GenericsUtils.isAnnotatedAsNullable(effectiveBound, config)
+              && !GenericsUtils.isAnnotatedAsNonNull(effectiveBound, config)
+              && fresh.values().stream()
+                  .anyMatch(variable -> variable.tsym.equals(effectiveBound.tsym));
+      if (variablesWithNullnessMarkedBounds.contains(entry.getKey())
+          && receiverInstantiatedBounds.contains(entry.getKey())
+          && !inferredDependency) {
+        nullableAllowedForInferenceVariable.put(
+            inferenceVariable, modeledNullable || upperBoundAllowsNullable(effectiveBound));
+      }
+    }
+    referencedOccurrencesCache.clear();
+    recordJavacInstantiations(site, fresh.keySet(), javacInstantiations);
+    for (Element variable : fresh.keySet()) {
+      getState(new InferenceVariable(variable, site));
+    }
     return fresh;
+  }
+
+  /**
+   * Detects authoritative supplied-bound changes, including annotations that javac's nominal
+   * isSameType comparison ignores. Detached peer variables can also carry restored root contracts
+   * under unchanged symbols. Neither nested nullable positions nor unknown shapes establish root
+   * permissiveness; the same root-bound reader used for validation decides that comparison.
+   */
+  private boolean hasSuppliedBoundChange(Type supplied, Type declared) {
+    return !state.getTypes().isSameType(supplied, declared)
+        || !structuredTypeKey(supplied).equals(structuredTypeKey(declared))
+        || upperBoundAllowsNullable(supplied) != upperBoundAllowsNullable(declared);
+  }
+
+  /** Reduces one relation using ordinary structural and qualifier-leaf dispatch. */
+  private void constrainSubtype(Type subtype, Type supertype, boolean localVariableType) {
+    subtype.accept(
+        new AddSubtypeConstraintsVisitor(localVariableType, (sub, sup, local) -> false), supertype);
+  }
+
+  /** Records the attributed Java shapes supplied for this inference site. */
+  private void recordJavacInstantiations(
+      Tree site, Set<Element> variables, Map<? extends Element, ? extends Type> instantiations) {
+    for (Element variable : variables) {
+      Type shape = instantiations.get(variable);
+      if (shape != null) {
+        javacInstantiations.put(new InferenceVariable(variable, site), shape);
+      }
+    }
+  }
+
+  /** Returns factual root nullness without interpreting an attributed type's annotations. */
+  @Override
+  public @Nullable Nullness knownNullness(InferenceVariable variable) {
+    VarState value = vars.get(variable);
+    return value == null
+        ? null
+        : switch (value.nullness) {
+          case NONNULL -> Nullness.NONNULL;
+          case NULLABLE -> Nullness.NULLABLE;
+          case UNKNOWN -> null;
+        };
   }
 
   @Override
   public boolean containsInferenceVariable(Type type) {
-    TypeVarWithSymbolCollector collector =
-        new TypeVarWithSymbolCollector(inferenceVariables::containsKey);
-    type.accept(collector, null);
-    return !collector.getMatches().isEmpty();
+    return !referencedInferenceOccurrences(type).isEmpty();
   }
 
   @Override
-  public void addSubtypeConstraint(Type subtype, Type supertype, boolean localVariableType) {
+  public void addSubtypeConstraint(
+      Type subtype,
+      Type supertype,
+      boolean localVariableType,
+      QualifierConstraintHandler qualifierHandler) {
     if (deferredFailure != null) {
       return;
     }
     try {
-      subtype.accept(new AddSubtypeConstraintsVisitor(localVariableType), supertype);
+      subtype.accept(
+          new AddSubtypeConstraintsVisitor(localVariableType, qualifierHandler), supertype);
     } catch (UnsatisfiableConstraintsException e) {
       // Let constraint generation finish registering method references that share this result.
       deferredFailure = e;
@@ -155,6 +316,9 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   class AddSubtypeConstraintsVisitor extends Types.DefaultTypeVisitor<@Nullable Void, Type> {
     private boolean localVariableType;
 
+    /** Qualifier interception belongs to this reduction, never to mutable solver-wide state. */
+    private final QualifierConstraintHandler qualifierHandler;
+
     /**
      * Wildcard containment checks currently in progress, keyed by the formal wildcard. Used to stop
      * recursion through self-referential bounds.
@@ -162,8 +326,10 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     private final IdentityHashMap<WildcardType, Set<Type>> activeWildcardContainments =
         new IdentityHashMap<>();
 
-    AddSubtypeConstraintsVisitor(boolean localVariableType) {
+    AddSubtypeConstraintsVisitor(
+        boolean localVariableType, QualifierConstraintHandler qualifierHandler) {
       this.localVariableType = localVariableType;
+      this.qualifierHandler = qualifierHandler;
     }
 
     @Override
@@ -173,11 +339,17 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
         constrainSubtypeToWildcard(subtype, supertypeWildcard);
         return null;
       }
-      fullTypeBounds.addConstraint(subtype, supertype);
+      if (qualifierHandler.handle(subtype, supertype, localVariableType)) {
+        return null;
+      }
       // handle flow into a type variable. The check for !(subtype instanceof TypeVar) is a
       // small optimization, as that case should be handled in visitTypeVar.
-      if (!localVariableType && (supertype instanceof TypeVar) && !(subtype instanceof TypeVar)) {
-        directlyConstrainTypePair(subtype, supertype);
+      if (supertype instanceof TypeVar && !(subtype instanceof TypeVar)) {
+        if (localVariableType) {
+          constrainTypePairStructure(subtype, supertype);
+        } else {
+          directlyConstrainTypePair(subtype, supertype);
+        }
       }
       return null;
     }
@@ -191,9 +363,14 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
         if (subtypeAsSuper == null || subtypeAsSuper.isRaw() || supertype.isRaw()) {
           return visitType(subtype, supertype);
         }
-        // recursing, so set localVariableType to false
+        boolean previousLocal = localVariableType;
         localVariableType = false;
-        constrainTypeArguments(subtypeAsSuper, supertype);
+        try {
+          constrainTypeArguments(subtypeAsSuper, supertype);
+        } finally {
+          localVariableType = previousLocal;
+        }
+        return null;
       }
       // if supertype is not a ClassType, we still call visitType to handle the case where
       // supertype is a TypeVar or a wildcard
@@ -203,12 +380,15 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     @Override
     public @Nullable Void visitArrayType(Type.ArrayType subtype, Type supertype) {
       if (supertype instanceof Type.ArrayType superArrayType) {
-        // recursing, so set localVariableType to false
+        boolean previousLocal = localVariableType;
         localVariableType = false;
-        Type subtypeComponentType = subtype.elemtype;
-        Type superComponentType = superArrayType.elemtype;
-        // arrays have covariant subtyping; so only constrain in one direction
-        subtypeComponentType.accept(this, superComponentType);
+        try {
+          // Array components are covariant and are not local-variable roots.
+          subtype.elemtype.accept(this, superArrayType.elemtype);
+        } finally {
+          localVariableType = previousLocal;
+        }
+        return null;
       }
       // if supertype is not an ArrayType, we still call visitType to handle the case where
       // supertype is a TypeVar or a wildcard
@@ -217,14 +397,42 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
     @Override
     public @Nullable Void visitTypeVar(TypeVar subtype, Type supertype) {
-      if (!localVariableType) {
+      if (config.handleWildcardGenerics() && supertype instanceof WildcardType) {
+        return visitType(subtype, supertype);
+      }
+      if (qualifierHandler.handle(subtype, supertype, localVariableType)) {
+        return null;
+      }
+      if (localVariableType) {
+        constrainTypePairStructure(subtype, supertype);
+      } else {
         directlyConstrainTypePair(subtype, supertype);
       }
-      return visitType(subtype, supertype);
+      if (inferenceVariableForStructure(subtype) == null
+          && !(subtype instanceof CapturedType)
+          && isStructuredType(supertype)
+          && beginBoundComparison("fixed-constraints", subtype, supertype)) {
+        try {
+          // Inspect a fixed variable's contract without using it as a replacement shape.
+          subtype.getUpperBound().accept(this, supertype);
+        } finally {
+          endBoundComparison("fixed-constraints", subtype, supertype);
+        }
+      }
+      return null;
     }
 
     @Override
     public @Nullable Void visitCapturedType(CapturedType subtype, Type supertype) {
+      if (config.handleWildcardGenerics()) {
+        if (supertype instanceof WildcardType) {
+          return visitType(subtype, supertype);
+        }
+        if (subtype.wildcard != null) {
+          constrainWildcardToSupertype(subtype.wildcard, supertype);
+          return null;
+        }
+      }
       return visitTypeVar(subtype, supertype);
     }
 
@@ -375,35 +583,18 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     }
   }
 
-  /** Combines full substitutions and top-level-only results after nullability propagation. */
+  /** Incorporates bounds before scalar propagation, then checks every candidate independently. */
   @Override
-  public Map<InferenceVariable, InferredType> solve() throws UnsatisfiableConstraintsException {
-    Map<InferenceVariable, Nullness> topLevelNullness = solveTopLevelNullability();
-    Map<InferenceVariable, Type> substitutions = fullTypeBounds.solve(topLevelNullness);
-    Map<InferenceVariable, InferredType> result = new LinkedHashMap<>();
-    for (InferenceVariable variable : inferenceVariables.values()) {
-      Type substitution = substitutions.get(variable);
-      if (substitution != null) {
-        result.put(variable, new FullInferredType(substitution));
-      } else {
-        Nullness nullness = topLevelNullness.get(variable);
-        if (nullness != null) {
-          result.put(variable, new TopLevelOnly(nullness));
-        }
-      }
-    }
-    return Collections.unmodifiableMap(result);
-  }
-
-  /**
-   * Propagates top-level nullness along variable edges, throwing if nullable and non-null
-   * requirements conflict.
-   */
-  private Map<InferenceVariable, Nullness> solveTopLevelNullability()
-      throws UnsatisfiableConstraintsException {
+  public Solution solve() throws UnsatisfiableConstraintsException {
     if (deferredFailure != null) {
       throw deferredFailure;
     }
+    structuredBoundsCache.clear();
+    declaredBoundsCache.clear();
+    invariantEvidence.clear();
+    evidenceSubstitutions.clear();
+    prepareStructuredConstraints();
+
     /* ---------- work-list propagation of nullability ---------- */
     Deque<InferenceVariable> work = new ArrayDeque<>();
     vars.forEach(
@@ -441,26 +632,2162 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
       }
     }
 
-    /* ---------- build final solution map ---------- */
-    Map<InferenceVariable, Nullness> result = new LinkedHashMap<>();
-    vars.forEach(
-        (inferenceVar, st) -> {
-          // Note: if the nullness state is UNKNOWN, we infer NONNULL arbitrarily
-          // TODO does this matter?  should we use NULLABLE instead?
-          result.put(
-              inferenceVar,
-              st.nullness == NullnessState.NULLABLE ? Nullness.NULLABLE : Nullness.NONNULL);
-        });
-    return result;
+    // Validation must not depend on whether candidate construction can unfold a cycle or merge
+    // the lower bounds into a single annotation source.
+    declarationBoundFallbacks.clear();
+    invariantEvidence.clear();
+
+    Map<InferenceVariable, Type> validatedFallbacks = new LinkedHashMap<>();
+    for (InferenceVariable inferenceVar : vars.keySet()) {
+      Type fallback = validateDeclarationBounds(inferenceVar);
+      if (fallback != null) {
+        validatedFallbacks.put(inferenceVar, fallback);
+      }
+    }
+    // Publish only after validating every variable, so diagnostic fallbacks cannot hide lower
+    // evidence during validation of a dependent variable.
+    declarationBoundFallbacks.putAll(validatedFallbacks);
+    invariantEvidence.clear();
+
+    /* ---------- build and validate the final solution ---------- */
+    Map<InferenceVariable, Type> result = new LinkedHashMap<>();
+    Map<InferenceVariable, Type> inferredTypes = new LinkedHashMap<>();
+    Set<InferenceVariable> incomplete = new LinkedHashSet<>();
+    Set<InferenceVariable> inconsistent = new LinkedHashSet<>();
+    for (InferenceVariable inferenceVar : vars.keySet()) {
+      result.put(
+          inferenceVar,
+          inferredType(inferenceVar, inferredTypes, new LinkedHashSet<>(), incomplete));
+      if (declarationBoundFallbacks.containsKey(inferenceVar)) {
+        inconsistent.add(inferenceVar);
+      }
+    }
+    validateSolution(result, incomplete, inconsistent);
+    propagateSolutionStatus(incomplete, inconsistent);
+    collectLowerConflicts(result, incomplete, inconsistent);
+    propagateSolutionStatus(incomplete, inconsistent);
+
+    return new Solution(result, incomplete, inconsistent);
   }
 
   /**
-   * Adds the top-level nullability constraints implied by {@code s <: t}.
+   * Computes the nullness-annotated type inferred for {@code inferenceVar}, after nullability
+   * propagation has reached a fixed point.
    *
-   * <p>Only a registered inference variable with no explicit nullness annotation takes a
-   * constraint; see {@link #inferenceVariableForUse(Type)}. For other types, including enclosing
-   * type parameters and explicitly annotated type-variable uses, no constraint is introduced, and
-   * the normal type compatibility checks report any incompatibility.
+   * <p>With an attributed Java shape, each resolved lower-bound source (or upper-bound source when
+   * there are no lowers, with declaration bounds preceding contextual bounds) is overlaid onto that
+   * shape before merging annotations. This permits distinct nominal lower types to share javac's
+   * chosen supertype without inventing a Java shape. Covariant array components merge nullness;
+   * invariant conflicts retain diagnostic evidence and are rejected by independent validation.
+   * Without a shape, the legacy annotation source remains available, but the variable is
+   * incomplete. Unconstrained fixed caller variables stay symbolic.
+   *
+   * @param inferenceVar the inference variable
+   * @param memo already computed inferred types
+   * @param inProgress variables whose inferred types are currently being computed, to guard against
+   *     cycles, e.g., from a constraint {@code List<T> <: T}
+   * @param incomplete variables whose structure cannot be confirmed
+   * @return the inferred type or diagnostic annotation source
+   */
+  private Type inferredType(
+      InferenceVariable inferenceVar,
+      Map<InferenceVariable, Type> memo,
+      Set<InferenceVariable> inProgress,
+      Set<InferenceVariable> incomplete) {
+    return castToNonNull(resolveTypeEvidence(inferenceVar, memo, inProgress, incomplete, false));
+  }
+
+  /**
+   * Resolves evidence at javac's shape for both candidates and invariant comparisons. Comparisons
+   * cannot use a recursive seed, an unconstrained root default, or an incomplete overlay as proof.
+   * Comparison evidence is memoized only after all sources have resolved successfully.
+   */
+  private @Nullable Type resolveTypeEvidence(
+      InferenceVariable inferenceVar,
+      Map<InferenceVariable, Type> memo,
+      Set<InferenceVariable> inProgress,
+      Set<InferenceVariable> incomplete,
+      boolean comparisonEvidence) {
+    Type memoized = memo.get(inferenceVar);
+    if (memoized != null) {
+      return memoized;
+    }
+    VarState st = castToNonNull(vars.get(inferenceVar));
+    Type declaredTypeVariable = (Type) inferenceVar.typeVariable().asType();
+    Type shape = javacInstantiations.get(inferenceVar);
+    if (shape == null || !hasSupportedJavaStructure(shape, new IdentityHashMap<>())) {
+      incomplete.add(inferenceVar);
+      if (comparisonEvidence) {
+        return null;
+      }
+    }
+    Type scalarSource =
+        shape == null
+            ? TypeSubstitutionUtils.typeWithAnnot(
+                declaredTypeVariable,
+                st.nullness == NullnessState.NULLABLE
+                    ? GenericsChecks.getSyntheticNullableAnnotType(state)
+                    : GenericsChecks.getSyntheticNonNullAnnotType(state))
+            : comparisonEvidence && st.nullness == NullnessState.UNKNOWN
+                ? shape
+                : inferredRoot(shape, st);
+    if (shape == null && hasStructuredDependencyCycle(inferenceVar)) {
+      incomplete.add(inferenceVar);
+      return scalarSource;
+    }
+    if (!inProgress.add(inferenceVar)) {
+      // Attributed shapes can break structural recursion. The seed is not a validated result: every
+      // substituted bound is still checked against the final solution below.
+      return comparisonEvidence ? null : scalarSource;
+    }
+    try {
+      StructuredBounds bounds = structuredBounds(inferenceVar);
+      List<Type> sources;
+      Type declarationFallback = declarationBoundFallbacks.get(inferenceVar);
+      if (comparisonEvidence && declarationFallback != null) {
+        return null;
+      }
+      if (declarationFallback != null) {
+        sources = List.of(declarationFallback);
+      } else if (shape == null) {
+        Type legacySource = structuredBound(inferenceVar);
+        sources = legacySource == null ? List.of() : List.of(legacySource);
+      } else if (bounds.lower().isEmpty()) {
+        // Preserve the declaration contract as the diagnostic source when a contextual upper
+        // conflicts with it. Every upper still participates in independent solution validation.
+        sources = new ArrayList<>(bounds.declaredUpper());
+        for (Type upper : bounds.upper()) {
+          addIfNotIdentical(sources, upper);
+        }
+      } else {
+        sources = bounds.lower();
+      }
+      List<Type> resolvedSources = new ArrayList<>();
+      for (Type source : sources) {
+        Type resolved =
+            resolveEvidenceSource(source, memo, inProgress, incomplete, comparisonEvidence);
+        if (resolved == null) {
+          return null;
+        }
+        resolvedSources.add(resolved);
+      }
+      if (declarationFallback == null && bounds.lower().isEmpty()) {
+        // A broad upper bound supplies no nested positions in a more specific Java shape.
+        // Select compatible upper evidence before overlay so Object cannot invent nested
+        // non-null defaults that conflict with a contextual bound. Validate all bounds below.
+        Type mostSpecificUpper = validatedUpperBoundFallback(resolvedSources);
+        if (mostSpecificUpper != null) {
+          resolvedSources = List.of(mostSpecificUpper);
+        }
+      }
+
+      if (comparisonEvidence && resolvedSources.isEmpty() && st.nullness == NullnessState.UNKNOWN) {
+        return null;
+      }
+      // Joining plain T with @NonNull T must retain T, regardless of source order.
+      boolean hasSymbolicLower =
+          shape instanceof TypeVar
+              && !(shape instanceof CapturedType)
+              && st.nullness == NullnessState.UNKNOWN
+              && !bounds.lower().isEmpty()
+              && resolvedSources.stream()
+                  .anyMatch(
+                      source ->
+                          source instanceof TypeVar
+                              && !(source instanceof CapturedType)
+                              && source.tsym.equals(shape.tsym)
+                              && !GenericsUtils.isAnnotatedAsNullable(source, config)
+                              && !GenericsUtils.isAnnotatedAsNonNull(source, config));
+      Type candidate = null;
+      for (Type resolved : resolvedSources) {
+        Type evidence =
+            comparisonEvidence && st.nullness == NullnessState.UNKNOWN
+                ? markNestedTypesNonNull(resolved)
+                : inferredRoot(resolved, st);
+        Type overlaid;
+        if (shape == null) {
+          overlaid = evidence;
+        } else if (shape instanceof TypeVar
+            && st.nullness == NullnessState.UNKNOWN
+            && (hasSymbolicLower
+                || !(resolved instanceof TypeVar)
+                || !GenericsUtils.isAnnotatedAsNonNull(resolved, config))) {
+          // Nullable roots propagate through scalar constraints; UNKNOWN retains only non-null
+          // uses.
+          overlaid = shape;
+        } else {
+          overlaid =
+              TypeSubstitutionUtils.updateTypeWithInferredNullability(
+                  markNestedTypesNonNull(shape),
+                  declaredTypeVariable,
+                  Map.of(inferenceVar.typeVariable(), evidence),
+                  state,
+                  config);
+        }
+        if (candidate == null) {
+          candidate = overlaid;
+        } else {
+          Type merged =
+              mergeOverlaidSlot(
+                  new LowerSlot(candidate, overlaid, candidate, LowerVariance.COVARIANT, false));
+          if (merged == null) {
+            // A failed merge is not a conflict proof. Independent validation and per-position
+            // lower checks still visit every source, including later siblings.
+            incomplete.add(inferenceVar);
+            if (comparisonEvidence) {
+              return null;
+            }
+          } else {
+            candidate = merged;
+          }
+        }
+      }
+      Type result =
+          candidate == null
+              ? scalarSource
+              : comparisonEvidence && st.nullness == NullnessState.UNKNOWN
+                  ? candidate
+                  : inferredRoot(candidate, st);
+      if (shape != null && !canOverlayBound(result, shape)) {
+        // Annotation copying must not accept a flattened intersection or another changed shape.
+        incomplete.add(inferenceVar);
+        if (comparisonEvidence) {
+          return null;
+        }
+      }
+      if (comparisonEvidence) {
+        for (Type source : resolvedSources) {
+          BoundRelation relation =
+              bounds.lower().isEmpty()
+                  ? nullabilitySubtype(result, source, false)
+                  : nullabilitySubtype(source, result, false);
+          if (relation != BoundRelation.SATISFIED) {
+            return null;
+          }
+        }
+        // An overlay onto a broad supplied shape can satisfy all lowers while violating an
+        // invariant upper/equality constraint. Such a candidate is not comparison evidence: using
+        // it could manufacture a declaration violation in a dependent variable.
+        for (Type upper : bounds.upper()) {
+          Type resolvedUpper = resolveEvidenceSource(upper, memo, inProgress, incomplete, true);
+          if (resolvedUpper == null
+              || nullabilitySubtype(result, resolvedUpper, false) != BoundRelation.SATISFIED) {
+            return null;
+          }
+        }
+      }
+      memo.put(inferenceVar, result);
+      return result;
+    } finally {
+      inProgress.remove(inferenceVar);
+    }
+  }
+
+  /**
+   * Resolves one bound with the caller's recursion guard, without defaulting unknown dependencies.
+   * Substitution preserves type metadata and reuses the source when it contains no replaced
+   * symbols.
+   */
+  private @Nullable Type resolveEvidenceSource(
+      Type source,
+      Map<InferenceVariable, Type> memo,
+      Set<InferenceVariable> inProgress,
+      Set<InferenceVariable> incomplete,
+      boolean comparisonEvidence) {
+    Map<Element, Type> replacements = new LinkedHashMap<>();
+    for (Element symbol : referencedInferenceSymbols(List.of(source))) {
+      Type replacement =
+          resolveTypeEvidence(
+              castToNonNull(inferenceVariables.get(symbol)),
+              memo,
+              inProgress,
+              incomplete,
+              comparisonEvidence);
+      if (replacement == null) {
+        return null;
+      }
+      replacements.put(symbol, replacement);
+    }
+    return substituteEvidence(source, replacements);
+  }
+
+  /** Marks invariant lower disagreements after candidate construction, independently of overlay. */
+  private void collectLowerConflicts(
+      Map<InferenceVariable, Type> result,
+      Set<InferenceVariable> incomplete,
+      Set<InferenceVariable> inconsistent) {
+    Map<Element, Type> replacements = new LinkedHashMap<>();
+    inferenceVariables.forEach(
+        (symbol, variable) -> {
+          if (!incomplete.contains(variable) && !inconsistent.contains(variable)) {
+            replacements.put(symbol, castToNonNull(result.get(variable)));
+          }
+        });
+    for (InferenceVariable variable : vars.keySet()) {
+      Type shape = javacInstantiations.get(variable);
+      if (shape != null) {
+        StructuredBounds bounds = structuredBounds(variable);
+        validateLowerAnnotationsAtShape(
+            variable, substituteBounds(bounds.lower(), replacements), shape, inconsistent);
+      }
+    }
+  }
+
+  /**
+   * Checks lower consistency with independent representatives at each position, not all lower
+   * pairs. Opaque roots and subtrees supply no proof, but cannot hide concrete evidence in later
+   * lowers. This check never confirms a shape or supplies annotations for candidate construction.
+   */
+  private void validateLowerAnnotationsAtShape(
+      InferenceVariable variable,
+      List<Type> lowers,
+      Type shape,
+      Set<InferenceVariable> inconsistent) {
+    if (lowers.size() == 2) {
+      validateLowerAnnotationsAtShape(variable, lowers.get(0), lowers.get(1), shape, inconsistent);
+    } else {
+      validateLowerAnnotationsAtShape(
+          variable, lowers, shape, LowerVariance.COVARIANT, false, inconsistent);
+    }
+  }
+
+  /** Retains the pair entry point and avoids allocating per-position groups for just two lowers. */
+  private void validateLowerAnnotationsAtShape(
+      InferenceVariable variable,
+      Type first,
+      Type second,
+      Type shape,
+      Set<InferenceVariable> inconsistent) {
+    validateLowerAnnotationsAtShape(
+        variable, List.of(first, second), shape, LowerVariance.COVARIANT, false, inconsistent);
+  }
+
+  /**
+   * Visits corresponding children once per lower. Invariant positions compare known root facts and
+   * nominal constructors separately before descending; a representative with an unknown child is
+   * therefore useful at its other children. Variant roots impose no equality requirement.
+   */
+  private void validateLowerAnnotationsAtShape(
+      InferenceVariable variable,
+      List<Type> lowers,
+      Type shape,
+      LowerVariance variance,
+      boolean compareRoot,
+      Set<InferenceVariable> inconsistent) {
+    if (lowers.size() == 2) {
+      if (compatibleLowerSlotAtShape(
+              new LowerSlot(lowers.get(0), lowers.get(1), shape, variance, compareRoot))
+          == BoundRelation.VIOLATED) {
+        inconsistent.add(variable);
+      }
+      return;
+    }
+    if (lowers.size() < 2 || !beginBoundComparison("lower-at-shape", lowers.get(0), shape)) {
+      return;
+    }
+    List<Type> originalLowers = lowers;
+    try {
+      if (variance == LowerVariance.INVARIANT && !(shape instanceof WildcardType)) {
+        lowers = invariantLowerEvidence(variable, lowers, compareRoot, inconsistent);
+        if (lowers.size() < 2) {
+          return;
+        }
+        // Constructor representatives check nominal agreement only. Keep javac's child shapes:
+        // copying the first lower's Pair<?, ?> or Outer<?> would erase later nested evidence.
+      }
+      List<LowerSlot> positions = List.of();
+      List<List<Type>> evidence = new ArrayList<>();
+      for (Type lower : lowers) {
+        List<LowerSlot> children = lowerShapeSlots(lower, lower, shape, variance);
+        if (children == null || children.isEmpty()) {
+          continue;
+        }
+        if (positions.isEmpty()) {
+          positions = children;
+          for (int index = 0; index < children.size(); index++) {
+            evidence.add(new ArrayList<>());
+          }
+        }
+        for (int index = 0; index < children.size(); index++) {
+          evidence.get(index).add(children.get(index).first());
+        }
+      }
+      for (int index = 0; index < positions.size(); index++) {
+        LowerSlot position = positions.get(index);
+        validateLowerAnnotationsAtShape(
+            variable,
+            evidence.get(index),
+            position.shape(),
+            position.variance(),
+            position.compareRoot(),
+            inconsistent);
+      }
+    } finally {
+      endBoundComparison("lower-at-shape", originalLowers.get(0), shape);
+    }
+  }
+
+  /**
+   * Collects usable invariant structure while independently checking roots and constructors. An
+   * unresolved variable can still supply a known root; a raw class cannot supply child positions.
+   */
+  private List<Type> invariantLowerEvidence(
+      InferenceVariable variable,
+      List<Type> lowers,
+      boolean compareRoot,
+      Set<InferenceVariable> inconsistent) {
+    List<Type> evidence = new ArrayList<>();
+    BoundNullness root = BoundNullness.UNKNOWN;
+    Type representative = null;
+    for (Type lower : lowers) {
+      if (GenericsUtils.asWildcard(lower) != null) {
+        continue;
+      }
+      if (compareRoot) {
+        BoundNullness next = boundNullness(lower);
+        if (next != BoundNullness.UNKNOWN) {
+          if (root != BoundNullness.UNKNOWN && root != next) {
+            inconsistent.add(variable);
+          }
+          root = next;
+        }
+      }
+      Type resolved = lower instanceof TypeVar ? resolveInvariantOccurrence(lower) : lower;
+      if (resolved == null
+          || resolved instanceof TypeVar
+          || (resolved instanceof ClassType clazz && clazz.isRaw())) {
+        continue;
+      }
+      if (representative == null) {
+        representative = resolved;
+      } else if (!sameLowerConstructor(representative, resolved)) {
+        inconsistent.add(variable);
+        continue;
+      }
+      evidence.add(resolved);
+    }
+    return evidence;
+  }
+
+  /** Compares only this node's Java constructor; child annotations are checked independently. */
+  private boolean sameLowerConstructor(Type first, Type second) {
+    if (first instanceof Type.IntersectionClassType
+        || second instanceof Type.IntersectionClassType) {
+      if (!(first instanceof Type.IntersectionClassType firstIntersection)
+          || !(second instanceof Type.IntersectionClassType secondIntersection)
+          || firstIntersection.allInterfaces != secondIntersection.allInterfaces) {
+        return false;
+      }
+      List<Type> firstComponents = firstIntersection.getComponents();
+      List<Type> secondComponents = secondIntersection.getComponents();
+      if (firstComponents.size() != secondComponents.size()) {
+        return false;
+      }
+      for (int index = 0; index < firstComponents.size(); index++) {
+        if (!firstComponents.get(index).tsym.equals(secondComponents.get(index).tsym)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (first instanceof Type.ArrayType && second instanceof Type.ArrayType) {
+      return true;
+    }
+    if (first instanceof ClassType firstClass && second instanceof ClassType secondClass) {
+      return firstClass.tsym.equals(secondClass.tsym)
+          && firstClass.getTypeArguments().size() == secondClass.getTypeArguments().size();
+    }
+    return state.getTypes().isSameType(first, second);
+  }
+
+  /** Applies solved root nullness without imposing a default on symbolic fixed variables. */
+  private Type inferredRoot(Type source, VarState st) {
+    Type annotated = markNestedTypesNonNull(source);
+    if (source instanceof TypeVar
+        && inferenceVariableForStructure(source) == null
+        && st.nullness == NullnessState.UNKNOWN) {
+      return annotated;
+    }
+    Type qualifier =
+        st.nullness == NullnessState.NULLABLE
+            ? GenericsChecks.getSyntheticNullableAnnotType(state)
+            : GenericsChecks.getSyntheticNonNullAnnotType(state);
+    return TypeSubstitutionUtils.typeWithInferredRoot(annotated, qualifier, config);
+  }
+
+  /**
+   * Checks whether a supplied Java shape contains only resolved structure. Fixed type variables are
+   * symbolic leaves: their upper bounds are contracts, not replacement shapes. Raw types, captures,
+   * errors, fresh inference variables, and recursive structural objects are unsupported.
+   */
+  private boolean hasSupportedJavaStructure(Type type, IdentityHashMap<Type, Boolean> visiting) {
+    if (type.isErroneous() || type instanceof CapturedType || visiting.put(type, true) != null) {
+      return false;
+    }
+    try {
+      if (type instanceof TypeVar) {
+        return inferenceVariableForStructure(type) == null;
+      }
+      if (type instanceof Type.ArrayType array) {
+        return hasSupportedJavaStructure(array.elemtype, visiting);
+      }
+      if (type instanceof WildcardType wildcard) {
+        if (!config.handleWildcardGenerics()) {
+          return false;
+        }
+        Type bound =
+            wildcard.kind == BoundKind.UNBOUND
+                ? GenericsUtils.wildcardUpperBound(wildcard, state, config, handler)
+                : wildcard.type;
+        return bound != null && hasSupportedJavaStructure(bound, visiting);
+      }
+      if (type instanceof ClassType classType) {
+        if (classType.isRaw()) {
+          return false;
+        }
+        if (classType instanceof Type.IntersectionClassType intersection) {
+          for (TypeMirror bound : intersection.getBounds()) {
+            if (!hasSupportedJavaStructure((Type) bound, visiting)) {
+              return false;
+            }
+          }
+        }
+        for (Type argument : classType.getTypeArguments()) {
+          if (!hasSupportedJavaStructure(argument, visiting)) {
+            return false;
+          }
+        }
+        return hasSupportedJavaStructure(classType.getEnclosingType(), visiting);
+      }
+      return type.isPrimitive() || type.hasTag(TypeTag.NONE);
+    } finally {
+      visiting.remove(type);
+    }
+  }
+
+  /**
+   * Validates every structured lower, upper, and declaration bound after substitution. Pairwise
+   * validation remains independent of candidate construction, so a failed merge or unknown sibling
+   * cannot hide a concrete conflict. Root occurrence checks stay with ordinary compatibility
+   * checks.
+   */
+  private void validateSolution(
+      Map<InferenceVariable, Type> result,
+      Set<InferenceVariable> incomplete,
+      Set<InferenceVariable> inconsistent) {
+    Map<Element, Type> substitutions = new LinkedHashMap<>();
+    inferenceVariables.forEach(
+        (symbol, variable) -> substitutions.put(symbol, castToNonNull(result.get(variable))));
+    for (InferenceVariable variable : result.keySet()) {
+      StructuredBounds bounds = structuredBounds(variable);
+      Type candidate = result.get(variable);
+      List<Type> lowerBounds = substituteBounds(bounds.lower(), substitutions);
+      List<Type> upperBounds = substituteBounds(bounds.upper(), substitutions);
+      for (Type lower : lowerBounds) {
+        recordBoundRelation(
+            variable, nullabilitySubtype(lower, candidate, false), incomplete, inconsistent);
+        for (Type upper : upperBounds) {
+          recordBoundRelation(
+              variable, nullabilitySubtype(lower, upper, false), incomplete, inconsistent);
+        }
+      }
+      for (Type upper : upperBounds) {
+        recordBoundRelation(
+            variable, nullabilitySubtype(candidate, upper, false), incomplete, inconsistent);
+      }
+      for (Type upper : substituteBounds(bounds.declaredUpper(), substitutions)) {
+        recordBoundRelation(
+            variable, nullabilitySubtype(candidate, upper, false), incomplete, inconsistent);
+      }
+      for (InferenceVariable supertype : castToNonNull(vars.get(variable)).structuralSupertypes) {
+        recordBoundRelation(
+            variable,
+            nullabilitySubtype(candidate, castToNonNull(result.get(supertype)), false),
+            incomplete,
+            inconsistent);
+      }
+    }
+  }
+
+  /** Substitutes solved fresh variables while preserving explicit occurrence annotations. */
+  private List<Type> substituteBounds(List<Type> bounds, Map<Element, Type> substitutions) {
+    List<Type> result = new ArrayList<>();
+    for (Type bound : bounds) {
+      result.add(substituteEvidence(bound, substitutions));
+    }
+    return result;
+  }
+
+  /** Records uncertified relations without discarding annotation evidence used for diagnostics. */
+  private static void recordBoundRelation(
+      InferenceVariable variable,
+      BoundRelation relation,
+      Set<InferenceVariable> incomplete,
+      Set<InferenceVariable> inconsistent) {
+    if (relation == BoundRelation.UNKNOWN) {
+      incomplete.add(variable);
+    } else if (relation == BoundRelation.VIOLATED) {
+      inconsistent.add(variable);
+    }
+  }
+
+  /**
+   * Propagates incomplete or inconsistent status through structural dependencies to a fixed point.
+   */
+  private void propagateSolutionStatus(
+      Set<InferenceVariable> incomplete, Set<InferenceVariable> inconsistent) {
+    boolean changed;
+    do {
+      changed = false;
+      for (Map.Entry<InferenceVariable, VarState> entry : vars.entrySet()) {
+        Set<InferenceVariable> dependencies =
+            new LinkedHashSet<>(directStructuredDependencies(entry.getKey()));
+        dependencies.addAll(entry.getValue().structuralSubtypes);
+        dependencies.addAll(entry.getValue().structuralSupertypes);
+        for (InferenceVariable dependency : dependencies) {
+          if (incomplete.contains(dependency)) {
+            changed |= incomplete.add(entry.getKey());
+          }
+          if (inconsistent.contains(dependency)) {
+            changed |= inconsistent.add(entry.getKey());
+          }
+        }
+      }
+    } while (changed);
+  }
+
+  /**
+   * Returns whether structured evidence reachable from {@code start} contains a dependency cycle.
+   * Without authoritative Java shapes, cyclic components cannot supply a validated unfolding.
+   * Independent bound validation still visits concrete positions within cyclic declarations.
+   */
+  private boolean hasStructuredDependencyCycle(InferenceVariable start) {
+    return hasStructuredDependencyCycle(start, new LinkedHashSet<>(), new LinkedHashSet<>());
+  }
+
+  /** Performs depth-first cycle detection over direct structured-bound dependencies. */
+  private boolean hasStructuredDependencyCycle(
+      InferenceVariable current,
+      Set<InferenceVariable> visiting,
+      Set<InferenceVariable> completed) {
+    if (completed.contains(current)) {
+      return false;
+    }
+    if (!visiting.add(current)) {
+      return true;
+    }
+    for (InferenceVariable dependency : directStructuredDependencies(current)) {
+      if (hasStructuredDependencyCycle(dependency, visiting, completed)) {
+        return true;
+      }
+    }
+    visiting.remove(current);
+    completed.add(current);
+    return false;
+  }
+
+  /** Collects the direct structural dependencies from the current bounds. */
+  private Set<InferenceVariable> directStructuredDependencies(InferenceVariable inferenceVar) {
+    Set<InferenceVariable> dependencies = new LinkedHashSet<>();
+    List<Type> evidence = new ArrayList<>();
+    VarState st = vars.get(inferenceVar);
+    if (st != null) {
+      evidence.addAll(st.lowerBoundTypes.values());
+      evidence.addAll(st.upperBoundTypes.values());
+    }
+    Type.TypeVar freshTypeVariable = freshTypeVariableForInferenceVariable.get(inferenceVar);
+    if (freshTypeVariable != null && nullnessMarkedDeclarationBounds.contains(inferenceVar)) {
+      evidence.add(freshTypeVariable.getUpperBound());
+    }
+    for (Element symbol : referencedInferenceSymbols(evidence)) {
+      dependencies.add(castToNonNull(inferenceVariables.get(symbol)));
+    }
+    return Collections.unmodifiableSet(dependencies);
+  }
+
+  /** Scans each evidence graph once, irrespective of the number of registered variables. */
+  private Set<Element> referencedInferenceSymbols(List<Type> evidence) {
+    Set<Element> referenced = new LinkedHashSet<>();
+    for (Type type : evidence) {
+      for (TypeVar occurrence : referencedInferenceOccurrences(type)) {
+        referenced.add(occurrence.tsym);
+      }
+    }
+    return referenced;
+  }
+
+  /** Retains annotation-distinct occurrences from one traversal per source type. */
+  private Set<TypeVar> referencedInferenceOccurrences(Type type) {
+    return referencedOccurrencesCache.computeIfAbsent(
+        type,
+        source ->
+            TypeVarWithSymbolCollector.collectMatching(source, inferenceVariables::containsKey));
+  }
+
+  /**
+   * Substitutes only symbols present in this source, reusing occurrence discovery and unchanged
+   * substitutions across candidate construction and certification. Passing the whole solution to
+   * substituteTypeVariables would rescan each bound once per unrelated inference variable.
+   */
+  private Type substituteEvidence(Type source, Map<Element, Type> replacements) {
+    Map<Element, Type> relevant = new LinkedHashMap<>();
+    List<Type> from = new ArrayList<>();
+    List<Type> to = new ArrayList<>();
+    for (TypeVar occurrence : referencedInferenceOccurrences(source)) {
+      Type replacement = replacements.get(occurrence.tsym);
+      if (replacement != null) {
+        relevant.put(occurrence.tsym, replacement);
+        from.add(occurrence);
+        to.add(replacement);
+      }
+    }
+    if (from.isEmpty()) {
+      return source;
+    }
+    EvidenceSubstitution cached = evidenceSubstitutions.get(source);
+    if (cached != null && cached.replacements().equals(relevant)) {
+      return cached.result();
+    }
+    Type result =
+        TypeSubstitutionUtils.subst(
+            state.getTypes(),
+            source,
+            com.sun.tools.javac.util.List.from(from),
+            com.sun.tools.javac.util.List.from(to),
+            config);
+    evidenceSubstitutions.put(source, new EvidenceSubstitution(relevant, result));
+    return result;
+  }
+
+  private enum BoundRelation {
+    SATISFIED,
+    VIOLATED,
+    UNKNOWN
+  }
+
+  private enum BoundNullness {
+    NONNULL,
+    NULLABLE,
+    UNKNOWN
+  }
+
+  /**
+   * Structured bounds relevant to one inference variable. {@code declaredUpper} is a subset of
+   * {@code upper} retained separately so declaration violations can use a conservative diagnostic
+   * fallback without changing the established reporting site for contextual constraints.
+   */
+  private record StructuredBounds(List<Type> lower, List<Type> upper, List<Type> declaredUpper) {}
+
+  /**
+   * Adds constraints implied by declared upper bounds and by every structured lower/upper pair.
+   *
+   * <p>The latter constraints are transitive consequences of {@code lower <: variable <: upper}.
+   * Generating them before nullness propagation lets dependent bounds such as {@code U extends
+   * Box<T>} constrain {@code T}, rather than defaulting {@code T} before the structured candidate
+   * is checked.
+   */
+  private void prepareStructuredConstraints() {
+    int versionBeforePass;
+    do {
+      versionBeforePass = structuredConstraintVersion;
+      for (InferenceVariable variable : new ArrayList<>(vars.keySet())) {
+        addDeclaredUpperBoundEdge(variable);
+        StructuredBounds bounds = structuredBounds(variable);
+        Type shape = javacInstantiations.get(variable);
+        if (shape != null) {
+          constrainSharedLowerSlots(bounds.lower(), shape, LowerVariance.COVARIANT);
+        }
+        for (Type lower : bounds.lower()) {
+          for (Type upper : bounds.upper()) {
+            constrainSubtype(lower, upper, false);
+          }
+        }
+      }
+    } while (structuredConstraintVersion != versionBeforePass);
+  }
+
+  /** Variance of one position in an already attributed lower-bound shape. */
+  private enum LowerVariance {
+    INVARIANT,
+    COVARIANT,
+    CONTRAVARIANT;
+
+    LowerVariance reversed() {
+      return this == COVARIANT ? CONTRAVARIANT : this == CONTRAVARIANT ? COVARIANT : INVARIANT;
+    }
+  }
+
+  /** Corresponding evidence at one child position; the shape is never nullness evidence. */
+  private record LowerSlot(
+      Type first, Type second, Type shape, LowerVariance variance, boolean compareRoot) {}
+
+  /**
+   * Decomposes only positions supplied by javac. Class arguments and enclosing types reset variance
+   * to invariant, except existing wildcard arguments, whose bounds retain or reverse the enclosing
+   * variance. Arrays retain variance. A concrete argument can supply evidence for a wildcard bound,
+   * but this traversal never creates a wildcard or replaces a fixed variable with its contract.
+   * Returns null for structure that cannot be aligned to the supplied shape.
+   */
+  private @Nullable List<LowerSlot> lowerShapeSlots(
+      Type first, Type second, Type shape, LowerVariance variance) {
+    List<LowerSlot> slots = new ArrayList<>();
+    if (shape instanceof Type.IntersectionClassType intersection) {
+      List<Type> components = intersection.getComponents();
+      for (int i = 0; i < components.size(); i++) {
+        Type firstComponent =
+            first instanceof Type.IntersectionClassType firstIntersection
+                    && firstIntersection.getComponents().size() == components.size()
+                    && firstIntersection.getComponents().get(i).tsym.equals(components.get(i).tsym)
+                ? firstIntersection.getComponents().get(i)
+                : first;
+        Type secondComponent =
+            second instanceof Type.IntersectionClassType secondIntersection
+                    && secondIntersection.getComponents().size() == components.size()
+                    && secondIntersection.getComponents().get(i).tsym.equals(components.get(i).tsym)
+                ? secondIntersection.getComponents().get(i)
+                : second;
+        slots.add(
+            new LowerSlot(firstComponent, secondComponent, components.get(i), variance, false));
+      }
+    } else if (shape instanceof Type.ArrayType array) {
+      if (!(first instanceof Type.ArrayType firstArray)
+          || !(second instanceof Type.ArrayType secondArray)) {
+        return null;
+      }
+      slots.add(
+          new LowerSlot(firstArray.elemtype, secondArray.elemtype, array.elemtype, variance, true));
+    } else if (shape instanceof WildcardType wildcard) {
+      if (!config.handleWildcardGenerics()) {
+        return null;
+      }
+      if (wildcard.kind != BoundKind.UNBOUND) {
+        Type firstBound = lowerEvidenceBound(first, wildcard.kind);
+        Type secondBound = lowerEvidenceBound(second, wildcard.kind);
+        if (firstBound == null || secondBound == null || wildcard.type == null) {
+          return null;
+        }
+        slots.add(
+            new LowerSlot(
+                firstBound,
+                secondBound,
+                wildcard.type,
+                wildcard.kind == BoundKind.SUPER ? variance.reversed() : variance,
+                true));
+      }
+    } else if (shape instanceof ClassType shapeClass) {
+      if (shapeClass.isRaw() || !(shape.tsym instanceof Symbol.ClassSymbol symbol)) {
+        return null;
+      }
+      Type firstAligned = TypeSubstitutionUtils.asSuper(state.getTypes(), first, symbol, config);
+      Type secondAligned = TypeSubstitutionUtils.asSuper(state.getTypes(), second, symbol, config);
+      if (!(firstAligned instanceof ClassType firstClass)
+          || !(secondAligned instanceof ClassType secondClass)
+          || firstClass.isRaw()
+          || secondClass.isRaw()
+          || firstClass.getTypeArguments().size() != shapeClass.getTypeArguments().size()
+          || secondClass.getTypeArguments().size() != shapeClass.getTypeArguments().size()) {
+        return null;
+      }
+      for (int i = 0; i < shapeClass.getTypeArguments().size(); i++) {
+        Type argumentShape = shapeClass.getTypeArguments().get(i);
+        slots.add(
+            new LowerSlot(
+                firstClass.getTypeArguments().get(i),
+                secondClass.getTypeArguments().get(i),
+                argumentShape,
+                argumentShape instanceof WildcardType ? variance : LowerVariance.INVARIANT,
+                true));
+      }
+      slots.add(
+          new LowerSlot(
+              firstClass.getEnclosingType(),
+              secondClass.getEnclosingType(),
+              shapeClass.getEnclosingType(),
+              LowerVariance.INVARIANT,
+              true));
+    }
+    return slots;
+  }
+
+  /** Extracts corresponding wildcard-bound evidence without inventing a missing lower bound. */
+  private @Nullable Type lowerEvidenceBound(Type evidence, BoundKind kind) {
+    WildcardType wildcard = GenericsUtils.asWildcard(evidence);
+    if (kind == BoundKind.SUPER) {
+      return wildcard == null
+          ? evidence
+          : wildcard.kind == BoundKind.SUPER ? wildcard.getSuperBound() : null;
+    }
+    return GenericsUtils.effectiveWildcardUpperBound(evidence, state, config, handler);
+  }
+
+  /**
+   * Equates each invariant slot with one representative, rather than comparing all lower pairs.
+   * Representatives are selected separately at each position: a raw or opaque lower must not hide a
+   * shared slot in later lowers. Variant positions only supply the traversal shape; recursive
+   * comparisons retain the existing conservative pair guard.
+   */
+  @SuppressWarnings({"ReferenceEquality", "TypeEquals"})
+  private void constrainSharedLowerSlots(List<Type> lowers, Type shape, LowerVariance variance) {
+    String mode = "shared-lower-slots-" + variance;
+    if (lowers.size() < 2 || !beginBoundComparison(mode, lowers.get(0), shape)) {
+      return;
+    }
+    try {
+      if (variance == LowerVariance.INVARIANT) {
+        for (Type lower : lowers) {
+          if (inferenceVariableForStructure(lower) != null) {
+            for (Type other : lowers) {
+              if (other != lower) {
+                constrainSubtype(lower, other, false);
+                constrainSubtype(other, lower, false);
+              }
+            }
+            return;
+          }
+        }
+      }
+      List<LowerSlot> positions = List.of();
+      List<List<Type>> evidence = new ArrayList<>();
+      for (Type lower : lowers) {
+        List<LowerSlot> children = lowerShapeSlots(lower, lower, shape, variance);
+        if (children == null || children.isEmpty()) {
+          continue;
+        }
+        if (positions.isEmpty()) {
+          positions = children;
+          for (int index = 0; index < children.size(); index++) {
+            evidence.add(new ArrayList<>());
+          }
+        }
+        for (int index = 0; index < children.size(); index++) {
+          evidence.get(index).add(children.get(index).first());
+        }
+      }
+      for (int index = 0; index < positions.size(); index++) {
+        LowerSlot position = positions.get(index);
+        constrainSharedLowerSlots(evidence.get(index), position.shape(), position.variance());
+      }
+    } finally {
+      endBoundComparison(mode, lowers.get(0), shape);
+    }
+  }
+
+  /** Adds a variable edge for a declared dependent upper bound such as {@code U extends T}. */
+  private void addDeclaredUpperBoundEdge(InferenceVariable inferenceVar) {
+    if (!nullnessMarkedDeclarationBounds.contains(inferenceVar)) {
+      return;
+    }
+    Type.TypeVar freshTypeVariable = freshTypeVariableForInferenceVariable.get(inferenceVar);
+    if (freshTypeVariable == null) {
+      return;
+    }
+    Type upperBound = freshTypeVariable.getUpperBound();
+    InferenceVariable structuralUpper = inferenceVariableForStructure(upperBound);
+    if (structuralUpper != null) {
+      addStructuralVariableEdge(inferenceVar, structuralUpper);
+    }
+    InferenceVariable upperVariable = inferenceVariableForUse(upperBound);
+    // A nullable model overrides the bound's root nullness, not its structural dependency.
+    if (upperVariable != null && !hasNullableUpperBoundOverride(inferenceVar.typeVariable())) {
+      addInferenceVariableEdge(inferenceVar, upperVariable);
+    }
+  }
+
+  /** Adds {@code subtype <: supertype}, recording whether the structural graph changed. */
+  private void addInferenceVariableEdge(InferenceVariable subtype, InferenceVariable supertype) {
+    addStructuralVariableEdge(subtype, supertype);
+    boolean changed = getState(subtype).supertypes.add(supertype);
+    changed |= getState(supertype).subtypes.add(subtype);
+    if (changed) {
+      structuredConstraintVersion++;
+    }
+  }
+
+  /** Adds structural subtype evidence without constraining occurrence-overridden root nullness. */
+  private void addStructuralVariableEdge(InferenceVariable subtype, InferenceVariable supertype) {
+    VarState subtypeState = getState(subtype);
+    VarState supertypeState = getState(supertype);
+    boolean changed = subtypeState.structuralSupertypes.add(supertype);
+    changed |= supertypeState.structuralSubtypes.add(subtype);
+    if (changed) {
+      structuredConstraintVersion++;
+    }
+  }
+
+  /**
+   * Returns a deterministic structured annotation source for comparison and legacy diagnostics, or
+   * {@code null} when the evidence cannot be reconciled. This is not a completion certificate.
+   *
+   * <p>All reachable lower and upper bounds participate. Lower bounds are merged only through
+   * covariant positions; generic type arguments remain invariant. If there are no lower bounds, the
+   * most specific compatible upper bound is used. Unknown structure remains uncertified. A
+   * contextual upper-bound mismatch is retained as lower-bound annotation evidence so the
+   * established ordinary argument or method-reference check reports the incompatibility.
+   */
+  private @Nullable Type structuredBound(InferenceVariable inferenceVar) {
+    Type declarationFallback = declarationBoundFallbacks.get(inferenceVar);
+    if (declarationFallback != null) {
+      return declarationFallback;
+    }
+    StructuredBounds bounds = structuredBounds(inferenceVar);
+    Type candidate = null;
+    for (Type lower : bounds.lower()) {
+      if (candidate == null) {
+        candidate = lower;
+        continue;
+      }
+      Type merged = mergeCovariantLowerBounds(candidate, lower, false);
+      if (merged == null) {
+        return null;
+      }
+      candidate = merged;
+    }
+    if (candidate == null) {
+      for (Type upper : bounds.upper()) {
+        candidate = candidate == null ? upper : moreSpecificUpperBound(candidate, upper);
+        if (candidate == null) {
+          return null;
+        }
+      }
+    }
+    if (candidate == null) {
+      return null;
+    }
+    for (Type lower : bounds.lower()) {
+      BoundRelation relation = nullabilitySubtype(lower, candidate, false);
+      if (relation == BoundRelation.VIOLATED) {
+        return null;
+      }
+      if (relation == BoundRelation.UNKNOWN) {
+        return null;
+      }
+    }
+    for (Type upper : bounds.upper()) {
+      BoundRelation relation = nullabilitySubtype(candidate, upper, false);
+      if (relation == BoundRelation.VIOLATED) {
+        // Declaration violations are handled independently before constructing any candidate.
+        // Keep lower evidence for contextual mismatches so ordinary compatibility checks report it.
+        return candidate;
+      }
+      if (relation == BoundRelation.UNKNOWN) {
+        return null;
+      }
+    }
+    return candidate;
+  }
+
+  /**
+   * Validates every known lower against every declaration bound, independently of candidate merging
+   * and cycle fallback. A representable upper-bound source preserves ordinary argument diagnostics;
+   * otherwise the existing exception lets GenericsChecks report the proven violation. Returns the
+   * diagnostic annotation source, or {@code null} when no violation is proven.
+   */
+  private @Nullable Type validateDeclarationBounds(InferenceVariable inferenceVar) {
+    StructuredBounds bounds = structuredBounds(inferenceVar);
+    Type offendingLower = null;
+    Type offendingUpper = null;
+    for (Type lower : bounds.lower()) {
+      for (Type upper : bounds.declaredUpper()) {
+        if (nullabilitySubtype(lower, upper, false) == BoundRelation.VIOLATED
+            && offendingLower == null) {
+          offendingLower = lower;
+          offendingUpper = upper;
+        }
+      }
+    }
+    if (offendingLower == null) {
+      return null;
+    }
+    Type fallback = validatedUpperBoundFallback(bounds.upper());
+    VarState st = vars.get(inferenceVar);
+    boolean representable =
+        fallback != null
+            && !hasStructuredDependencyCycle(inferenceVar)
+            && (st == null || st.fixedTypeVariableLowerBounds.isEmpty());
+    if (fallback != null) {
+      for (Type lower : bounds.lower()) {
+        representable &= canOverlayBound(lower, fallback);
+      }
+    }
+    if (!representable) {
+      throw new NestedUpperBoundViolationException(
+          inferenceVar.typeVariable(),
+          inferenceVar.site(),
+          declarationViolationSource(inferenceVar, offendingLower),
+          castToNonNull(offendingUpper));
+    }
+    return castToNonNull(fallback);
+  }
+
+  /**
+   * Checks recursively whether annotation overlay preserves corresponding nominal positions. In
+   * particular, array covariance must not permit positional copying between unrelated generic
+   * component shapes, even when their argument counts happen to match.
+   */
+  private boolean canOverlayBound(Type target, Type source) {
+    if (!beginBoundComparison("overlay", target, source)) {
+      return false;
+    }
+    try {
+      return hasCorrespondingOverlayStructure(target, source);
+    } finally {
+      endBoundComparison("overlay", target, source);
+    }
+  }
+
+  /** Checks array components, class arguments, and enclosing types for safe positional overlay. */
+  private boolean hasCorrespondingOverlayStructure(Type target, Type source) {
+    if (target instanceof Type.IntersectionClassType
+        || source instanceof Type.IntersectionClassType) {
+      if (!(target instanceof Type.IntersectionClassType targetIntersection)
+          || !(source instanceof Type.IntersectionClassType sourceIntersection)
+          || targetIntersection.allInterfaces != sourceIntersection.allInterfaces) {
+        return false;
+      }
+      List<Type> targetComponents = targetIntersection.getExplicitComponents();
+      List<Type> sourceComponents = sourceIntersection.getExplicitComponents();
+      if (targetComponents.size() != sourceComponents.size()) {
+        return false;
+      }
+      for (int i = 0; i < targetComponents.size(); i++) {
+        if (!canOverlayBound(targetComponents.get(i), sourceComponents.get(i))) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (target instanceof Type.ArrayType targetArray
+        && source instanceof Type.ArrayType sourceArray) {
+      return canOverlayBound(targetArray.elemtype, sourceArray.elemtype);
+    }
+    if (target instanceof ClassType targetClass && source instanceof ClassType sourceClass) {
+      if (!targetClass.tsym.equals(sourceClass.tsym)
+          || targetClass.isRaw()
+          || sourceClass.isRaw()
+          || targetClass.getTypeArguments().size() != sourceClass.getTypeArguments().size()) {
+        return false;
+      }
+      for (int i = 0; i < targetClass.getTypeArguments().size(); i++) {
+        if (!canOverlayBound(
+            targetClass.getTypeArguments().get(i), sourceClass.getTypeArguments().get(i))) {
+          return false;
+        }
+      }
+      return canOverlayBound(targetClass.getEnclosingType(), sourceClass.getEnclosingType());
+    }
+    if (target instanceof TypeVar targetVariable && source instanceof TypeVar sourceVariable) {
+      return inferenceVariableForStructure(target) == null
+          && inferenceVariableForStructure(source) == null
+          && !(target instanceof CapturedType)
+          && !(source instanceof CapturedType)
+          && targetVariable.tsym.equals(sourceVariable.tsym);
+    }
+    if (target instanceof WildcardType targetWildcard
+        && source instanceof WildcardType sourceWildcard) {
+      return config.handleWildcardGenerics()
+          && targetWildcard.kind == sourceWildcard.kind
+          && (targetWildcard.kind == BoundKind.UNBOUND
+              || (targetWildcard.type != null
+                  && sourceWildcard.type != null
+                  && canOverlayBound(targetWildcard.type, sourceWildcard.type)));
+    }
+    // Unresolved variables and differing wildcard forms cannot be copied positionally.
+    if (target instanceof TypeVar
+        || source instanceof TypeVar
+        || target instanceof WildcardType
+        || source instanceof WildcardType) {
+      return false;
+    }
+    return !(target instanceof ClassType)
+        && !(source instanceof ClassType)
+        && !(target instanceof Type.ArrayType)
+        && !(source instanceof Type.ArrayType)
+        && state.getTypes().isSameType(target, source);
+  }
+
+  /** Returns the source-level lower type to display for a declaration-bound violation. */
+  private Type declarationViolationSource(InferenceVariable inferenceVar, Type candidate) {
+    VarState st = vars.get(inferenceVar);
+    return st != null && !st.fixedTypeVariableLowerBounds.isEmpty()
+        ? st.fixedTypeVariableLowerBounds.values().iterator().next()
+        : candidate;
+  }
+
+  /**
+   * Returns a structured upper bound satisfying every upper bound, for use as a diagnostic fallback
+   * when lower bounds violate a declaration bound. This fallback causes ordinary argument
+   * compatibility checking to report the offending lower bound; it is never selected merely by
+   * lower-bound order.
+   */
+  private @Nullable Type validatedUpperBoundFallback(List<Type> upperBounds) {
+    Type fallback = null;
+    for (Type upper : upperBounds) {
+      fallback = fallback == null ? upper : moreSpecificUpperBound(fallback, upper);
+      if (fallback == null) {
+        return null;
+      }
+    }
+    if (fallback == null) {
+      return null;
+    }
+    Type validatedFallback = fallback;
+    for (Type upper : upperBounds) {
+      if (nullabilitySubtype(validatedFallback, upper, false) != BoundRelation.SATISFIED) {
+        return null;
+      }
+    }
+    return validatedFallback;
+  }
+
+  /** Reuses breadth-first bound snapshots for each variable at the current graph version. */
+  private StructuredBounds structuredBounds(InferenceVariable inferenceVar) {
+    if (structuredBoundsCacheVersion != structuredConstraintVersion) {
+      structuredBoundsCache.clear();
+      structuredBoundsCacheVersion = structuredConstraintVersion;
+      invariantEvidence.clear();
+    }
+    return structuredBoundsCache.computeIfAbsent(
+        inferenceVar,
+        variable ->
+            new StructuredBounds(
+                collectStructuredTypes(variable, true),
+                collectStructuredTypes(variable, false),
+                List.copyOf(collectDeclaredUpperBounds(variable))));
+  }
+
+  /** Collects declaration/model structured upper bounds reachable through supertype edges. */
+  private List<Type> collectDeclaredUpperBounds(InferenceVariable start) {
+    List<Type> result = new ArrayList<>();
+    Deque<InferenceVariable> worklist = new ArrayDeque<>();
+    Set<InferenceVariable> visited = new LinkedHashSet<>();
+    worklist.add(start);
+    visited.add(start);
+    while (!worklist.isEmpty()) {
+      InferenceVariable current = worklist.removeFirst();
+      Type.TypeVar freshTypeVariable = freshTypeVariableForInferenceVariable.get(current);
+      if (freshTypeVariable != null && nullnessMarkedDeclarationBounds.contains(current)) {
+        result.addAll(declaredStructuredBounds(freshTypeVariable.getUpperBound()).values());
+      }
+      VarState st = vars.get(current);
+      if (st != null) {
+        for (InferenceVariable supertype : st.structuralSupertypes) {
+          if (visited.add(supertype)) {
+            worklist.add(supertype);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /** Collects reachable structural evidence without source attribution or proof histories. */
+  private List<Type> collectStructuredTypes(InferenceVariable start, boolean lower) {
+    Map<String, Type> result = new LinkedHashMap<>();
+    Deque<InferenceVariable> work = new ArrayDeque<>();
+    Set<InferenceVariable> visited = new LinkedHashSet<>();
+    work.add(start);
+    while (!work.isEmpty()) {
+      InferenceVariable current = work.removeFirst();
+      if (!visited.add(current)) {
+        continue;
+      }
+      VarState st = vars.get(current);
+      if (st == null) {
+        continue;
+      }
+      (lower ? st.lowerBoundTypes : st.upperBoundTypes).forEach(result::putIfAbsent);
+      if (!lower) {
+        Type.TypeVar fresh = freshTypeVariableForInferenceVariable.get(current);
+        if (fresh != null && nullnessMarkedDeclarationBounds.contains(current)) {
+          declaredStructuredBounds(fresh.getUpperBound()).forEach(result::putIfAbsent);
+        }
+      }
+      work.addAll(lower ? st.structuralSubtypes : st.structuralSupertypes);
+    }
+    return List.copyOf(result.values());
+  }
+
+  /** Retains declaration fingerprints so collecting reachable bounds does not recompute them. */
+  private Map<String, Type> declaredStructuredBounds(Type upperBound) {
+    return declaredBoundsCache.computeIfAbsent(
+        upperBound,
+        bound -> {
+          List<Type> components = new ArrayList<>();
+          addStructuredDeclaredUpperBounds(components, bound);
+          Map<String, Type> result = new LinkedHashMap<>();
+          for (Type component : components) {
+            result.putIfAbsent(structuredTypeKey(component), component);
+          }
+          return result;
+        });
+  }
+
+  /** Adds the structured components of a declared upper bound to {@code result}. */
+  private void addStructuredDeclaredUpperBounds(List<Type> result, Type upperBound) {
+    if (upperBound instanceof Type.IntersectionClassType intersectionType) {
+      for (TypeMirror component : intersectionType.getBounds()) {
+        addStructuredDeclaredUpperBounds(result, (Type) component);
+      }
+    } else if (isStructuredType(upperBound)
+        || (upperBound instanceof TypeVar && inferenceVariableForStructure(upperBound) == null)) {
+      addIfNotIdentical(result, upperBound);
+    }
+  }
+
+  /** Returns whether {@code boundType} can expose nested nullability during alignment. */
+  private static boolean isStructuredType(Type boundType) {
+    return boundType instanceof Type.ArrayType
+        || (boundType instanceof ClassType classType && !classType.isRaw());
+  }
+
+  /** Adds {@code type} unless the same javac type object is already present. */
+  private static void addIfNotIdentical(List<Type> types, Type type) {
+    if (!containsIdentical(types, type)) {
+      types.add(type);
+    }
+  }
+
+  /** Rebuilds an existing shape from the shared decomposition, never from nominal lower merging. */
+  private @Nullable Type mergeOverlaidSlot(LowerSlot slot) {
+    Type first = slot.first();
+    Type second = slot.second();
+    if (slot.variance() == LowerVariance.INVARIANT) {
+      return sameInvariantStructure(first, second, slot.compareRoot()) == BoundRelation.SATISFIED
+          ? first
+          : null;
+    }
+    String mode = "overlaid-merge-" + slot.variance();
+    if (!beginBoundComparison(mode, first, second)) {
+      return null;
+    }
+    try {
+      return mergeOverlaidSlotStructure(slot);
+    } finally {
+      endBoundComparison(mode, first, second);
+    }
+  }
+
+  /** Copies merged child annotations into the authoritative shape, retaining its wildcard kinds. */
+  private @Nullable Type mergeOverlaidSlotStructure(LowerSlot slot) {
+    Type first = slot.first();
+    Type second = slot.second();
+    boolean covariant = slot.variance() == LowerVariance.COVARIANT;
+    boolean mergeTopLevel = slot.compareRoot();
+    if (!canOverlayBound(first, second)) {
+      return null;
+    }
+    List<LowerSlot> slots = lowerShapeSlots(first, second, slot.shape(), slot.variance());
+    if (slots == null) {
+      return null;
+    }
+    List<Type> children = new ArrayList<>();
+    for (LowerSlot child : slots) {
+      Type mergedChild = mergeOverlaidSlot(child);
+      if (mergedChild == null) {
+        return null;
+      }
+      children.add(mergedChild);
+    }
+    if (first instanceof Type.IntersectionClassType firstIntersection) {
+      Type merged =
+          new Type.IntersectionClassType(
+              com.sun.tools.javac.util.List.from(children),
+              (Symbol.ClassSymbol) firstIntersection.tsym,
+              firstIntersection.allInterfaces);
+      return mergeTopLevel ? mergeOverlaidBoundRoot(merged, first, second, covariant) : merged;
+    }
+    if (first instanceof Type.ArrayType firstArray) {
+      Type component = children.get(0);
+      Type merged = TYPE_METADATA_BUILDER.createArrayType(firstArray, component);
+      return mergeTopLevel ? mergeOverlaidBoundRoot(merged, first, second, covariant) : merged;
+    }
+    if (first instanceof WildcardType firstWildcard) {
+      if (firstWildcard.kind == BoundKind.UNBOUND) {
+        return first;
+      }
+      Type bound = children.get(0);
+      WildcardType merged = TYPE_METADATA_BUILDER.createWildcardType(firstWildcard, bound);
+      merged.bound = firstWildcard.bound;
+      return merged;
+    }
+    if (first instanceof ClassType firstClass) {
+      List<Type> arguments = children.subList(0, firstClass.getTypeArguments().size());
+      Type merged =
+          TYPE_METADATA_BUILDER.createClassType(
+              firstClass,
+              children.get(children.size() - 1),
+              com.sun.tools.javac.util.List.from(arguments));
+      return mergeTopLevel ? mergeOverlaidBoundRoot(merged, first, second, covariant) : merged;
+    }
+    Type merged =
+        sameInvariantStructure(first, second, false) == BoundRelation.SATISFIED ? first : null;
+    return merged == null || !mergeTopLevel
+        ? merged
+        : mergeOverlaidBoundRoot(merged, first, second, covariant);
+  }
+
+  /** Applies the join or meet of known bound roots without changing the overlaid Java shape. */
+  private @Nullable Type mergeOverlaidBoundRoot(
+      Type base, Type first, Type second, boolean covariant) {
+    if (covariant) {
+      return mergeLowerBoundTopLevel(base, first, second);
+    }
+    BoundNullness firstNullness = boundNullness(first);
+    BoundNullness secondNullness = boundNullness(second);
+    if (firstNullness == BoundNullness.UNKNOWN || secondNullness == BoundNullness.UNKNOWN) {
+      return sameInferenceVariable(first, second) ? base : null;
+    }
+    return TypeSubstitutionUtils.typeWithAnnot(
+        base,
+        firstNullness == BoundNullness.NULLABLE && secondNullness == BoundNullness.NULLABLE
+            ? GenericsChecks.getSyntheticNullableAnnotType(state)
+            : GenericsChecks.getSyntheticNonNullAnnotType(state));
+  }
+
+  /**
+   * Checks the same positions used by preparation and merge without equating variant roots. Actual
+   * bounds are aligned to the supplied shape rather than overlaid with defaults: unknown slots
+   * cannot prove a conflict or hide a concrete disagreement in an independent sibling.
+   */
+  private BoundRelation compatibleLowerSlotAtShape(LowerSlot slot) {
+    if (slot.variance() == LowerVariance.INVARIANT) {
+      return sameInvariantStructure(slot.first(), slot.second(), slot.compareRoot());
+    }
+    String mode = "overlaid-lower-compatibility-" + slot.variance();
+    if (!beginBoundComparison(mode, slot.first(), slot.second())) {
+      return BoundRelation.UNKNOWN;
+    }
+    try {
+      if (slot.first() instanceof ClassType firstClass
+          && slot.second() instanceof ClassType secondClass
+          && !(slot.shape() instanceof Type.IntersectionClassType)) {
+        if (firstClass.isRaw() || secondClass.isRaw()) {
+          return BoundRelation.UNKNOWN;
+        }
+      }
+      List<LowerSlot> children =
+          lowerShapeSlots(slot.first(), slot.second(), slot.shape(), slot.variance());
+      if (children == null) {
+        return BoundRelation.UNKNOWN;
+      }
+      BoundRelation relation = BoundRelation.SATISFIED;
+      for (LowerSlot child : children) {
+        relation = combineBoundRelations(relation, compatibleLowerSlotAtShape(child));
+      }
+      return children.isEmpty() && !(slot.shape() instanceof WildcardType)
+          ? sameInvariantStructure(slot.first(), slot.second(), false)
+          : relation;
+    } finally {
+      endBoundComparison(mode, slot.first(), slot.second());
+    }
+  }
+
+  /**
+   * Merges two lower bounds at a covariant position. Arrays recurse covariantly into their
+   * components; class type arguments must have identical nullability because Java generics are
+   * invariant. Returns {@code null} when no safe, order-independent annotation source is known.
+   */
+  private @Nullable Type mergeCovariantLowerBounds(Type first, Type second, boolean mergeTopLevel) {
+    if (first instanceof Type.ArrayType firstArray
+        && second instanceof Type.ArrayType secondArray) {
+      Type component =
+          mergeCovariantLowerBounds(
+              firstArray.getComponentType(), secondArray.getComponentType(), true);
+      if (component == null) {
+        return null;
+      }
+      Type merged = TYPE_METADATA_BUILDER.createArrayType(firstArray, component);
+      return mergeTopLevel ? mergeLowerBoundTopLevel(merged, first, second) : merged;
+    }
+    Type firstAsSecond = alignSubtypeWithSupertype(first, second);
+    Type secondAsFirst = alignSubtypeWithSupertype(second, first);
+    Type chosen;
+    Type otherAligned;
+    if (firstAsSecond != null) {
+      chosen = second;
+      otherAligned = firstAsSecond;
+    } else if (secondAsFirst != null) {
+      chosen = first;
+      otherAligned = secondAsFirst;
+    } else {
+      return null;
+    }
+    // Align a subtype before comparing generic slots; covariant array leaves may have different
+    // nominal classes while sharing the chosen supertype's structure.
+    if (!canOverlayBound(otherAligned, chosen)
+        || sameInvariantStructure(chosen, otherAligned, false) != BoundRelation.SATISFIED) {
+      return null;
+    }
+    return mergeTopLevel ? mergeLowerBoundTopLevel(chosen, first, second) : chosen;
+  }
+
+  /**
+   * Returns {@code subtype} viewed as the base type of {@code supertype}, or {@code null} if javac
+   * does not establish that relationship.
+   */
+  private @Nullable Type alignSubtypeWithSupertype(Type subtype, Type supertype) {
+    if (!state.getTypes().isSubtype(subtype, supertype)) {
+      return null;
+    }
+    if (subtype instanceof ClassType
+        && supertype instanceof ClassType
+        && supertype.tsym instanceof Symbol.ClassSymbol superSymbol) {
+      return TypeSubstitutionUtils.asSuper(state.getTypes(), subtype, superSymbol, config);
+    }
+    return subtype;
+  }
+
+  /** Applies the least upper nullness of two lower bounds to {@code base}. */
+  private @Nullable Type mergeLowerBoundTopLevel(Type base, Type first, Type second) {
+    BoundNullness firstNullness = boundNullness(first);
+    BoundNullness secondNullness = boundNullness(second);
+    if (firstNullness == BoundNullness.UNKNOWN || secondNullness == BoundNullness.UNKNOWN) {
+      return sameInferenceVariable(first, second) ? base : null;
+    }
+    boolean nullable =
+        firstNullness == BoundNullness.NULLABLE || secondNullness == BoundNullness.NULLABLE;
+    Type annotationSource =
+        nullable
+            ? firstNullness == BoundNullness.NULLABLE ? first : second
+            : firstNullness == BoundNullness.NONNULL ? first : second;
+    for (AnnotationMirror annotation : annotationSource.getAnnotationMirrors()) {
+      String annotationName = annotation.getAnnotationType().toString();
+      if ((nullable && Nullness.isNullableAnnotation(annotationName, config))
+          || (!nullable && Nullness.isNonNullAnnotation(annotationName, config))) {
+        return TypeSubstitutionUtils.typeWithAnnot(base, (Type) annotation.getAnnotationType());
+      }
+    }
+    Type syntheticAnnotation =
+        nullable
+            ? GenericsChecks.getSyntheticNullableAnnotType(state)
+            : GenericsChecks.getSyntheticNonNullAnnotType(state);
+    return TypeSubstitutionUtils.typeWithAnnot(base, syntheticAnnotation);
+  }
+
+  /** Returns the more specific of two compatible upper bounds, with deterministic tie-breaking. */
+  private @Nullable Type moreSpecificUpperBound(Type first, Type second) {
+    if (nullabilitySubtype(first, second, false) == BoundRelation.SATISFIED) {
+      return first;
+    }
+    if (nullabilitySubtype(second, first, false) == BoundRelation.SATISFIED) {
+      return second;
+    }
+    return null;
+  }
+
+  /**
+   * Checks the nullability-aware subtype relation needed for structured bounds. Generic arguments
+   * are compared invariantly, while array components are compared covariantly.
+   */
+  private BoundRelation nullabilitySubtype(Type subtype, Type supertype, boolean compareTopLevel) {
+    String mode = compareTopLevel ? "subtype-top" : "subtype-nested";
+    if (!beginBoundComparison(mode, subtype, supertype)) {
+      return BoundRelation.UNKNOWN;
+    }
+    try {
+      BoundRelation topLevel =
+          compareTopLevel
+              ? topLevelNullabilitySubtype(subtype, supertype)
+              : BoundRelation.SATISFIED;
+      return combineBoundRelations(topLevel, nestedNullabilitySubtype(subtype, supertype));
+    } finally {
+      endBoundComparison(mode, subtype, supertype);
+    }
+  }
+
+  /**
+   * Checks nested subtype structure without allowing unknown top-level nullness to hide a
+   * violation.
+   */
+  private BoundRelation nestedNullabilitySubtype(Type subtype, Type supertype) {
+    WildcardType formalWildcard = GenericsUtils.asWildcard(supertype);
+    WildcardType actualWildcard = GenericsUtils.asWildcard(subtype);
+    if (formalWildcard != null || actualWildcard != null) {
+      return config.handleWildcardGenerics()
+          ? typeArgumentContainment(subtype, supertype)
+          : BoundRelation.UNKNOWN;
+    }
+    if (subtype instanceof TypeVar || supertype instanceof TypeVar) {
+      InferenceVariable subtypeVariable = inferenceVariableForStructure(subtype);
+      InferenceVariable supertypeVariable = inferenceVariableForStructure(supertype);
+      if (subtypeVariable != null && subtypeVariable.equals(supertypeVariable)) {
+        return BoundRelation.SATISFIED;
+      }
+      Type resolvedSubtype = resolveInvariantOccurrence(subtype);
+      Type resolvedSupertype = resolveInvariantOccurrence(supertype);
+      if (resolvedSubtype == null && resolvedSupertype == null) {
+        if (subtype instanceof TypeVar fixedSubtype
+            && inferenceVariableForStructure(subtype) == null
+            && !(subtype instanceof CapturedType)) {
+          if (supertype instanceof TypeVar) {
+            return state.getTypes().isSubtype(subtype, supertype)
+                ? BoundRelation.SATISFIED
+                : BoundRelation.UNKNOWN;
+          }
+          // Inspect a fixed variable's contract only for checking, never as an inferred shape.
+          return nullabilitySubtype(fixedSubtype.getUpperBound(), supertype, false);
+        }
+        return BoundRelation.UNKNOWN;
+      }
+      // The caller already checked occurrence roots. A structural candidate's root default is
+      // not additional evidence about an UNKNOWN inference-variable occurrence.
+      return nullabilitySubtype(
+          resolvedSubtype != null ? resolvedSubtype : subtype,
+          resolvedSupertype != null ? resolvedSupertype : supertype,
+          false);
+    }
+    if (supertype instanceof Type.IntersectionClassType intersection) {
+      BoundRelation result = BoundRelation.SATISFIED;
+      for (Type component : intersection.getExplicitComponents()) {
+        result = combineBoundRelations(result, nullabilitySubtype(subtype, component, false));
+      }
+      return result;
+    }
+    if (subtype instanceof Type.ArrayType subtypeArray
+        && supertype instanceof Type.ArrayType supertypeArray) {
+      return nullabilitySubtype(subtypeArray.elemtype, supertypeArray.elemtype, true);
+    }
+    if (subtype instanceof ClassType && supertype instanceof ClassType supertypeClass) {
+      if (!(supertypeClass.tsym instanceof Symbol.ClassSymbol superSymbol)) {
+        return BoundRelation.UNKNOWN;
+      }
+      Type aligned = TypeSubstitutionUtils.asSuper(state.getTypes(), subtype, superSymbol, config);
+      if (!(aligned instanceof ClassType alignedClass)) {
+        return BoundRelation.VIOLATED;
+      }
+      if (alignedClass.isRaw() || supertypeClass.isRaw()) {
+        return BoundRelation.UNKNOWN;
+      }
+      if (alignedClass.getTypeArguments().size() != supertypeClass.getTypeArguments().size()) {
+        return BoundRelation.VIOLATED;
+      }
+      BoundRelation result = BoundRelation.SATISFIED;
+      for (int i = 0; i < alignedClass.getTypeArguments().size(); i++) {
+        result =
+            combineBoundRelations(
+                result,
+                typeArgumentContainment(
+                    alignedClass.getTypeArguments().get(i),
+                    supertypeClass.getTypeArguments().get(i)));
+      }
+      return combineBoundRelations(
+          result,
+          sameInvariantStructure(
+              alignedClass.getEnclosingType(), supertypeClass.getEnclosingType(), true));
+    }
+    return state.getTypes().isSubtype(subtype, supertype)
+        ? BoundRelation.SATISFIED
+        : BoundRelation.VIOLATED;
+  }
+
+  /** Combines independent positions; a concrete violation dominates any unknown sibling. */
+  private static BoundRelation combineBoundRelations(BoundRelation first, BoundRelation second) {
+    if (first == BoundRelation.VIOLATED || second == BoundRelation.VIOLATED) {
+      return BoundRelation.VIOLATED;
+    }
+    return first == BoundRelation.UNKNOWN || second == BoundRelation.UNKNOWN
+        ? BoundRelation.UNKNOWN
+        : BoundRelation.SATISFIED;
+  }
+
+  /** Starts a comparison unless the same directed identity pair and mode is already active. */
+  private boolean beginBoundComparison(String mode, Type first, Type second) {
+    IdentityHashMap<Type, Set<Type>> pairs =
+        activeBoundComparisons.computeIfAbsent(mode, unused -> new IdentityHashMap<>());
+    Set<Type> seconds =
+        pairs.computeIfAbsent(first, unused -> Collections.newSetFromMap(new IdentityHashMap<>()));
+    return seconds.add(second);
+  }
+
+  /** Removes an active comparison after all its independent positions have been visited. */
+  private void endBoundComparison(String mode, Type first, Type second) {
+    IdentityHashMap<Type, Set<Type>> pairs = castToNonNull(activeBoundComparisons.get(mode));
+    Set<Type> seconds = castToNonNull(pairs.get(first));
+    seconds.remove(second);
+    if (seconds.isEmpty()) {
+      pairs.remove(first);
+    }
+    if (pairs.isEmpty()) {
+      activeBoundComparisons.remove(mode);
+    }
+  }
+
+  /**
+   * Checks directed type-argument containment using the same effective wildcard bounds as
+   * constraint generation. Extends bounds are covariant and super bounds contravariant; concrete
+   * arguments remain invariant. Wildcard checking is unknown when its feature gate is disabled.
+   */
+  private BoundRelation typeArgumentContainment(Type actual, Type formal) {
+    WildcardType formalWildcard = GenericsUtils.asWildcard(formal);
+    WildcardType actualWildcard = GenericsUtils.asWildcard(actual);
+    if (formalWildcard == null && actualWildcard == null) {
+      return sameInvariantStructure(actual, formal, true);
+    }
+    if (!config.handleWildcardGenerics() || !beginBoundComparison("containment", actual, formal)) {
+      return BoundRelation.UNKNOWN;
+    }
+    try {
+      if (formalWildcard == null) {
+        return BoundRelation.UNKNOWN;
+      }
+      if (formalWildcard.kind == BoundKind.SUPER) {
+        Type formalLower = castToNonNull(formalWildcard.getSuperBound());
+        if (actualWildcard == null) {
+          return nullabilitySubtype(formalLower, actual, true);
+        }
+        return actualWildcard.kind == BoundKind.SUPER
+            ? nullabilitySubtype(formalLower, castToNonNull(actualWildcard.getSuperBound()), true)
+            : BoundRelation.UNKNOWN;
+      }
+      return nullabilitySubtype(
+          GenericsUtils.effectiveWildcardUpperBound(actual, state, config, handler),
+          GenericsUtils.wildcardUpperBound(formalWildcard, state, config, handler),
+          true);
+    } finally {
+      endBoundComparison("containment", actual, formal);
+    }
+  }
+
+  /** Checks identical nullability and nested structure for an invariant generic position. */
+  private BoundRelation sameInvariantStructure(Type first, Type second, boolean compareTopLevel) {
+    String mode = compareTopLevel ? "invariant-top" : "invariant-nested";
+    if (!beginBoundComparison(mode, first, second)) {
+      return BoundRelation.UNKNOWN;
+    }
+    try {
+      return compareInvariantStructure(first, second, compareTopLevel);
+    } finally {
+      endBoundComparison(mode, first, second);
+    }
+  }
+
+  /**
+   * Compares all invariant positions, retaining concrete violations alongside unresolved positions.
+   */
+  private BoundRelation compareInvariantStructure(
+      Type first, Type second, boolean compareTopLevel) {
+    if (GenericsUtils.asWildcard(first) != null || GenericsUtils.asWildcard(second) != null) {
+      return combineBoundRelations(
+          typeArgumentContainment(first, second), typeArgumentContainment(second, first));
+    }
+    BoundRelation result = BoundRelation.SATISFIED;
+    if (compareTopLevel) {
+      BoundNullness firstNullness = boundNullness(first);
+      BoundNullness secondNullness = boundNullness(second);
+      if (firstNullness == BoundNullness.UNKNOWN || secondNullness == BoundNullness.UNKNOWN) {
+        if (!sameInferenceVariable(first, second)
+            && !(first instanceof TypeVar firstVariable
+                && second instanceof TypeVar secondVariable
+                && firstVariable.tsym.equals(secondVariable.tsym)
+                && firstNullness == secondNullness)) {
+          result = BoundRelation.UNKNOWN;
+        }
+      } else if (firstNullness != secondNullness) {
+        result = BoundRelation.VIOLATED;
+      }
+    }
+    if (first instanceof TypeVar || second instanceof TypeVar) {
+      return combineBoundRelations(result, compareTypeVariableStructure(first, second));
+    }
+    if (first instanceof Type.IntersectionClassType
+        || second instanceof Type.IntersectionClassType) {
+      if (!(first instanceof Type.IntersectionClassType firstIntersection)
+          || !(second instanceof Type.IntersectionClassType secondIntersection)
+          || firstIntersection.allInterfaces != secondIntersection.allInterfaces) {
+        return combineBoundRelations(result, BoundRelation.VIOLATED);
+      }
+      List<Type> firstComponents = firstIntersection.getExplicitComponents();
+      List<Type> secondComponents = secondIntersection.getExplicitComponents();
+      if (firstComponents.size() != secondComponents.size()) {
+        return combineBoundRelations(result, BoundRelation.VIOLATED);
+      }
+      for (int i = 0; i < firstComponents.size(); i++) {
+        result =
+            combineBoundRelations(
+                result,
+                sameInvariantStructure(firstComponents.get(i), secondComponents.get(i), false));
+      }
+      return result;
+    }
+    if (first instanceof Type.ArrayType firstArray
+        && second instanceof Type.ArrayType secondArray) {
+      return combineBoundRelations(
+          result,
+          sameInvariantStructure(
+              firstArray.getComponentType(), secondArray.getComponentType(), true));
+    }
+    if (first instanceof ClassType firstClass && second instanceof ClassType secondClass) {
+      if (firstClass.isRaw() || secondClass.isRaw()) {
+        return combineBoundRelations(result, BoundRelation.UNKNOWN);
+      }
+      if (!firstClass.tsym.equals(secondClass.tsym)
+          || firstClass.getTypeArguments().size() != secondClass.getTypeArguments().size()) {
+        return BoundRelation.VIOLATED;
+      }
+      for (int i = 0; i < firstClass.getTypeArguments().size(); i++) {
+        result =
+            combineBoundRelations(
+                result,
+                sameInvariantStructure(
+                    firstClass.getTypeArguments().get(i),
+                    secondClass.getTypeArguments().get(i),
+                    true));
+      }
+      return combineBoundRelations(
+          result,
+          sameInvariantStructure(
+              firstClass.getEnclosingType(), secondClass.getEnclosingType(), true));
+    }
+    return combineBoundRelations(
+        result,
+        state.getTypes().isSameType(first, second)
+            ? BoundRelation.SATISFIED
+            : BoundRelation.VIOLATED);
+  }
+
+  /**
+   * Compares invariant structure involving type variables. Acyclic inference variables are replaced
+   * by their reconciled structured evidence; unresolved, distinct, or cyclic variables remain
+   * unknown rather than being treated as equal.
+   */
+  private BoundRelation compareTypeVariableStructure(Type first, Type second) {
+    InferenceVariable firstVariable = inferenceVariableForStructure(first);
+    InferenceVariable secondVariable = inferenceVariableForStructure(second);
+    if (firstVariable != null && firstVariable.equals(secondVariable)) {
+      return BoundRelation.SATISFIED;
+    }
+    Type resolvedFirst = resolveInvariantOccurrence(first);
+    Type resolvedSecond = resolveInvariantOccurrence(second);
+    if (resolvedFirst == null && resolvedSecond == null) {
+      return first instanceof TypeVar firstTypeVar
+              && second instanceof TypeVar secondTypeVar
+              && firstTypeVar.tsym.equals(secondTypeVar.tsym)
+          ? BoundRelation.SATISFIED
+          : BoundRelation.UNKNOWN;
+    }
+    // Occurrence nullness was compared before resolution; compare only the resolved structure.
+    return sameInvariantStructure(
+        resolvedFirst != null ? resolvedFirst : first,
+        resolvedSecond != null ? resolvedSecond : second,
+        false);
+  }
+
+  /** Resolves an inference variable's type while retaining explicit annotations on this use. */
+  private @Nullable Type resolveInvariantOccurrence(Type occurrence) {
+    InferenceVariable variable = inferenceVariableForStructure(occurrence);
+    Type resolved = resolveInvariantVariable(variable);
+    return resolved == null
+        ? null
+        : TypeSubstitutionUtils.substituteTypeVariables(
+            occurrence, Map.of(occurrence.tsym, resolved), state.getTypes(), config);
+  }
+
+  /**
+   * Resolves acyclic comparison evidence using the same shaped resolver as final candidates. The
+   * legacy nominal annotation source is an explicitly uncertified fallback only when attribution
+   * supplied no shape; recursive or otherwise unknown evidence is never cached as a default.
+   */
+  private @Nullable Type resolveInvariantVariable(@Nullable InferenceVariable variable) {
+    if (variable == null) {
+      return null;
+    }
+    // Refresh the version before consulting comparison evidence, including between solve calls.
+    structuredBounds(variable);
+    Type cached = invariantEvidence.get(variable);
+    if (cached != null) {
+      return cached;
+    }
+    if (hasStructuredDependencyCycle(variable) || !invariantResolutionInProgress.add(variable)) {
+      return null;
+    }
+    try {
+      if (!javacInstantiations.containsKey(variable)) {
+        return structuredBound(variable);
+      }
+      return resolveTypeEvidence(
+          variable, invariantEvidence, new LinkedHashSet<>(), new LinkedHashSet<>(), true);
+    } finally {
+      invariantResolutionInProgress.remove(variable);
+    }
+  }
+
+  /**
+   * Returns whether the top-level nullness of {@code subtype} is a subtype of {@code supertype}.
+   */
+  private BoundRelation topLevelNullabilitySubtype(Type subtype, Type supertype) {
+    BoundNullness subtypeNullness = boundNullness(subtype);
+    BoundNullness supertypeNullness = boundNullness(supertype);
+    if (supertypeNullness == BoundNullness.NULLABLE) {
+      return BoundRelation.SATISFIED;
+    }
+    if (subtypeNullness == BoundNullness.UNKNOWN || supertypeNullness == BoundNullness.UNKNOWN) {
+      return sameInferenceVariable(subtype, supertype)
+          ? BoundRelation.SATISFIED
+          : BoundRelation.UNKNOWN;
+    }
+    return subtypeNullness == BoundNullness.NULLABLE && supertypeNullness == BoundNullness.NONNULL
+        ? BoundRelation.VIOLATED
+        : BoundRelation.SATISFIED;
+  }
+
+  /** Returns the known top-level nullness of a bound type, consulting solved variable state. */
+  private BoundNullness boundNullness(Type type) {
+    if (isKnownNullable(type)) {
+      return BoundNullness.NULLABLE;
+    }
+    if (GenericsUtils.isAnnotatedAsNonNull(type, config)) {
+      return BoundNullness.NONNULL;
+    }
+    InferenceVariable inferenceVariable = inferenceVariableForUse(type);
+    if (inferenceVariable != null) {
+      VarState st = vars.get(inferenceVariable);
+      if (st == null || st.nullness == NullnessState.UNKNOWN) {
+        return BoundNullness.UNKNOWN;
+      }
+      return st.nullness == NullnessState.NULLABLE ? BoundNullness.NULLABLE : BoundNullness.NONNULL;
+    }
+    return type instanceof TypeVar && !isKnownNonNull(type)
+        ? BoundNullness.UNKNOWN
+        : BoundNullness.NONNULL;
+  }
+
+  /** Returns whether both types denote the same unannotated inference variable. */
+  private boolean sameInferenceVariable(Type first, Type second) {
+    InferenceVariable firstVariable = inferenceVariableForUse(first);
+    return firstVariable != null && firstVariable.equals(inferenceVariableForUse(second));
+  }
+
+  /** Returns whether {@code types} contains {@code type} itself (by reference). */
+  @SuppressWarnings({"ReferenceEquality", "TypeEquals"})
+  private static boolean containsIdentical(List<Type> types, Type type) {
+    for (Type t : types) {
+      if (t == type) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Records structured evidence for a lower or upper bound. Fixed variables remain symbolic;
+   * checking may inspect their bounds, but candidate construction must not replace them with those
+   * bounds. Their original uses also provide provenance for declaration-bound diagnostics. Arrays
+   * and non-raw classes retain nested annotations and supertype-alignment evidence.
+   */
+  private void recordStructuredBound(
+      InferenceVariable inferenceVar, Type boundType, boolean lower) {
+    VarState st = getState(inferenceVar);
+    String key = structuredTypeKey(boundType);
+    referencedInferenceOccurrences(boundType);
+    if (lower && boundType instanceof TypeVar && inferenceVariableForStructure(boundType) == null) {
+      if (st.fixedTypeVariableLowerBounds.putIfAbsent(key, boundType) == null) {
+        structuredConstraintVersion++;
+      }
+    }
+    if (!isStructuredType(boundType)
+        && !(boundType instanceof TypeVar)
+        && !(boundType instanceof ClassType)) {
+      return;
+    }
+    Map<String, Type> bounds = lower ? st.lowerBoundTypes : st.upperBoundTypes;
+    if (bounds.putIfAbsent(key, boundType) == null) {
+      structuredConstraintVersion++;
+    }
+  }
+
+  /**
+   * Returns a deterministic fingerprint including nested nullness and inference-variable identity.
+   */
+  private String structuredTypeKey(Type type) {
+    StringBuilder result = new StringBuilder();
+    appendStructuredTypeKey(type, result, new IdentityHashMap<>());
+    return result.toString();
+  }
+
+  /** Appends one type node to a structured-bound fingerprint, guarding recursive javac types. */
+  private void appendStructuredTypeKey(
+      Type type, StringBuilder result, IdentityHashMap<Type, Boolean> active) {
+    if (active.put(type, Boolean.TRUE) != null) {
+      result.append("cycle@").append(symbolFingerprint(type.tsym));
+      return;
+    }
+    try {
+      result.append(type.getKind()).append('[');
+      List<String> annotations = new ArrayList<>();
+      for (AnnotationMirror annotation : type.getAnnotationMirrors()) {
+        annotations.add(annotation.getAnnotationType().toString());
+      }
+      Collections.sort(annotations);
+      annotations.forEach(annotation -> result.append(annotation).append(';'));
+      result.append(']');
+      if (type instanceof Type.ArrayType arrayType) {
+        result.append("array(");
+        appendStructuredTypeKey(arrayType.getComponentType(), result, active);
+        result.append(')');
+      } else if (type instanceof Type.IntersectionClassType intersectionType) {
+        result.append("intersection(");
+        for (TypeMirror bound : intersectionType.getBounds()) {
+          appendStructuredTypeKey((Type) bound, result, active);
+          result.append('&');
+        }
+        result.append(')');
+      } else if (type instanceof ClassType classType) {
+        result
+            .append("class:")
+            .append(classType.tsym.getQualifiedName())
+            .append('@')
+            .append(symbolFingerprint(classType.tsym))
+            .append('<');
+        for (Type argument : classType.getTypeArguments()) {
+          appendStructuredTypeKey(argument, result, active);
+          result.append(',');
+        }
+        result.append('>');
+        if (classType.getEnclosingType() instanceof ClassType) {
+          result.append(" enclosing(");
+          appendStructuredTypeKey(classType.getEnclosingType(), result, active);
+          result.append(')');
+        }
+      } else if (type instanceof WildcardType wildcardType) {
+        result.append("wildcard:").append(wildcardType.kind).append('(');
+        Type bound =
+            wildcardType.kind == BoundKind.SUPER
+                ? wildcardType.getSuperBound()
+                : wildcardType.getExtendsBound();
+        if (bound != null) {
+          appendStructuredTypeKey(bound, result, active);
+        }
+        result.append(')');
+      } else if (type instanceof TypeVar typeVariable) {
+        result.append("var@").append(symbolFingerprint(typeVariable.tsym));
+      } else {
+        result.append(type);
+      }
+    } finally {
+      active.remove(type);
+    }
+  }
+
+  /** Returns a collision-free identity ID for a symbol during this solver run. */
+  private int symbolFingerprint(@Nullable Symbol symbol) {
+    if (symbol == null) {
+      return 0;
+    }
+    Integer existing = fingerprintSymbolIds.get(symbol);
+    if (existing != null) {
+      return existing;
+    }
+    int created = fingerprintSymbolIds.size() + 1;
+    fingerprintSymbolIds.put(symbol, created);
+    return created;
+  }
+
+  /**
+   * Returns {@code type} with each nested class or array type that has no explicit nullability
+   * annotation marked with a synthetic {@code @NonNull} annotation. The top-level type itself is
+   * not changed. Type variables, wildcards, and captured types are left as is, since no annotation
+   * on them does not mean non-null.
+   */
+  @SuppressWarnings({"ReferenceEquality", "TypeEquals"})
+  private Type markNestedTypesNonNull(Type type) {
+    if (type instanceof Type.IntersectionClassType intersection) {
+      List<Type> components = new ArrayList<>();
+      boolean changed = false;
+      for (Type component : intersection.getComponents()) {
+        Type updated = markNestedTypesNonNull(component);
+        components.add(updated);
+        changed |= updated != component;
+      }
+      return changed
+          ? new Type.IntersectionClassType(
+              com.sun.tools.javac.util.List.from(components),
+              (Symbol.ClassSymbol) intersection.tsym,
+              intersection.allInterfaces)
+          : type;
+    }
+    if (type instanceof WildcardType wildcard
+        && wildcard.kind != BoundKind.UNBOUND
+        && wildcard.type != null) {
+      Type bound = markNonNullIfUnannotated(wildcard.type);
+      if (bound == wildcard.type) {
+        return type;
+      }
+      WildcardType result = TYPE_METADATA_BUILDER.createWildcardType(wildcard, bound);
+      result.bound = wildcard.bound;
+      return result;
+    }
+    if (type instanceof Type.ArrayType arrayType) {
+      Type elemType = arrayType.getComponentType();
+      Type newElemType = markNonNullIfUnannotated(elemType);
+      return newElemType == elemType
+          ? type
+          : TYPE_METADATA_BUILDER.createArrayType(arrayType, newElemType);
+    }
+    if (type instanceof ClassType classType && !classType.isRaw()) {
+      boolean changed = false;
+      List<Type> newTypeArgs = new ArrayList<>();
+      for (Type typeArg : classType.getTypeArguments()) {
+        Type newTypeArg = markNonNullIfUnannotated(typeArg);
+        changed |= newTypeArg != typeArg;
+        newTypeArgs.add(newTypeArg);
+      }
+      Type enclosingType = classType.getEnclosingType();
+      Type newEnclosingType = markNonNullIfUnannotated(enclosingType);
+      changed |= newEnclosingType != enclosingType;
+      return changed
+          ? TYPE_METADATA_BUILDER.createClassType(classType, newEnclosingType, newTypeArgs)
+          : type;
+    }
+    return type;
+  }
+
+  /**
+   * Like {@link #markNestedTypesNonNull(Type)}, but also marks {@code type} itself if it is an
+   * unannotated class or array type.
+   */
+  private Type markNonNullIfUnannotated(Type type) {
+    if (type instanceof WildcardType) {
+      return markNestedTypesNonNull(type);
+    }
+    if (!(type instanceof ClassType) && !(type instanceof Type.ArrayType)) {
+      return type;
+    }
+    Type result = type;
+    if (!GenericsUtils.isAnnotatedAsNullable(type, config)
+        && !GenericsUtils.isAnnotatedAsNonNull(type, config)) {
+      result =
+          TypeSubstitutionUtils.typeWithAnnot(
+              type, GenericsChecks.getSyntheticNonNullAnnotType(state));
+    }
+    return markNestedTypesNonNull(result);
+  }
+
+  /** Records nested structure without imposing root facts, including at local-variable roots. */
+  private void constrainTypePairStructure(Type s, Type t) {
+    // Use-site annotations override top-level nullness, not the variable's nested-type constraints.
+    InferenceVariable sStructure = inferenceVariableForStructure(s);
+    InferenceVariable tStructure = inferenceVariableForStructure(t);
+    if (tStructure != null) {
+      if (sStructure != null) {
+        addStructuralVariableEdge(sStructure, tStructure);
+      } else {
+        recordStructuredBound(tStructure, s, true);
+      }
+    } else if (sStructure != null) {
+      recordStructuredBound(sStructure, t, false);
+    }
+  }
+
+  /**
+   * Adds top-level nullness and nested-type constraints implied by {@code s <: t}.
+   *
+   * <p>Only a registered inference variable with no explicit root nullness annotation takes a
+   * top-level nullness constraint; see {@link #inferenceVariableForUse(Type)}. Annotated
+   * occurrences still identify their variable through {@link #inferenceVariableForStructure(Type)},
+   * so their nested declaration contracts and structural bounds are constrained independently of
+   * the root annotation. Other type variables, including enclosing type parameters, remain fixed
+   * evidence rather than inference variables; normal type compatibility checks report any
+   * incompatibility not handled by inference.
    *
    * @throws UnsatisfiableConstraintsException if the constraint leads to a contradiction
    */
@@ -474,9 +2801,10 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     InferenceVariable sVar = inferenceVariableForUse(s);
     InferenceVariable tVar = inferenceVariableForUse(t);
     if (sVar != null && tVar != null) {
-      getState(sVar).supertypes.add(tVar);
-      getState(tVar).subtypes.add(sVar);
+      addInferenceVariableEdge(sVar, tVar);
     }
+
+    constrainTypePairStructure(s, t);
 
     /* top-level nullability rules */
     if (isKnownNonNull(t) && sVar != null) {
@@ -502,10 +2830,12 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
       return false;
     }
     if (n == NullnessState.NULLABLE && !st.nullableAllowed) {
-      throw new UnsatisfiableConstraintsException(inferenceVar.typeVariable(), true);
+      throw new UnsatisfiableConstraintsException(
+          inferenceVar.typeVariable(), true, inferenceVar.site());
     }
     if (st.nullness != NullnessState.UNKNOWN) {
-      throw new UnsatisfiableConstraintsException(inferenceVar.typeVariable());
+      throw new UnsatisfiableConstraintsException(
+          inferenceVar.typeVariable(), false, inferenceVar.site());
     }
     st.nullness = n;
     return true;
@@ -513,21 +2843,92 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
   /* ───────────────────── helpers & stubs ───────────────────── */
 
-  private VarState getState(InferenceVariable inferenceVar) {
-    return vars.computeIfAbsent(
-        inferenceVar,
-        v ->
-            new VarState(
-                GenericsUtils.upperBoundIsNullable(v.typeVariable(), config, handler, state)));
+  /**
+   * Returns whether a handler explicitly models the bound of this variable's declaration as
+   * nullable, including when another solver supplied the fresh symbol.
+   */
+  private boolean hasNullableUpperBoundOverride(Element typeVariable) {
+    Symbol.TypeVariableSymbol symbol = (Symbol.TypeVariableSymbol) typeVariable;
+    while (symbol instanceof FreshTypeVariableSymbol freshSymbol) {
+      symbol = freshSymbol.declaredSymbol;
+    }
+    if (symbol.owner instanceof Symbol.MethodSymbol method) {
+      int index = method.getTypeParameters().indexOf(symbol);
+      return index >= 0 && handler.onOverrideMethodTypeVariableUpperBound(method, index, state);
+    }
+    if (symbol.owner instanceof Symbol.ClassSymbol clazz) {
+      int index = clazz.getTypeParameters().indexOf(symbol);
+      return index >= 0 && handler.onOverrideClassTypeVariableUpperBound(clazz.toString(), index);
+    }
+    return false;
+  }
+
+  /** Returns whether an instantiated upper bound permits a nullable inference result. */
+  private boolean upperBoundAllowsNullable(Type upperBound) {
+    return upperBoundAllowsNullable(upperBound, new IdentityHashMap<>());
   }
 
   /**
-   * If {@code t} is a use of an inference variable without a nullness override, returns that
-   * inference variable. Otherwise, returns {@code null}.
-   *
-   * @param t the type
-   * @return the inference variable used by {@code t}, or {@code null} if {@code t} should be
-   *     treated as a fixed type for inference
+   * Reads actual detached bound roots without consulting stale symbol-owned bounds exclusively.
+   * Declaration handlers and unannotated-code policy retain their existing precedence for symbolic
+   * variables. An unresolved cycle cannot supply a nullable contract.
+   */
+  private boolean upperBoundAllowsNullable(
+      Type upperBound, IdentityHashMap<Type, Boolean> visiting) {
+    if (visiting.put(upperBound, Boolean.TRUE) != null) {
+      return false;
+    }
+    if (GenericsUtils.isAnnotatedAsNonNull(upperBound, config)) {
+      return false;
+    }
+    if (GenericsUtils.isAnnotatedAsNullable(upperBound, config)) {
+      return true;
+    }
+    if (upperBound instanceof WildcardType || upperBound instanceof CapturedType) {
+      Type effective =
+          GenericsUtils.effectiveWildcardUpperBound(upperBound, state, config, handler);
+      return !(effective instanceof WildcardType)
+          && !(effective instanceof CapturedType)
+          && upperBoundAllowsNullable(effective, visiting);
+    }
+    return upperBound instanceof TypeVar typeVariable
+        && (GenericsUtils.upperBoundIsNullable(typeVariable.asElement(), config, handler, state)
+            || upperBoundAllowsNullable(typeVariable.getUpperBound(), visiting));
+  }
+
+  /** Creates nullness state once, including for registered variables without constraints. */
+  private VarState getState(InferenceVariable inferenceVar) {
+    VarState existing = vars.get(inferenceVar);
+    if (existing != null) {
+      return existing;
+    }
+    Type.TypeVar fresh = freshTypeVariableForInferenceVariable.get(inferenceVar);
+    boolean declarationAllowsNullable =
+        GenericsUtils.upperBoundIsNullable(inferenceVar.typeVariable(), config, handler, state)
+            || (fresh != null && upperBoundAllowsNullable(fresh.getUpperBound()));
+
+    // An explicit receiver-bound restriction still wins. Otherwise use the actual fresh contract,
+    // including structurally annotated intersections and restored detached peer bounds.
+    VarState created =
+        new VarState(
+            nullableAllowedForInferenceVariable.getOrDefault(
+                inferenceVar, declarationAllowsNullable));
+    vars.put(inferenceVar, created);
+    structuredConstraintVersion++;
+    return created;
+  }
+
+  /** Returns the registered inference variable even when this use overrides its root nullness. */
+  private @Nullable InferenceVariable inferenceVariableForStructure(Type type) {
+    return type instanceof TypeVar variable && !(type instanceof CapturedType)
+        ? inferenceVariables.get(variable.asElement())
+        : null;
+  }
+
+  /**
+   * Returns an inference variable only when its use has no explicit root nullness override. For
+   * nested-type constraints, {@link #inferenceVariableForStructure(Type)} identifies the variable
+   * even on annotated uses.
    */
   private @Nullable InferenceVariable inferenceVariableForUse(Type t) {
     if (!(t instanceof TypeVar tv)) {
@@ -537,8 +2938,8 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     // Only treat as an inference variable if the use _doesn't_ have an explicit @Nullable or
     // @NonNull annotation.
     if (inferenceVar == null
-        || Nullness.hasNullableAnnotation(tv.getAnnotationMirrors().stream(), config)
-        || Nullness.hasNonNullAnnotation(tv.getAnnotationMirrors().stream(), config)) {
+        || GenericsUtils.isAnnotatedAsNullable(tv, config)
+        || GenericsUtils.isAnnotatedAsNonNull(tv, config)) {
       return null;
     }
     return inferenceVar;
@@ -568,7 +2969,8 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     return !isKnownNullable(t)
         && !treatAsTypeVariableForInference(t)
         && (!(t instanceof TypeVar tv)
-            || Nullness.hasNonNullAnnotation(t.getAnnotationMirrors().stream(), config)
-            || !GenericsUtils.upperBoundIsNullable(tv.asElement(), config, handler, state));
+            || GenericsUtils.isAnnotatedAsNonNull(t, config)
+            || (!GenericsUtils.upperBoundIsNullable(tv.asElement(), config, handler, state)
+                && !upperBoundAllowsNullable(tv.getUpperBound())));
   }
 }

@@ -1,17 +1,22 @@
 package com.uber.nullaway.generics;
 
+import static com.uber.nullaway.NullabilityUtil.castToNonNull;
+
 import com.sun.source.tree.Tree;
 import com.sun.tools.javac.code.Type;
-import com.uber.nullaway.Config;
 import com.uber.nullaway.Nullness;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.lang.model.element.Element;
+import org.jspecify.annotations.Nullable;
 
 /**
- * An interface for solving constraints on type variables, such as subtype relationships between
- * types. This is used to determine the nullability of inferred type arguments at generic method
- * calls, constructor calls using the diamond operator, etc.
+ * Solves nullability constraints for site-specific type arguments. Javac supplies Java structure;
+ * inferred annotations and independent completion/consistency status describe each candidate.
  */
 public interface ConstraintSolver {
 
@@ -28,28 +33,67 @@ public interface ConstraintSolver {
   record InferenceVariable(Element typeVariable, Tree site) {}
 
   /**
-   * Registers the type variables whose nullability is inferred at {@code site}. Must be called once
-   * per site in an inference problem, before adding constraints involving these variables; type
-   * variables not registered via this method are treated as fixed types.
+   * Candidate types and the status of each registered variable. Only candidates absent from both
+   * status sets may be applied as full substitutions.
    *
-   * <p>Returns a fresh type variable for each declared type variable. Callers must substitute these
-   * fresh type variables for the declared ones in all types used to generate constraints for {@code
-   * site}, so that each occurrence of a type variable in a constraint identifies the site it
-   * belongs to. The fresh type variables have the same name and owner as the declared type
-   * variables, with references in their upper bounds rebound to the fresh variables. Their symbols
-   * retain the original declaration for library-modeled bound nullability, even when a separate
-   * inference problem treats the fresh variables as fixed types.
+   * @param inferredTypes a candidate for every variable; unconstrained fixed types remain symbolic
+   * @param incompleteVariables variables whose Java structure is unconfirmed, or depends on one
+   * @param inconsistentVariables variables whose bounds contradict one another
+   */
+  record Solution(
+      Map<InferenceVariable, Type> inferredTypes,
+      Set<InferenceVariable> incompleteVariables,
+      Set<InferenceVariable> inconsistentVariables) {
+    /** Copies candidates and status sets into unmodifiable snapshots. */
+    public Solution {
+      inferredTypes = Collections.unmodifiableMap(new LinkedHashMap<>(inferredTypes));
+      incompleteVariables = Collections.unmodifiableSet(new LinkedHashSet<>(incompleteVariables));
+      inconsistentVariables =
+          Collections.unmodifiableSet(new LinkedHashSet<>(inconsistentVariables));
+    }
+
+    /** Returns whether every candidate is complete and consistent. */
+    public boolean isComplete() {
+      return incompleteVariables.isEmpty() && inconsistentVariables.isEmpty();
+    }
+
+    /** Returns whether this site's variables are complete and consistent. */
+    public boolean isCompleteForSite(Tree site) {
+      return incompleteVariables.stream().noneMatch(variable -> variable.site().equals(site))
+          && inconsistentVariables.stream().noneMatch(variable -> variable.site().equals(site));
+    }
+  }
+
+  /** Registers javac-inferred type arguments using the variables' declaration bounds. */
+  default Map<Element, Type.TypeVar> registerInferenceVariables(
+      Tree site, List<? extends Element> variables, Map<Element, Type> shapes) {
+    return registerInferenceVariables(site, variables, Map.of(), Set.copyOf(variables), shapes);
+  }
+
+  /**
+   * Registers fresh variables before constraint generation. Substitute them into this site's
+   * constraints; unregistered symbols remain fixed. Fresh upper bounds refer to fresh peers and
+   * retain the original library-modeled contracts.
    *
-   * @param site the tree whose type arguments are inferred
-   * @param typeVariables the declared type variables inferred at {@code site}
-   * @param javacInstantiations javac's inferred type arguments, keyed by declared type parameter;
-   *     any variable may be omitted and then receives at most a {@link TopLevelOnly} result. These
-   *     types supply Java structure only; their nullness annotations are not used to generate
-   *     inference constraints.
-   * @return a map from each declared type variable to its fresh type variable for {@code site}
+   * <p>Javac's inferred types determine the classes, array dimensions, and type-argument positions
+   * onto which nullness is copied. Missing instantiations leave candidates incomplete.
+   *
+   * @param site the inference site
+   * @param typeVariables the declared variables inferred at the site
+   * @param instantiatedUpperBounds receiver/class-substituted upper bounds; nullable library-model
+   *     overrides take precedence over their top-level nullness
+   * @param variablesWithNullnessMarkedBounds declarations with authoritative nullness bounds
+   * @param javacInstantiations attributed Java type arguments, keyed by declared variable element;
+   *     omitted entries yield incomplete results. These types supply Java structure only; their
+   *     nullness annotations do not generate inference constraints.
+   * @return a map from each declared variable to its fresh variable at {@code site}
    */
   Map<Element, Type.TypeVar> registerInferenceVariables(
-      Tree site, List<? extends Element> typeVariables, Map<Element, Type> javacInstantiations);
+      Tree site,
+      List<? extends Element> typeVariables,
+      Map<? extends Element, ? extends Type> instantiatedUpperBounds,
+      Set<? extends Element> variablesWithNullnessMarkedBounds,
+      Map<? extends Element, ? extends Type> javacInstantiations);
 
   /**
    * Returns whether {@code type}, including its nested types and bounds, mentions a fresh type
@@ -58,53 +102,14 @@ public interface ConstraintSolver {
    */
   boolean containsInferenceVariable(Type type);
 
-  /** An inferred type argument for one variable at a call site. */
-  sealed interface InferredType permits FullInferredType, TopLevelOnly {
-    /** Returns NONNULL or NULLABLE for the type argument itself. */
-    Nullness topLevelNullness(Config config);
-  }
-
   /**
-   * An inferred type, such as {@code List<@Nullable String>}, containing no inference variables.
+   * Returns the established top-level qualifier, NONNULL or NULLABLE, or null if no fact is known.
+   * Defaults and javac-attributed annotations do not establish a fact; NULL and BOTTOM are dataflow
+   * states, not type qualifiers.
    */
-  record FullInferredType(Type type) implements InferredType {
-    @Override
-    public Nullness topLevelNullness(Config config) {
-      return GenericsUtils.isAnnotatedAsNullable(type, config)
-          ? Nullness.NULLABLE
-          : Nullness.NONNULL;
-    }
-  }
+  @Nullable Nullness knownNullness(InferenceVariable variable);
 
-  /**
-   * An inferred top-level nullness qualifier. Consumers retain the attributed type's nested
-   * structure, including annotations restored by {@link NestedTypeVarSubstitutionRepairVisitor}.
-   */
-  record TopLevelOnly(Nullness nullness) implements InferredType {
-    /**
-     * Accepts only type qualifiers, not dataflow states.
-     *
-     * @throws IllegalArgumentException if nullness is neither NONNULL nor NULLABLE
-     */
-    public TopLevelOnly {
-      if (nullness != Nullness.NONNULL && nullness != Nullness.NULLABLE) {
-        throw new IllegalArgumentException("Expected an inferred top-level nullness qualifier");
-      }
-    }
-
-    @Override
-    public Nullness topLevelNullness(Config config) {
-      return nullness;
-    }
-  }
-
-  /**
-   * Exception thrown when the constraints added to the solver are determined to be unsatisfiable.
-   *
-   * <p>This is an unchecked exception since in our current solver implementation it needs to be
-   * thrown from an implementation of javac's TypeVisitor interface, which does not allow checked
-   * exceptions.
-   */
+  /** A proven contradiction, retained during constraint generation and reported by solve. */
   class UnsatisfiableConstraintsException extends RuntimeException {
     /** Declared type variable on which the contradiction was detected */
     private final Element typeVariable;
@@ -112,14 +117,28 @@ public interface ConstraintSolver {
     /** Whether a {@code @Nullable} constraint conflicts with the type variable's upper bound. */
     private final boolean causedByNonNullUpperBound;
 
+    /** Site owning the conflicting inference variable, when available. */
+    private final @Nullable Tree inferenceSite;
+
     public UnsatisfiableConstraintsException(Element typeVariable) {
       this(typeVariable, false);
     }
 
     public UnsatisfiableConstraintsException(
         Element typeVariable, boolean causedByNonNullUpperBound) {
+      this(typeVariable, causedByNonNullUpperBound, null);
+    }
+
+    /** Records the declaration, root-bound cause, and owning inference site of a contradiction. */
+    public UnsatisfiableConstraintsException(
+        Element typeVariable, boolean causedByNonNullUpperBound, @Nullable Tree inferenceSite) {
       this.typeVariable = typeVariable;
       this.causedByNonNullUpperBound = causedByNonNullUpperBound;
+      this.inferenceSite = inferenceSite;
+    }
+
+    public @Nullable Tree getInferenceSite() {
+      return inferenceSite;
     }
 
     public Element getTypeVariable() {
@@ -132,21 +151,66 @@ public interface ConstraintSolver {
   }
 
   /**
-   * Add a subtype constraint between two types. Also constrains nested types appropriately (e.g.,
-   * generic type parameters of the two types must have identical nullability). Inference variables
-   * must appear in the types as the fresh type variables returned by {@link
-   * #registerInferenceVariables(Tree, List, Map)}.
-   *
-   * <p>The solver records the first contradiction detected while adding constraints and ignores
-   * subsequent constraints. {@link #solve()} throws the recorded contradiction.
-   *
-   * @param subtype the subtype
-   * @param supertype the supertype
-   * @param localVariableType whether this constraint arises from assigning to a local variable. In
-   *     such a case, the top-level types are not constrained to be subtypes (as local variable
-   *     types are separately inferred), but the nested types are still constrained.
+   * A proven nested declaration-bound violation with no safe annotation source for ordinary
+   * compatibility diagnostics. The caller reports the lower/upper pair at the owning site.
    */
-  void addSubtypeConstraint(Type subtype, Type supertype, boolean localVariableType);
+  class NestedUpperBoundViolationException extends UnsatisfiableConstraintsException {
+    private final Type lowerBound;
+    private final Type upperBound;
+
+    /** Records the inference site and the lower/declaration-bound pair proving the violation. */
+    public NestedUpperBoundViolationException(
+        Element typeVariable, Tree site, Type lowerBound, Type upperBound) {
+      super(typeVariable, false, site);
+
+      this.lowerBound = lowerBound;
+      this.upperBound = upperBound;
+    }
+
+    public Tree getSite() {
+      return castToNonNull(getInferenceSite());
+    }
+
+    public Type getLowerBound() {
+      return lowerBound;
+    }
+
+    public Type getUpperBound() {
+      return upperBound;
+    }
+  }
+
+  /**
+   * Constrains the subtype relation, including nested positions. Inference variables must use the
+   * fresh symbols returned by registration. A local-variable target excludes only top-level
+   * nullness. The first contradiction is retained for {@link #solve()}; later constraints are
+   * ignored.
+   */
+  default void addSubtypeConstraint(Type subtype, Type supertype, boolean localVariableType) {
+    addSubtypeConstraint(subtype, supertype, localVariableType, (sub, sup, local) -> false);
+  }
+
+  /** Handles a reduced qualifier relation; returning true suppresses ordinary leaf reduction. */
+  @FunctionalInterface
+  interface QualifierConstraintHandler {
+    /**
+     * Consumes a leaf after structural/wildcard dispatch, before fixed-variable bound expansion.
+     * {@code localVariableType} suppresses root inference only; nested positions are not local
+     * roots.
+     */
+    boolean handle(Type subtype, Type supertype, boolean localVariableType);
+  }
+
+  /**
+   * Adds a relation with a handler scoped to this reduction and its nested positions.
+   * Contradictions, including those raised by the handler, are retained for {@link #solve()}, not
+   * thrown here.
+   */
+  void addSubtypeConstraint(
+      Type subtype,
+      Type supertype,
+      boolean localVariableType,
+      QualifierConstraintHandler qualifierHandler);
 
   /**
    * Returns whether adding a constraint detected a contradiction that {@link #solve()} will report.
@@ -154,18 +218,12 @@ public interface ConstraintSolver {
   boolean hasDeferredFailure();
 
   /**
-   * Returns an immutable map of inferred type arguments. Variables with neither top-level
-   * constraints nor supported type bounds are omitted.
+   * Solves the collected constraints and checks each candidate against its bounds. Missing or
+   * unsupported Java structure leaves a candidate incomplete; contradictory bounds make it
+   * inconsistent. Such candidates may supply diagnostic annotations, but not full substitutions.
    *
-   * <p>A full substitution requires javac's instantiation to be a non-raw class or array type,
-   * including enclosing types, without wildcards, captures, or fixed type variables. A dependency
-   * cycle, a declared bound that names another inference variable (as in {@code <T, U extends T>}),
-   * or disagreement at an invariant position, such as lower bounds {@code List<String>} and {@code
-   * List<@Nullable String>}, leaves only top-level nullability available. See {@link
-   * FullTypeBounds} for the resolution rules.
-   *
-   * @return inferred type arguments keyed by call-specific inference variables
-   * @throws UnsatisfiableConstraintsException if top-level constraints are unsatisfiable
+   * @return candidates for every registered variable, with independent status sets
+   * @throws UnsatisfiableConstraintsException if the collected constraints prove a contradiction
    */
-  Map<InferenceVariable, InferredType> solve() throws UnsatisfiableConstraintsException;
+  Solution solve() throws UnsatisfiableConstraintsException;
 }

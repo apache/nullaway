@@ -19,17 +19,9 @@ import javax.lang.model.element.Element;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Visitor that collects every TypeVar whose symbol matches a given Element or predicate.
- *
- * <p>Usage:
- *
- * <pre>{@code
- * TypeVarWithSymbolCollector v = new TypeVarWithSymbolCollector(elem);
- * rootType.accept(v, null);
- * Set<TypeVar> matches = v.getMatches();
- * }</pre>
- *
- * <p>Not safe to run multiple times; create a fresh visitor for each root type to scan.
+ * Collects type-variable occurrences selected by symbol, including nested types and bounds.
+ * Identity tracking stops recursive bounds while retaining annotation-distinct occurrences. Prefer
+ * the static helpers for an independent scan; visitor instances accumulate results.
  */
 public final class TypeVarWithSymbolCollector
     extends Types.DefaultTypeVisitor<@Nullable Void, @Nullable Void> {
@@ -37,6 +29,7 @@ public final class TypeVarWithSymbolCollector
   private final Predicate<Element> symbolPredicate;
   private final Set<TypeVar> matches = new LinkedHashSet<>();
 
+  /** Creates a collector for occurrences of a single type variable symbol. */
   public TypeVarWithSymbolCollector(Element symbol) {
     this(candidate -> Objects.equals(candidate, symbol));
   }
@@ -46,7 +39,19 @@ public final class TypeVarWithSymbolCollector
     this.symbolPredicate = symbolPredicate;
   }
 
-  private final Set<Type> seen = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+  /** Collects matching occurrences with a single cycle-safe traversal of {@code type}. */
+  public static Set<TypeVar> collectMatching(Type type, Predicate<Element> symbolPredicate) {
+    TypeVarWithSymbolCollector collector = new TypeVarWithSymbolCollector(symbolPredicate);
+    collector.scan(type);
+    return collector.getMatches();
+  }
+
+  /** Tests symbol membership without rescanning the type once for each candidate symbol. */
+  public static boolean containsAny(Type type, Predicate<Element> symbolPredicate) {
+    return !collectMatching(type, symbolPredicate).isEmpty();
+  }
+
+  private final Set<Type> seen = Collections.newSetFromMap(new IdentityHashMap<>());
 
   /** Walk a (possibly null) type. */
   private void scan(@Nullable Type t) {
@@ -55,7 +60,7 @@ public final class TypeVarWithSymbolCollector
     }
   }
 
-  /** Results (unmodifiable). */
+  /** Returns an unmodifiable view of accumulated matches. */
   public Set<TypeVar> getMatches() {
     return Collections.unmodifiableSet(matches);
   }
@@ -74,6 +79,11 @@ public final class TypeVarWithSymbolCollector
   // ---- Common container types ----
   @Override
   public @Nullable Void visitClassType(ClassType t, @Nullable Void p) {
+    if (t instanceof Type.IntersectionClassType intersection) {
+      for (Type component : intersection.getExplicitComponents()) {
+        scan(component);
+      }
+    }
     for (Type arg : t.getTypeArguments()) {
       scan(arg);
     }
