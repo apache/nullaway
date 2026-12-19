@@ -12,6 +12,7 @@ import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
 import com.google.errorprone.util.ASTHelpers;
+import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ReturnTree;
@@ -59,14 +60,26 @@ public class GenericInferencePerformanceTests {
             "Test.java",
             """
             import java.util.Optional;
+            import java.util.function.Function;
             import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
 
             @NullMarked
             class Test {
-              static String fallback() { return "fallback"; }
+              static @Nullable String fallback() { return null; }
+              static <T extends @Nullable Object> T consume(T seed, Function<T, T> use) {
+                return use.apply(seed);
+              }
 
-              String useFallback(Optional<String> optional) {
+              @Nullable String useFallback(Optional<String> optional) {
                 return optional.orElseGet(Test::fallback);
+              }
+
+              @Nullable String useFallbackInsideLambda(Optional<String> optional, boolean choice) {
+                return consume("seed", supplied -> {
+                  var result = optional.orElseGet(Test::fallback);
+                  return choice ? result : result;
+                });
               }
             }
             """)
@@ -144,7 +157,7 @@ public class GenericInferencePerformanceTests {
   }
 
   /**
-   * Queries a standalone PolyNull call twice and counts inference runs through {@link
+   * Counts standalone PolyNull inference runs through {@link
    * Handler#onMethodReferenceReturnNullnessHint}.
    */
   @BugPattern(summary = "Checks reuse of standalone PolyNull inference", severity = SUGGESTION)
@@ -153,10 +166,13 @@ public class GenericInferencePerformanceTests {
 
     @Override
     public Description matchMethod(MethodTree tree, VisitorState state) {
-      if (!tree.getName().contentEquals("useFallback")) {
+      if (!tree.getName().contentEquals("useFallback")
+          && !tree.getName().contentEquals("useFallbackInsideLambda")) {
         return NO_MATCH;
       }
       NullAway analysis = new NullAway(state.errorProneOptions().getFlags());
+      CompilationUnitTree unit = state.getPath().getCompilationUnit();
+      analysis.matchCompilationUnit(unit, state.withPath(new TreePath(unit)));
       AtomicInteger inferenceRuns = new AtomicInteger();
       Handler handler =
           new Handler() {
@@ -183,13 +199,13 @@ public class GenericInferencePerformanceTests {
       TreePath callPath = TreePath.getPath(state.getPath(), call);
       VisitorState callState = state.withPath(callPath);
       for (int query = 1; query <= 2; query++) {
-        assertWithMessage("return nullness of orElseGet, query %s", query)
+        assertWithMessage("return nullness of %s, query %s", call, query)
             .that(
                 checks.getGenericReturnNullnessAtInvocation(
                     ASTHelpers.getSymbol(call), call, callPath, callState, false))
-            .isEqualTo(Nullness.NONNULL);
+            .isEqualTo(Nullness.NULLABLE);
       }
-      assertWithMessage("inference runs for two queries of optional.orElseGet(Test::fallback)")
+      assertWithMessage("standalone PolyNull inference runs in %s", tree.getName())
           .that(inferenceRuns.get())
           .isEqualTo(1);
       return NO_MATCH;
