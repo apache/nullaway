@@ -591,6 +591,15 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
                   value = null;
                 }
               }
+              void varQualifierAfterBackEdge(boolean again) {
+                String value = "initial";
+                while (again) {
+                  var box = box(value);
+                  // BUG: Diagnostic contains: dereferenced expression 'from(box::get)' is @Nullable
+                  from(box::get).length();
+                  value = null;
+                }
+              }
               void nonNullAfterBackEdge(boolean again) {
                 String value = "initial";
                 while (again) {

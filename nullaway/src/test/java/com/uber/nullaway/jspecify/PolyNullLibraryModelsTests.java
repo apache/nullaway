@@ -818,6 +818,13 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
                   value = null;
                 }
               }
+              void nullableComputationWithUnusedResult(boolean again, Map<String, String> map, String key) {
+                String value = "initial";
+                while (again) {
+                  map.computeIfAbsent(key, box(value)::get);
+                  value = null;
+                }
+              }
               void nonNullComputation(boolean again, Map<String, String> map, String key) {
                 String value = "initial";
                 while (again) {

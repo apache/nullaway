@@ -1942,7 +1942,13 @@ public final class GenericsChecks {
         memberReferenceTree, referencedMethod, targetType, state, /* calledFromDataflow= */ false);
   }
 
-  /** Resolves a method reference using the caller's dataflow context for its qualifier. */
+  /**
+   * Resolves a method reference's method and functional-interface types and return-nullness hint.
+   *
+   * <p>Follows the contract of {@link #resolveMemberReference(MemberReferenceTree,
+   * Symbol.MethodSymbol, Type, VisitorState)}. When {@code calledFromDataflow} is true, treats
+   * qualifier type inference as part of dataflow analysis.
+   */
   @Nullable ResolvedMethodReference resolveMemberReference(
       MemberReferenceTree memberReferenceTree,
       Symbol.MethodSymbol referencedMethod,
