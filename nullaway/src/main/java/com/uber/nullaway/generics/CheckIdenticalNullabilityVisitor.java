@@ -78,7 +78,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   }
 
   /**
-   * Runs shared comparisons once where this visitor records for creating diagnostic messages; {@code null} for an ordinary check.
+   * Runs shared comparisons once where this visitor records for creating diagnostic messages;
+   * {@code null} for an ordinary check.
    */
   private final @Nullable RecordingGraph recordingGraph;
 
