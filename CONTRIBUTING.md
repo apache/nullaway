@@ -117,3 +117,45 @@ disclosures (taken from the [JabRef policy](https://github.com/JabRef/jabref/blo
 
 <!-- second example -->
 > I used ChatGPT to help me understand an error message and suggest debugging steps. I implemented the fix myself after verifying it.
+
+License checks in CI
+--------------------
+
+Run the same header checks as the `Apache license headers` CI job:
+
+```bash
+python -B -m unittest discover -s scripts -p 'test_*license*.py'
+python scripts/update_license_headers.py --check
+python scripts/check_licenses.py
+```
+
+The RAT check requires Python 3, Git and Java 11 or newer. It downloads Apache RAT
+0.16.1 from Maven Central on first use, verifies its pinned SHA-256 on every run,
+and scans current working-tree versions of tracked files, including hidden
+files. Add new files to Git before checking them. The report is written to
+`build/license-check/rat-report.xml`; untracked files and build outputs are not
+scanned. Missing, unrecognized or unapproved headers fail the check.
+
+`config/license-exclusions.txt` defines NullAway's header-audit scope following
+the [project review decision](https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155).
+Excluded roles are Markdown documentation, plain-text/data files, JSON, Git
+ignore/attribute files, and legal texts. The list uses full-path Python globs;
+tests cover nested paths and verify that ordinary code remains audited.
+Upstream patches and binary resources remain explicitly listed. No blanket
+code-directory or named Java-file exceptions are used.
+Do not exclude code extensions or modules to silence failures. These are project
+review decisions, not blanket ASF exemptions for those file types. Preserve
+third-party notices rather than replacing them with ASF headers.
+
+After building distribution artifacts, Linux CI runs `./gradlew sourceDistribution`,
+`python scripts/check_jar_licenses.py` and `python scripts/check_license_generation.py`.
+Those checks verify generated legal resources and exercise dependency-resolution
+changes, missing metadata, exception guards and rebuilds from source releases.
+The required `CI gate` includes the header job as well as the build jobs.
+
+See the [ASF source-header policy](https://www.apache.org/legal/src-headers.html#headers),
+[documentation guidance](https://www.apache.org/legal/src-headers.html#faq-docs),
+[header exceptions](https://www.apache.org/legal/src-headers.html#faq-exceptions)
+and [package-specific licensing requirements](https://www.apache.org/legal/release-policy.html#licensing-documentation).
+ASF policy requires appropriate licensing; it does not prescribe RAT or these
+particular scripts, and passing them is not legal release approval.
