@@ -1,10 +1,13 @@
 name: Continuous integration
 on:
-  merge_group:
   pull_request:
+  # The merge queue tests each entry on a gh-readonly-queue/master/... branch that it pushes as
+  # github-merge-queue[bot], and that push starts this workflow. A merge_group event starts no workflow
+  # when GITHUB_TOKEN put the PR in the queue, as renovate-automerge does.
   push:
     branches:
       - master
+      - gh-readonly-queue/master/**
 # Cancel in-progress runs for pull requests, but not for master branch pushes or merge queue
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -42,7 +45,7 @@ jobs:
           distribution: 'temurin'
           check-latest: 'true'
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: List toolchains
         run: ./gradlew javaToolchains
       - name: Check formatting
@@ -127,7 +130,7 @@ jobs:
           java-version: 25
           distribution: 'temurin'
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Test with Error Prone snapshot
         env:
           ORG_GRADLE_PROJECT_errorProneSnapshotsUsername: ${{ github.actor }}
@@ -150,32 +153,32 @@ jobs:
           - project: caffeine
             url: https://github.com/ben-manes/caffeine.git
             branch: master
-            sha: cc8505dbbacda9256c048c4c186e896f8fcb01f8
+            sha: ed4e7fd52f183c71dc79d02907d8a17b626ecfbf
             build: JAVA_VERSION=26 ./gradlew --init-script use-snapshot.gradle.kts compileAllJava
           - project: spring-framework
             url: https://github.com/spring-projects/spring-framework.git
             branch: main
-            sha: fe4f1859749febef72762b4b86e1ffff5d2d989c
+            sha: 0f5917c1f22796e71dfaba6b81f2afd563e2c64c
             build: ./gradlew --init-script use-snapshot.gradle.kts compileAllJava
           - project: junit-framework
             url: https://github.com/junit-team/junit-framework.git
             branch: main
-            sha: 5f34d9b462689e61f5fa4a654e250da175dccb59
+            sha: ffdb33a4b635d4daadaeabdfd59c9d9663922441
             build: ./gradlew --init-script use-snapshot.gradle.kts compileAllJava
           - project: spring-boot
             url: https://github.com/spring-projects/spring-boot.git
             branch: main
-            sha: bdad4a35b852f68eaf402ddc471beb19c448245f
+            sha: cdbfc33cddc8d1809f6b8c343ce824c30aa5cb10
             build: ./gradlew --init-script use-snapshot.gradle.kts compileAllJava
           - project: reactor-core
             url: https://github.com/reactor/reactor-core.git
             branch: main
-            sha: 21c0a1c9dd79b742f09e57294271f13416d790a6
+            sha: 99ecefae6d13ded28d4c4e41af413b85b9ba2933
             build: ./gradlew --init-script use-snapshot.gradle.kts compileAllJava
           - project: spring-batch
             url: https://github.com/spring-projects/spring-batch.git
             branch: main
-            sha: 86b656768ab09cf5d2b1b07f650a987652cd3e1b
+            sha: 35b8fa0ea339d4473b28eb6dd3d5abd6a224ca3e
             build: ./mvnw -B -ntp -nsu -Dnullaway.version="$NULLAWAY_VERSION" -Dspring-javaformat.skip=true test-compile
           - project: vavr
             url: https://github.com/vavr-io/vavr.git
@@ -185,7 +188,7 @@ jobs:
           - project: calcite
             url: https://github.com/apache/calcite.git
             branch: main
-            sha: 4973f548c8056488a36338a0f65a67c2ea63a226
+            sha: a6341edadae6a485c42481fae2bd3f6ef22dde50
             build: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --init-script use-snapshot.gradle.kts -PenableErrorprone classes jmhClasses
     permissions:
       contents: read
@@ -204,7 +207,7 @@ jobs:
             25
           distribution: 'temurin'
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Publish to Maven Local
         env:
           ORG_GRADLE_PROJECT_RELEASE_SIGNING_ENABLED: 'false'
@@ -270,7 +273,7 @@ jobs:
           java-version: 25
           distribution: 'temurin'
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Verify snapshot version
         run: grep -Eq '^VERSION_NAME=.*-SNAPSHOT$' gradle.properties
       - name: Publish snapshot
