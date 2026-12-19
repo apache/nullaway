@@ -1922,6 +1922,8 @@ public final class GenericsChecks {
             .asMethodType();
     Type fiReturnType =
         getReturnTypeForInference(fiMethod, fiMethodTypeAsMember.getReturnType(), state);
+    // save the previous lambdaParameterTypesForInference map so we can restore it after handling
+    // the lambda body
     Map<Symbol, Type> previousParameterTypes = lambdaParameterTypesForInference;
     var previousPolyNullness = provisionalPolyNullness;
     try {
