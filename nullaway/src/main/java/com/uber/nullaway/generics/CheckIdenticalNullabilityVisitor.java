@@ -173,8 +173,12 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   }
 
   /**
-   * Creates a visitor that compares inherited views using the nullness scopes of their
-   * declarations.
+   * Creates an override visitor that compares inherited views in their declaration scopes. When
+   * comparing a bare wildcard, the visitor takes the effective upper bound's nullness defaults from
+   * the formal type parameter's declaration.
+   *
+   * @param prepareSupertype supplies each direct supertype clause with the nullness of the scope
+   *     where it was declared
    */
   static CheckIdenticalNullabilityVisitor forOverride(
       VisitorState state,
