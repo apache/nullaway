@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import static com.google.common.base.Verify.verify;
@@ -179,6 +196,12 @@ public final class GenericsChecks {
    */
   private final IdentityHashMap<MethodInvocationTree, Nullness> separatelyInferredPolyNullness =
       new IdentityHashMap<>();
+
+  /**
+   * Standalone PolyNull results for the current provisional lambda parameter types. A nested lambda
+   * that introduces provisional parameter types gets its own cache.
+   */
+  private @Nullable IdentityHashMap<MethodInvocationTree, Nullness> provisionalPolyNullness;
 
   /**
    * Tracks generic method invocations currently undergoing nested-nullability repair so re-entrant
@@ -460,190 +483,42 @@ public final class GenericsChecks {
 
   private void reportInvalidAssignmentInstantiationError(
       Tree tree, Type lhsType, Type rhsType, VisitorState state) {
+    reportNullabilityMismatch(
+        tree, ErrorMessage.MessageTypes.ASSIGN_GENERIC_NULLABLE, lhsType, rhsType, state);
+  }
+
+  /**
+   * Reports at {@code tree} that {@code sourceType} cannot be assigned to {@code targetType}, with
+   * the message {@link NullabilityMismatchMessage} builds, or with its one-line fallback where
+   * building throws. A suppressed error builds no message, since building one reruns the check.
+   */
+  private void reportNullabilityMismatch(
+      Tree tree,
+      ErrorMessage.MessageTypes messageType,
+      Type targetType,
+      Type sourceType,
+      VisitorState state) {
     ErrorBuilder errorBuilder = analysis.getErrorBuilder();
-    String msg = errorMessageForIncompatibleTypesAtPseudoAssignment(lhsType, rhsType, state);
-    ErrorMessage errorMessage =
-        new ErrorMessage(ErrorMessage.MessageTypes.ASSIGN_GENERIC_NULLABLE, msg);
     state.reportMatch(
         errorBuilder.createErrorDescription(
-            errorMessage, analysis.buildDescription(tree), state, null));
+            messageType,
+            () -> {
+              try {
+                return new NullabilityMismatchMessage(this, config, handler, state)
+                    .build(targetType, sourceType);
+              } catch (RuntimeException | AssertionError e) {
+                return NullabilityMismatchMessage.fallback(
+                    targetType, sourceType, e, state, config);
+              }
+            },
+            analysis.buildDescription(tree),
+            state));
   }
-
-  private String errorMessageForIncompatibleTypesAtPseudoAssignment(
-      Type lhsType, Type rhsType, VisitorState state) {
-    String prettyRhsType = prettyTypeForError(rhsType, state);
-    String prettyLhsType = prettyTypeForError(lhsType, state);
-    String result =
-        String.format(
-            "incompatible types: %s cannot be converted to %s", prettyRhsType, prettyLhsType);
-    boolean allowNonCaptureMismatch = prettyRhsType.equals(prettyLhsType);
-    WildcardBoundMismatch wildcardBoundMismatch =
-        firstWildcardBoundMismatch(lhsType, rhsType, state, allowNonCaptureMismatch);
-    if (wildcardBoundMismatch != null) {
-      result += " (" + describeWildcardBoundMismatch(wildcardBoundMismatch) + ")";
-    }
-    if (!ASTHelpers.isSameType(lhsType, rhsType, state)
-        && lhsType.getKind() == TypeKind.DECLARED
-        && rhsType.getKind() == TypeKind.DECLARED) {
-      Symbol.TypeSymbol lhsSym = lhsType.asElement();
-      if (lhsSym instanceof Symbol.ClassSymbol classSymbol) {
-        Type asSuper =
-            TypeSubstitutionUtils.asSuper(state.getTypes(), rhsType, classSymbol, config);
-        if (asSuper != null) {
-          result +=
-              String.format(
-                  " (%s is a subtype of %s)", prettyRhsType, prettyTypeForError(asSuper, state));
-        }
-      }
-    }
-    return result;
-  }
-
-  /**
-   * Returns the first wildcard bound difference between {@code lhsType} and {@code rhsType}, or
-   * {@code null} if no such difference can be found. Recursively traverses {@code lhsType} and
-   * {@code rhsType} to find such a difference.
-   *
-   * <p>This is especially useful when two types pretty-print identically, but differ in the
-   * effective upper bound of a wildcard nested somewhere inside the type.
-   *
-   * @param lhsType the lhs (target) type
-   * @param rhsType the rhs (source) type
-   * @param state the visitor state
-   * @param allowNonCaptureMismatch whether a mismatch may be returned when neither causal wildcard
-   *     is captured. Such details are useful when the full types print identically, but redundant
-   *     when the full types already expose the difference.
-   */
-  private @Nullable WildcardBoundMismatch firstWildcardBoundMismatch(
-      Type lhsType, Type rhsType, VisitorState state, boolean allowNonCaptureMismatch) {
-    // base case: both wildcard types
-    Type.WildcardType lhsWildcard = GenericsUtils.asWildcard(lhsType);
-    Type.WildcardType rhsWildcard = GenericsUtils.asWildcard(rhsType);
-    if (lhsWildcard != null && rhsWildcard != null) {
-      if (!allowNonCaptureMismatch
-          && !(lhsType instanceof Type.CapturedType)
-          && !(rhsType instanceof Type.CapturedType)) {
-        return null;
-      }
-      return wildcardBoundMismatch(lhsType, rhsType, lhsWildcard, rhsWildcard, state);
-    }
-    if (lhsType instanceof Type.ClassType lhsClassType && rhsType instanceof Type.ClassType) {
-      Type rhsTypeAsSuper =
-          TypeSubstitutionUtils.asSuper(
-              state.getTypes(), rhsType, (Symbol.ClassSymbol) lhsType.tsym, config);
-      if (!(rhsTypeAsSuper instanceof Type.ClassType rhsClassType)
-          || rhsTypeAsSuper.isRaw()
-          || lhsType.isRaw()) {
-        return null;
-      }
-      List<Type> lhsTypeArguments = lhsClassType.getTypeArguments();
-      List<Type> rhsTypeArguments = rhsClassType.getTypeArguments();
-      if (lhsTypeArguments.size() != rhsTypeArguments.size()) {
-        return null;
-      }
-      for (int i = 0; i < lhsTypeArguments.size(); i++) {
-        WildcardBoundMismatch mismatch =
-            firstWildcardBoundMismatch(
-                lhsTypeArguments.get(i), rhsTypeArguments.get(i), state, allowNonCaptureMismatch);
-        if (mismatch != null) {
-          return mismatch;
-        }
-      }
-      return firstWildcardBoundMismatch(
-          lhsClassType.getEnclosingType(),
-          rhsClassType.getEnclosingType(),
-          state,
-          allowNonCaptureMismatch);
-    }
-    if (lhsType instanceof Type.ArrayType lhsArrayType
-        && rhsType instanceof Type.ArrayType rhsArrayType) {
-      return firstWildcardBoundMismatch(
-          lhsArrayType.elemtype, rhsArrayType.elemtype, state, allowNonCaptureMismatch);
-    }
-    return null;
-  }
-
-  /**
-   * Creates a structured mismatch for two wildcards with visibly different effective upper bounds,
-   * or returns {@code null} if those bounds pretty-print the same.
-   */
-  private @Nullable WildcardBoundMismatch wildcardBoundMismatch(
-      Type lhsType,
-      Type rhsType,
-      Type.WildcardType lhsWildcard,
-      Type.WildcardType rhsWildcard,
-      VisitorState state) {
-    Type lhsUpperBound = GenericsUtils.wildcardUpperBound(lhsWildcard, state, config, handler);
-    Type rhsUpperBound = GenericsUtils.wildcardUpperBound(rhsWildcard, state, config, handler);
-    String prettyLhsUpperBound = prettyTypeForError(lhsUpperBound, state);
-    String prettyRhsUpperBound = prettyTypeForError(rhsUpperBound, state);
-    if (!prettyLhsUpperBound.equals(prettyRhsUpperBound)) {
-      return new WildcardBoundMismatch(lhsType, rhsType, prettyLhsUpperBound, prettyRhsUpperBound);
-    }
-    return null;
-  }
-
-  /**
-   * Describes a wildcard-bound mismatch, including provenance for every captured wildcard that
-   * directly participates in that mismatch.
-   */
-  private static String describeWildcardBoundMismatch(WildcardBoundMismatch mismatch) {
-    String result =
-        String.format(
-            "target wildcard upper bound is %s; source wildcard upper bound is %s",
-            mismatch.prettyTargetUpperBound(), mismatch.prettySourceUpperBound());
-    String targetCaptureDescription =
-        captureProvenanceDescription(mismatch.targetWildcardType(), "target");
-    if (targetCaptureDescription != null) {
-      result += "; " + targetCaptureDescription;
-    }
-    String sourceCaptureDescription =
-        captureProvenanceDescription(mismatch.sourceWildcardType(), "source");
-    if (sourceCaptureDescription != null) {
-      result += "; " + sourceCaptureDescription;
-    }
-    return result;
-  }
-
-  /** Returns a short description of the type parameter underlying a captured type, if available. */
-  private static @Nullable String captureProvenanceDescription(Type type, String assignmentRole) {
-    if (!(type instanceof Type.CapturedType capturedType)) {
-      return null;
-    }
-    Type.TypeVar formalTypeVariable = capturedType.wildcard.bound;
-    if (formalTypeVariable == null
-        || !(formalTypeVariable.tsym.owner instanceof Symbol.ClassSymbol owner)
-        || owner.getSimpleName().isEmpty()) {
-      return null;
-    }
-    return String.format(
-        "%s wildcard is the type argument for type variable %s of %s",
-        assignmentRole, formalTypeVariable.tsym.getSimpleName(), owner.getSimpleName());
-  }
-
-  /**
-   * A difference between the effective upper bounds of two corresponding wildcards.
-   *
-   * <p>The wildcard types are retained so the diagnostic can report provenance for the captured
-   * wildcard or wildcards that directly caused the mismatch, without reporting unrelated captures
-   * elsewhere in the enclosing types.
-   */
-  private record WildcardBoundMismatch(
-      Type targetWildcardType,
-      Type sourceWildcardType,
-      String prettyTargetUpperBound,
-      String prettySourceUpperBound) {}
 
   private void reportInvalidReturnTypeError(
-      Tree tree, Type methodType, Type returnType, VisitorState state) {
-    ErrorBuilder errorBuilder = analysis.getErrorBuilder();
-    ErrorMessage errorMessage =
-        new ErrorMessage(
-            ErrorMessage.MessageTypes.RETURN_NULLABLE_GENERIC,
-            errorMessageForIncompatibleTypesAtPseudoAssignment(methodType, returnType, state));
-    state.reportMatch(
-        errorBuilder.createErrorDescription(
-            errorMessage, analysis.buildDescription(tree), state, null));
+      ExpressionTree tree, Type methodType, Type returnType, VisitorState state) {
+    reportNullabilityMismatch(
+        tree, ErrorMessage.MessageTypes.RETURN_NULLABLE_GENERIC, methodType, returnType, state);
   }
 
   private void reportMismatchedTypeForTernaryOperator(
@@ -668,15 +543,12 @@ public final class GenericsChecks {
       Type actualParameterType,
       ExpressionTree paramExpression,
       VisitorState state) {
-    ErrorBuilder errorBuilder = analysis.getErrorBuilder();
-    ErrorMessage errorMessage =
-        new ErrorMessage(
-            ErrorMessage.MessageTypes.PASS_NULLABLE_GENERIC,
-            errorMessageForIncompatibleTypesAtPseudoAssignment(
-                formalParameterType, actualParameterType, state));
-    state.reportMatch(
-        errorBuilder.createErrorDescription(
-            errorMessage, analysis.buildDescription(paramExpression), state, null));
+    reportNullabilityMismatch(
+        paramExpression,
+        ErrorMessage.MessageTypes.PASS_NULLABLE_GENERIC,
+        formalParameterType,
+        actualParameterType,
+        state);
   }
 
   private void reportInvalidMethodReferenceReturnTypeError(
@@ -735,15 +607,13 @@ public final class GenericsChecks {
     String overriding = prettyTypeForError(overridingMethodReturnType, state);
     String message;
     if (returnTypeAsSuper != null) {
-      GenericTypePrettyPrintingVisitor printer =
-          new GenericTypePrettyPrintingVisitor(state, config);
       message =
           String.format(
               "Method returns %s, which is a subtype of %s, but the overridden method returns %s."
                   + " The type arguments have mismatched nullability.",
               overriding,
-              returnTypeAsSuper.accept(printer, false),
-              overriddenMethodReturnType.accept(printer, false));
+              prettyTypeWithNonNullComponents(returnTypeAsSuper, state),
+              prettyTypeWithNonNullComponents(overriddenMethodReturnType, state));
     } else {
       message =
           "Method returns "
@@ -1214,7 +1084,8 @@ public final class GenericsChecks {
   }
 
   /**
-   * Returns whether a computed type or generic-call inference result can be cached.
+   * Returns whether a computed type or generic-call inference result can be cached for the
+   * compilation unit.
    *
    * <p>Results computed during dataflow may depend on incomplete analysis results. Results computed
    * while provisional lambda parameter types are available may depend on unsolved outer inference
@@ -1871,7 +1742,7 @@ public final class GenericsChecks {
           calledFromDataflow);
     } else if (rhsExpr instanceof MemberReferenceTree memberReferenceTree) {
       handleMethodRefInGenericMethodInference(
-          state, solver, lhsType, memberReferenceTree, allInferenceSites);
+          state, solver, lhsType, memberReferenceTree, allInferenceSites, calledFromDataflow);
     } else if (solver.hasDeferredFailure()) {
       // Type refinement here can run dataflow again for each enclosing lambda. Leave nested calls
       // to their own inference. Calls already registered still share the enclosing failure (#2198).
@@ -1950,6 +1821,7 @@ public final class GenericsChecks {
     // save the previous lambdaParameterTypesForInference map so we can restore it after handling
     // the lambda body
     Map<Symbol, Type> previousParameterTypes = lambdaParameterTypesForInference;
+    var previousPolyNullness = provisionalPolyNullness;
     try {
       if (((JCTree.JCLambda) lambda).paramKind == JCTree.JCLambda.ParameterKind.IMPLICIT) {
         if (!solver.hasDeferredFailure()) {
@@ -1964,6 +1836,7 @@ public final class GenericsChecks {
                 castToNonNull(ASTHelpers.getSymbol(params.get(i))), fiParameterTypes.get(i));
           }
           lambdaParameterTypesForInference = parameterTypes;
+          provisionalPolyNullness = new IdentityHashMap<>();
         }
       } else {
         // An explicitly typed parameter must accept every argument of the functional interface
@@ -2018,6 +1891,7 @@ public final class GenericsChecks {
     } finally {
       // Restore even if constraint generation fails or re-enters inference for a nested lambda.
       lambdaParameterTypesForInference = previousParameterTypes;
+      provisionalPolyNullness = previousPolyNullness;
     }
   }
 
@@ -2039,13 +1913,15 @@ public final class GenericsChecks {
    * @param allInferenceSites the sites that share this inference result, or {@code null} for
    *     standalone method reference inference. A reference is added if it omits generic method type
    *     arguments or its ground target type contains one of this problem's inference variables.
+   * @param calledFromDataflow whether the surrounding inference runs during dataflow analysis
    */
   private void handleMethodRefInGenericMethodInference(
       VisitorState state,
       ConstraintSolver solver,
       Type lhsType,
       MemberReferenceTree memberReferenceTree,
-      @Nullable Set<Tree> allInferenceSites) {
+      @Nullable Set<Tree> allInferenceSites,
+      boolean calledFromDataflow) {
     Symbol.MethodSymbol referencedMethod = ASTHelpers.getSymbol(memberReferenceTree);
     Map<Element, Type.TypeVar> inferenceVariables;
     if (referencedMethod != null
@@ -2069,6 +1945,7 @@ public final class GenericsChecks {
         groundTargetType,
         memberReferenceTree,
         state,
+        calledFromDataflow,
         (subtype, supertype, relationKind) -> {
           // Use the reference-specific inference variables in place of the referenced method's
           // declared type variables. Only the side of the relation coming from the referenced
@@ -2118,6 +1995,23 @@ public final class GenericsChecks {
       Symbol.MethodSymbol referencedMethod,
       Type targetType,
       VisitorState state) {
+    return resolveMemberReference(
+        memberReferenceTree, referencedMethod, targetType, state, /* calledFromDataflow= */ false);
+  }
+
+  /**
+   * Resolves a method reference's method and functional-interface types and return-nullness hint.
+   *
+   * <p>Follows the contract of {@link #resolveMemberReference(MemberReferenceTree,
+   * Symbol.MethodSymbol, Type, VisitorState)}. When {@code calledFromDataflow} is true, treats
+   * qualifier type inference as part of dataflow analysis.
+   */
+  @Nullable ResolvedMethodReference resolveMemberReference(
+      MemberReferenceTree memberReferenceTree,
+      Symbol.MethodSymbol referencedMethod,
+      Type targetType,
+      VisitorState state,
+      boolean calledFromDataflow) {
     if (targetType.isRaw() || referencedMethod.isConstructor()) {
       // TODO handle constructor references like Foo::new;
       //  https://github.com/uber/NullAway/issues/1468
@@ -2139,7 +2033,8 @@ public final class GenericsChecks {
       qualifierType =
           getTreeType(
               qualifierExpression,
-              state.withPath(new TreePath(state.getPath(), qualifierExpression)));
+              state.withPath(new TreePath(state.getPath(), qualifierExpression)),
+              calledFromDataflow);
       if (isUnbound) {
         if (qualifierType == null || qualifierType.isRaw()) {
           // javac attributes an annotated bare qualifier such as @A Box as raw. Use the generic
@@ -2612,82 +2507,16 @@ public final class GenericsChecks {
   }
 
   /**
-   * Compare two types for identical type parameter nullability, recursively checking nested generic
-   * types. See <a href="https://jspecify.dev/docs/spec/#nullness-delegating-subtyping">the JSpecify
-   * specification</a> and <a
-   * href="https://docs.oracle.com/javase/specs/jls/se14/html/jls-4.html#jls-4.10.2">the JLS
-   * subtyping rules for class and interface types</a>.
-   *
-   * @param lhsType type for the lhs of the assignment
-   * @param rhsType type for the rhs of the assignment
-   * @param visitor visitor carrying state for the recursive comparison
-   */
-  @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // deliberate reference equality check
-  private boolean identicalTypeParameterNullability(
-      Type lhsType, Type rhsType, CheckIdenticalNullabilityVisitor visitor) {
-    if (lhsType == rhsType) {
-      return true;
-    }
-    return lhsType.accept(visitor, rhsType);
-  }
-
-  /**
-   * Like {@link #identicalTypeParameterNullability(Type, Type, CheckIdenticalNullabilityVisitor)},
-   * but allows for covariant array subtyping at every dimension of an array type.
+   * Returns whether {@code rhsType} may be assigned to {@code lhsType} as far as the nullability of
+   * their type arguments goes; see {@link CheckIdenticalNullabilityVisitor#isSubtype}.
    *
    * @param lhsType type for the lhs of the assignment
    * @param rhsType type for the rhs of the assignment
    * @param state the visitor state
    */
   boolean subtypeParameterNullability(Type lhsType, Type rhsType, VisitorState state) {
-    return subtypeParameterNullability(
-        lhsType,
-        rhsType,
-        state,
-        new CheckIdenticalNullabilityVisitor(state, this, config, handler));
-  }
-
-  /**
-   * Continues a subtype nullability comparison with an existing visitor so recursive wildcard
-   * comparisons share cycle-detection state.
-   *
-   * @param lhsType type for the lhs of the assignment
-   * @param rhsType type for the rhs of the assignment
-   * @param state the visitor state
-   * @param visitor visitor carrying state for the recursive comparison
-   */
-  boolean subtypeParameterNullability(
-      Type lhsType, Type rhsType, VisitorState state, CheckIdenticalNullabilityVisitor visitor) {
-    if (lhsType.isRaw()) {
-      return true;
-    }
-    if (lhsType.getKind().equals(TypeKind.ARRAY) && rhsType.getKind().equals(TypeKind.ARRAY)) {
-      // for array types we must allow covariance, i.e., an array of @NonNull references is a
-      // subtype of an array of @Nullable references; see
-      // https://github.com/jspecify/jspecify/issues/65
-      Type.ArrayType lhsArrayType = (Type.ArrayType) lhsType;
-      Type.ArrayType rhsArrayType = (Type.ArrayType) rhsType;
-      Type lhsComponentType = lhsArrayType.getComponentType();
-      Type rhsComponentType = rhsArrayType.getComponentType();
-      boolean isLHSNullableAnnotated = isNullableAnnotated(lhsComponentType);
-      boolean isRHSNullableAnnotated = isNullableAnnotated(rhsComponentType);
-      // an array of @Nullable references is _not_ a subtype of an array of @NonNull references
-      if (isRHSNullableAnnotated
-          && !isLHSNullableAnnotated
-          && !UnspecifiedNullness.eitherUnspecified(lhsComponentType, rhsComponentType)) {
-        return false;
-      }
-      if (lhsComponentType.getKind().equals(TypeKind.ARRAY)
-          && rhsComponentType.getKind().equals(TypeKind.ARRAY)) {
-        // covariance applies at every dimension of a multi-dimensional array, not just the
-        // outermost one.  The ARRAY check keeps array types nested inside generic type arguments
-        // on the invariant path below, since generics are not covariant.
-        return subtypeParameterNullability(lhsComponentType, rhsComponentType, state, visitor);
-      }
-      return identicalTypeParameterNullability(lhsComponentType, rhsComponentType, visitor);
-    } else {
-      return identicalTypeParameterNullability(lhsType, rhsType, visitor);
-    }
+    return new CheckIdenticalNullabilityVisitor(state, this, config, handler)
+        .isSubtype(lhsType, rhsType);
   }
 
   /**
@@ -3090,6 +2919,7 @@ public final class GenericsChecks {
                         groundFormalParameter,
                         memberReferenceTree,
                         actualParameterAndState.state(),
+                        /* calledFromDataflow= */ false,
                         (subtype, supertype, relationKind) -> {
                           if (!subtypeParameterNullability(supertype, subtype, state)) {
                             if (relationKind == MethodRefTypeRelationKind.RETURN) {
@@ -3173,7 +3003,8 @@ public final class GenericsChecks {
     ConstraintSolver solver = makeSolver(state, analysis);
     InferenceResult result;
     try {
-      handleMethodRefInGenericMethodInference(state, solver, targetType, tree, null);
+      handleMethodRefInGenericMethodInference(
+          state, solver, targetType, tree, null, /* calledFromDataflow= */ false);
       result = new InferenceSuccess(solver.solve(), new IdentityHashMap<>());
     } catch (UnsatisfiableConstraintsException e) {
       String message = inferenceFailureMessage(e, new IdentityHashMap<>());
@@ -3258,7 +3089,7 @@ public final class GenericsChecks {
         annotationInfo.isSymbolUnannotated(overriddenMethod, config, handler);
     CheckIdenticalNullabilityVisitor visitor =
         new CheckIdenticalNullabilityVisitor(
-            state, this, config, handler, overrideSupertypePreparer(state));
+            state, this, config, handler, null, overrideSupertypePreparer(state));
     boolean mismatch =
         checkTypeParameterNullnessForOverridingMethodReturnType(
             tree, overriddenMethodType, overriddenMethodUnannotated, state, visitor);
@@ -4217,6 +4048,9 @@ public final class GenericsChecks {
    * constraints select {@code @NonNull} unless an argument or the result target requires
    * {@code @Nullable}.
    *
+   * <p>Caches successful results computed outside dataflow. Results that depend on provisional
+   * lambda parameter types are cached only while those types are in use.
+   *
    * @return the inferred shared nullness, or {@code null} if no modeled parameter location applies.
    *     Unsatisfiable constraints return {@code null} when {@code WarnOnGenericInferenceFailure} is
    *     enabled; otherwise they return {@code Nullness.NULLABLE} to preserve ordinary nullness
@@ -4230,7 +4064,11 @@ public final class GenericsChecks {
       @Nullable TreePath path,
       VisitorState state,
       boolean calledFromDataflow) {
-    Nullness cached = separatelyInferredPolyNullness.get(invocationTree);
+    var provisionalCache = provisionalPolyNullness;
+    Nullness cached = provisionalCache == null ? null : provisionalCache.get(invocationTree);
+    if (cached == null) {
+      cached = separatelyInferredPolyNullness.get(invocationTree);
+    }
     if (cached != null) {
       return cached;
     }
@@ -4270,7 +4108,8 @@ public final class GenericsChecks {
       Nullness resolved =
           PolyNullInference.resolveContext(invocationTree, inferenceContext, solution);
       if (!calledFromDataflow) {
-        separatelyInferredPolyNullness.put(invocationTree, resolved);
+        var cache = provisionalCache != null ? provisionalCache : separatelyInferredPolyNullness;
+        cache.put(invocationTree, resolved);
       }
       return resolved;
     } catch (UnsatisfiableConstraintsException e) {
@@ -4723,8 +4562,7 @@ public final class GenericsChecks {
       Type overriddenMethodParameterType = overriddenMethodParameterTypes.get(i);
       if (overridingMethodParameterType != null) {
         // allow contravariant subtyping
-        if (!subtypeParameterNullability(
-            overridingMethodParameterType, overriddenMethodParameterType, state, visitor)) {
+        if (!visitor.isSubtype(overridingMethodParameterType, overriddenMethodParameterType)) {
           mismatch = true;
           reportInvalidOverridingMethodParamTypeError(
               methodParameters.get(i),
@@ -4763,14 +4601,14 @@ public final class GenericsChecks {
     }
     Type returnTypeAsSuper = null;
     if (overriddenMethodReturnType instanceof Type.ClassType overriddenClass
+        && !overriddenClass.isIntersection()
         && overridingMethodReturnType instanceof Type.ClassType
         && !overriddenClass.tsym.equals(overridingMethodReturnType.tsym)) {
       returnTypeAsSuper = visitor.mismatchedSupertype(overriddenClass, overridingMethodReturnType);
       if (returnTypeAsSuper == null) {
         return false;
       }
-    } else if (subtypeParameterNullability(
-        overriddenMethodReturnType, overridingMethodReturnType, state, visitor)) {
+    } else if (visitor.isSubtype(overriddenMethodReturnType, overridingMethodReturnType)) {
       return false;
     }
     reportInvalidOverridingMethodReturnTypeError(
@@ -4912,9 +4750,13 @@ public final class GenericsChecks {
     return Nullness.NONNULL;
   }
 
-  /** Prints a type for diagnostics using simple names and showing nullable annotations. */
-  private static String prettyTypeForError(Type type, VisitorState state) {
-    return type.accept(new GenericTypePrettyPrintingVisitor(state, null), false);
+  /**
+   * Prints simple type names for error messages using the annotation rules of {@link
+   * GenericTypePrettyPrintingVisitor}. Wildcards omit their own annotations. This unconfigured
+   * printer also omits non-null projections on type variables.
+   */
+  static String prettyTypeForError(Type type, VisitorState state) {
+    return new GenericTypePrettyPrintingVisitor(state, java.util.List.of(), null).print(type);
   }
 
   /**
@@ -4923,10 +4765,15 @@ public final class GenericsChecks {
    */
   private String prettyOverriddenTypeForError(
       Type type, VisitorState state, boolean overriddenMethodUnannotated) {
-    boolean showNonNull =
-        overriddenMethodUnannotated || UnspecifiedNullness.hasUnspecifiedComponent(type);
-    return type.accept(
-        new GenericTypePrettyPrintingVisitor(state, showNonNull ? config : null), false);
+    return overriddenMethodUnannotated || UnspecifiedNullness.hasUnspecifiedComponent(type)
+        ? prettyTypeWithNonNullComponents(type, state)
+        : prettyTypeForError(type, state);
+  }
+
+  /** Prints specified non-null class and array components as well as explicit annotations. */
+  private String prettyTypeWithNonNullComponents(Type type, VisitorState state) {
+    return new GenericTypePrettyPrintingVisitor(state, java.util.List.of(), config, true)
+        .print(type);
   }
 
   /**

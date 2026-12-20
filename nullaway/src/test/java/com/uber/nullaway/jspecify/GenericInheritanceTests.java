@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.google.errorprone.CompilationTestHelper;
@@ -245,7 +262,7 @@ public class GenericInheritanceTests extends NullAwayTestsBase {
               <Y extends Sub<String>> void nullableThroughBound(Y y) {
                 // BUG: Diagnostic contains: dereferenced expression 'y.get()' is @Nullable
                 y.get().hashCode();
-                // BUG: Diagnostic contains: incompatible types: Y cannot be converted to Outer<String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for O of Outer: source has @Nullable String where target requires String
                 Outer<String> nonNull = y;
                 Outer<@Nullable String> nullable = y;
                 y.new Inner(null);
@@ -272,7 +289,7 @@ public class GenericInheritanceTests extends NullAwayTestsBase {
               void nullableThroughCapturedWildcard(List<? extends Sub<String>> l) {
                 // BUG: Diagnostic contains: dereferenced expression 'l.get(0).get()' is @Nullable
                 l.get(0).get().hashCode();
-                // BUG: Diagnostic contains: incompatible types: capture of ? extends Sub<String> cannot be converted to Outer<String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for O of Outer: source has @Nullable String where target requires String
                 Outer<String> nonNull = l.get(0);
                 Outer<@Nullable String> nullable = l.get(0);
               }
@@ -366,7 +383,7 @@ public class GenericInheritanceTests extends NullAwayTestsBase {
               }
 
               static <V extends @Nullable Object> MyFuture<List<V>> invalid() {
-                // BUG: Diagnostic contains: incompatible types: ListFuture<V> cannot be converted to MyFuture<List<V>> (ListFuture<V> is a subtype of MyFuture<List<@Nullable V>>)
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable V where target requires V
                 return new ListFuture<V>();
               }
             }
@@ -398,10 +415,10 @@ public class GenericInheritanceTests extends NullAwayTestsBase {
                   List<@Nullable String> nullableList,
                   List<String> nonNullList) {
                 List<@Nullable String> valid = box.get();
-                // BUG: Diagnostic contains: incompatible types: List<@Nullable String> cannot be converted to List<String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 List<String> invalid = box.get();
                 box.set(nullableList);
-                // BUG: Diagnostic contains: incompatible types: List<String> cannot be converted to List<@Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 box.set(nonNullList);
               }
             }
@@ -428,7 +445,7 @@ public class GenericInheritanceTests extends NullAwayTestsBase {
 
               void test(Child<String> child) {
                 List<@Nullable O> valid = child.get();
-                // BUG: Diagnostic contains: incompatible types: List<@Nullable O> cannot be converted to List<O>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable O where target requires O
                 List<O> invalid = child.get();
               }
             }
