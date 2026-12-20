@@ -121,11 +121,10 @@ disclosures (taken from the [JabRef policy](https://github.com/JabRef/jabref/blo
 License checks in CI
 --------------------
 
-Run the same header checks as the `Apache license headers` CI job:
+Run the same license-tooling tests and header checks as the blocking Linux build in CI:
 
 ```bash
 python -B -m unittest discover -s scripts -p 'test_*license*.py'
-python scripts/update_license_headers.py --check
 python scripts/check_licenses.py
 ```
 
@@ -151,7 +150,9 @@ After building distribution artifacts, Linux CI runs `./gradlew sourceDistributi
 `python scripts/check_jar_licenses.py` and `python scripts/check_license_generation.py`.
 Those checks verify generated legal resources and exercise dependency-resolution
 changes, missing metadata, exception guards and rebuilds from source releases.
-The required `CI gate` includes the header job as well as the build jobs.
+The license-tooling tests and RAT check run after Java and Gradle setup, before
+compilation, within the existing Linux build rather than a separate job. All
+license checks are blocking, and the required `CI gate` depends on the build matrix.
 
 See the [ASF source-header policy](https://www.apache.org/legal/src-headers.html#headers),
 [documentation guidance](https://www.apache.org/legal/src-headers.html#faq-docs),
