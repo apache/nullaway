@@ -107,46 +107,87 @@ public class ClassDeclarationNullnessAnnotUtils {
     return currentType;
   }
 
-  /**
-   * Returns the distinct parameterizations of the declaring supertype reachable through
-   * parameterized inheritance paths. Equivalent paths share work even when javac creates fresh
-   * types for them.
-   */
-  static List<Type> getDistinctAnnotatedSupertypes(
-      Type.ClassType subtype,
-      Symbol.ClassSymbol owner,
-      Types types,
-      Config config,
-      BiFunction<Symbol.ClassSymbol, Type, Type> prepareSupertype) {
-    List<Type> result = new ArrayList<>();
-    Deque<Type.ClassType> pending = new ArrayDeque<>();
-    Set<Integer> visited = new HashSet<>();
-    Map<Symbol.TypeSymbol, Boolean> reachesOwner = new HashMap<>();
-    Parameterizations parameterizations = new Parameterizations(config);
-    pending.add(subtype);
-    while (!pending.isEmpty()) {
-      Type.ClassType current = pending.removeFirst();
-      if (current.isRaw() || !visited.add(parameterizations.id(current))) {
-        continue;
+  /** Resolves and reuses the distinct annotated views of a type as a superclass or interface. */
+  static final class AnnotatedSupertypes {
+    private final Types types;
+    private final Config config;
+    private final BiFunction<Symbol.ClassSymbol, Type, Type> prepareSupertype;
+    private final Parameterizations parameterizations;
+    private final Map<Symbol.ClassSymbol, Target> targets = new HashMap<>();
+
+    AnnotatedSupertypes(
+        Types types, Config config, BiFunction<Symbol.ClassSymbol, Type, Type> prepareSupertype) {
+      this.types = types;
+      this.config = config;
+      this.prepareSupertype = prepareSupertype;
+      this.parameterizations = new Parameterizations(config);
+    }
+
+    /** Returns the distinct annotated views reachable through parameterized inheritance paths. */
+    List<Type> get(Type.ClassType subtype, Symbol.ClassSymbol owner) {
+      var target = targets.computeIfAbsent(owner, Target::new);
+      return target.views.computeIfAbsent(
+          parameterizations.id(subtype), unused -> target.walk(subtype));
+    }
+
+    /** Shares reachability and substituted views for one destination. */
+    private final class Target {
+      private final Symbol.ClassSymbol owner;
+      private final Map<Integer, List<Type>> views = new HashMap<>();
+      private final Map<Symbol.TypeSymbol, Boolean> reachable = new HashMap<>();
+
+      private Target(Symbol.ClassSymbol owner) {
+        this.owner = owner;
       }
-      Symbol.ClassSymbol currentSymbol = (Symbol.ClassSymbol) current.tsym;
-      if (currentSymbol.equals(owner)) {
-        result.add(current);
-        continue;
-      }
-      for (Type declaredSupertype : types.directSupertypes(currentSymbol.type)) {
-        // The compiler caches its symbol closure. Prune branches before constructing annotated
-        // parameterizations, which can fan out even where none can reach the overridden owner.
-        if (reachesOwner.computeIfAbsent(
-            declaredSupertype.tsym,
-            symbol ->
-                types.closure(symbol.type).stream().anyMatch(type -> type.tsym.equals(owner)))) {
-          pending.addLast(
-              substituteSupertype(current, declaredSupertype, types, config, prepareSupertype));
+
+      /** Substitutes and collects each distinct view of {@code subtype} as the target. */
+      private List<Type> walk(Type.ClassType subtype) {
+        List<Type> result = new ArrayList<>();
+        Deque<Type.ClassType> pending = new ArrayDeque<>();
+        Set<Integer> visited = new HashSet<>();
+        pending.add(subtype);
+        while (!pending.isEmpty()) {
+          Type.ClassType current = pending.removeFirst();
+          if (current.isRaw() || !visited.add(parameterizations.id(current))) {
+            continue;
+          }
+          if (current.tsym.equals(owner)) {
+            result.add(current);
+            continue;
+          }
+          // An intersection already carries the bound types after contextual substitution.
+          Type declaration = current.isIntersection() ? current : current.tsym.type;
+          for (Type declaredSupertype : types.directSupertypes(declaration)) {
+            // Prune branches before substituting, which can produce many distinct types.
+            if (canReachOwner(declaredSupertype.tsym)) {
+              pending.addLast(
+                  substituteSupertype(current, declaredSupertype, types, config, prepareSupertype));
+            }
+          }
         }
+        return List.copyOf(result);
+      }
+
+      /** Determines whether a declaration can reach the target, once per symbol. */
+      private boolean canReachOwner(Symbol.TypeSymbol symbol) {
+        Boolean previous = reachable.get(symbol);
+        if (previous != null) {
+          return previous;
+        }
+        boolean atOwner = symbol.equals(owner);
+        reachable.put(symbol, atOwner);
+        if (atOwner) {
+          return true;
+        }
+        for (Type supertype : types.directSupertypes(symbol.type)) {
+          if (canReachOwner(supertype.tsym)) {
+            reachable.put(symbol, true);
+            return true;
+          }
+        }
+        return false;
       }
     }
-    return List.copyOf(result);
   }
 
   /** Substitutes the current type's actual arguments into a direct superclass or interface. */
@@ -180,6 +221,12 @@ public class ClassDeclarationNullnessAnnotUtils {
      * Type#noType}, the absent enclosing type of a top-level class.
      */
     private record Shape(@Nullable Object head, Operator operator, List<Integer> components) {}
+
+    /** Keeps detached uses of the same formal distinct when they carry different bounds. */
+    private record VariableShape(
+        Symbol.TypeSymbol symbol,
+        Equivalence.Wrapper<Type> upperBound,
+        Equivalence.Wrapper<Type> lowerBound) {}
 
     private final Config config;
     private final IdentityHashMap<Type, Integer> byIdentity = new IdentityHashMap<>();
@@ -227,6 +274,15 @@ public class ClassDeclarationNullnessAnnotUtils {
       }
       if (type instanceof Type.WildcardType wildcard) {
         return new Shape(wildcard.kind, operator, List.of(id(wildcard.type)));
+      }
+      if (type instanceof Type.TypeVar variable) {
+        return new Shape(
+            new VariableShape(
+                variable.tsym,
+                Equivalence.identity().wrap(variable.getUpperBound()),
+                Equivalence.identity().wrap(variable.getLowerBound())),
+            operator,
+            List.of());
       }
       return new Shape(type.tsym, operator, List.of());
     }

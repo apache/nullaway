@@ -23,6 +23,12 @@ import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
 import static com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry.Kind.TYPE_ARGUMENT;
 import static com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry.Kind.WILDCARD_BOUND;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.BugPattern;
@@ -43,6 +49,7 @@ import com.sun.tools.javac.util.List;
 import com.sun.tools.javac.util.Name;
 import com.uber.nullaway.Config;
 import com.uber.nullaway.NullAway;
+import com.uber.nullaway.generics.ClassDeclarationNullnessAnnotUtils.AnnotatedSupertypes;
 import com.uber.nullaway.handlers.Handler;
 import com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry;
 import com.uber.nullaway.librarymodel.NestedTypePathUpdater;
@@ -166,7 +173,7 @@ public class TypeSubstitutionUtilsTests {
         """
         interface Unrelated<T> {}
         interface Raw extends Root {}
-        interface Test extends Left5<String>, Right5<String>, Unrelated<String> {}
+        interface Test<T> extends Left5<T>, Right5<T>, Unrelated<T> {}
         """);
     CompilationTestHelper.newInstance(OverrideSupertypeChecker.class, getClass())
         .addSourceLines("Test.java", source.toString())
@@ -209,7 +216,12 @@ public class TypeSubstitutionUtilsTests {
       copy.setUpperBound(TypeSubstitutionUtils.typeWithAnnot(capture.getUpperBound(), nullable));
       checkViews(site, root, state, capture, copy);
 
-      var intersection = (Type.IntersectionClassType) site.getTypeArguments().head.getUpperBound();
+      var formal = (Type.TypeVar) site.getTypeArguments().head;
+      var intersection = (Type.IntersectionClassType) formal.getUpperBound();
+      var narrower =
+          new Type.TypeVar(
+              formal.tsym, intersection.getExplicitComponents().head, formal.getLowerBound());
+      checkViews(site, root, state, formal, narrower);
       List<Type> components = intersection.getComponents();
       Type last = TypeSubstitutionUtils.typeWithAnnot(components.last(), nullable);
       var projected =
@@ -227,18 +239,18 @@ public class TypeSubstitutionUtilsTests {
         Type original,
         Type projected) {
       var views =
-          ClassDeclarationNullnessAnnotUtils.getDistinctAnnotatedSupertypes(
-              site,
-              root,
-              state.getTypes(),
-              config,
-              (owner, clause) -> {
-                if (!clause.tsym.equals(root)) {
-                  return clause;
-                }
-                Type argument = owner.getSimpleName().contentEquals("Left") ? original : projected;
-                return new Type.ClassType(clause.getEnclosingType(), List.of(argument), root);
-              });
+          new AnnotatedSupertypes(
+                  state.getTypes(),
+                  config,
+                  (owner, clause) -> {
+                    if (!clause.tsym.equals(root)) {
+                      return clause;
+                    }
+                    Type argument =
+                        owner.getSimpleName().contentEquals("Left") ? original : projected;
+                    return new Type.ClassType(clause.getEnclosingType(), List.of(argument), root);
+                  })
+              .get(site, root);
       assertWithMessage("views of %s and %s", original, projected).that(views).hasSize(2);
     }
   }
@@ -271,6 +283,48 @@ public class TypeSubstitutionUtilsTests {
     }
   }
 
+  @Test
+  public void overrideComparisonSkipsEffectiveBoundsWithWildcardsDisabled() {
+    CompilationTestHelper.newInstance(DisabledWildcardChecker.class, getClass())
+        .addSourceLines("Test.java", "interface Test<T> { void compare(Test<?> value); }")
+        .doTest();
+  }
+
+  /** Counts type-argument reads when override comparison skips wildcard bounds. */
+  @BugPattern(
+      summary = "Checks that disabled wildcard handling skips bounds",
+      severity = SUGGESTION)
+  public static final class DisabledWildcardChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    private final NullAway nullAway =
+        new NullAway(
+            ErrorProneFlags.fromMap(
+                Map.of(
+                    "NullAway:OnlyNullMarked",
+                    "true",
+                    "NullAway:HandleWildcardGenerics",
+                    "false")));
+
+    /** Compares the fixture parameter against another view of the same type. */
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      Type type = ASTHelpers.getSymbol(tree).getParameters().head.type;
+      var lhs = new CountingClassType(type);
+      var visitor =
+          CheckIdenticalNullabilityVisitor.forOverride(
+              state,
+              nullAway.getGenericsChecks(),
+              nullAway.getConfig(),
+              nullAway.getHandler(),
+              (owner, declared) -> declared);
+      assertWithMessage("comparison of %s with wildcard handling disabled", type)
+          .that(visitor.mismatchedSupertype(lhs, type))
+          .isNull();
+      assertWithMessage("argument reads of %s", type).that(lhs.reads).isAtMost(2);
+      return NO_MATCH;
+    }
+  }
+
   /** Builds a shared argument graph without making javac expand its source representation. */
   @BugPattern(summary = "Checks traversal of shared type arguments", severity = SUGGESTION)
   public static final class SharedArgumentChecker extends BugChecker
@@ -291,12 +345,8 @@ public class TypeSubstitutionUtilsTests {
       }
       var root = new Type.ClassType(site.getEnclosingType(), List.of(shared), site.tsym);
       var views =
-          ClassDeclarationNullnessAnnotUtils.getDistinctAnnotatedSupertypes(
-              root,
-              (Symbol.ClassSymbol) site.tsym,
-              state.getTypes(),
-              config,
-              (owner, type) -> type);
+          new AnnotatedSupertypes(state.getTypes(), config, (owner, type) -> type)
+              .get(root, (Symbol.ClassSymbol) site.tsym);
       assertThat(views).containsExactly(root);
       assertThat(leaf.reads).isAtMost(2);
       return NO_MATCH;
@@ -309,6 +359,8 @@ public class TypeSubstitutionUtilsTests {
       implements BugChecker.ClassTreeMatcher {
     private static final Supplier<Symbol> ROOT =
         VisitorState.memoize(state -> state.getSymbolFromString("Root"));
+    private static final Supplier<Symbol> UNRELATED =
+        VisitorState.memoize(state -> state.getSymbolFromString("Unrelated"));
     private final Config config =
         new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")))
             .getConfig();
@@ -322,11 +374,10 @@ public class TypeSubstitutionUtilsTests {
       var root = (Symbol.ClassSymbol) ROOT.get(state);
       var site = (Type.ClassType) ASTHelpers.getSymbol(tree).type;
       int[] preparations = {0};
-      var views =
-          ClassDeclarationNullnessAnnotUtils.getDistinctAnnotatedSupertypes(
-              site,
-              root,
-              state.getTypes(),
+      var types = spy(state.getTypes());
+      var supertypes =
+          new AnnotatedSupertypes(
+              types,
               config,
               (declaringClass, directSupertype) -> {
                 assertThat(directSupertype.tsym.getSimpleName().toString())
@@ -334,8 +385,21 @@ public class TypeSubstitutionUtilsTests {
                 preparations[0]++;
                 return directSupertype;
               });
+      var views = supertypes.get(site, root);
       assertThat(views).hasSize(raw ? 0 : 1);
       assertThat(preparations[0]).isLessThan(40);
+      verify(types, never()).closure(any(Type.class));
+      verify(types, atMost(30)).directSupertypes(any(Type.class));
+      if (!raw) {
+        var concreteSite =
+            new Type.ClassType(
+                site.getEnclosingType(), List.of(state.getSymtab().stringType), site.tsym);
+        var concreteViews = supertypes.get(concreteSite, root);
+        assertThat(concreteViews).hasSize(1);
+        assertThat(concreteViews.get(0).getTypeArguments().head.getTypeArguments())
+            .containsExactly(state.getSymtab().stringType);
+        verify(types, times(1)).directSupertypes(UNRELATED.get(state).type);
+      }
       return NO_MATCH;
     }
   }

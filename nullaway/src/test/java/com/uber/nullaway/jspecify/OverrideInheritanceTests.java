@@ -79,6 +79,96 @@ public class OverrideInheritanceTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void covariantReturnsAcceptCompatiblePathInEitherOrder() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface Box<T extends @Nullable Object> {}
+              @NullUnmarked interface LegacyBox extends Box<String> {}
+              interface MarkedBox extends Box<String> {}
+              interface LegacyFirst extends LegacyBox, MarkedBox {}
+              interface MarkedFirst extends MarkedBox, LegacyBox {}
+              interface NullableBox extends Box<@Nullable String> {}
+              interface NullableFirst extends NullableBox, MarkedBox {}
+              interface NonNullFirst extends MarkedBox, NullableBox {}
+              interface Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+              interface StringPath<A extends @Nullable Object> extends Pair<A, String> {}
+              interface NullableStringPath<A extends @Nullable Object>
+                  extends Pair<A, @Nullable String> {}
+              interface BothReject<A extends @Nullable Object>
+                  extends StringPath<A>, NullableStringPath<A> {}
+
+              interface Source {
+                Box<@Nullable String> legacyFirst();
+                Box<@Nullable String> markedFirst();
+                Box<String> nullableFirst();
+                Box<String> nonNullFirst();
+                Box<@Nullable String>[] arrayLegacyFirst();
+                Box<@Nullable String>[] arrayMarkedFirst();
+                Box<? extends Box<@Nullable String>> wildcardLegacyFirst();
+                Box<? extends Box<@Nullable String>> wildcardMarkedFirst();
+                Box<? extends Pair<? extends Box<? extends Object>, @Nullable String>>
+                    repeatedWildcardMismatch();
+              }
+
+              abstract static class Impl implements Source {
+                @Override public abstract LegacyFirst legacyFirst();
+                @Override public abstract MarkedFirst markedFirst();
+                @Override public abstract NullableFirst nullableFirst();
+                @Override public abstract NonNullFirst nonNullFirst();
+                @Override public abstract LegacyFirst[] arrayLegacyFirst();
+                @Override public abstract MarkedFirst[] arrayMarkedFirst();
+                @Override public abstract Box<? extends LegacyFirst> wildcardLegacyFirst();
+                @Override public abstract Box<? extends MarkedFirst> wildcardMarkedFirst();
+                // BUG: Diagnostic contains: mismatched type parameter nullability
+                @Override public abstract Box<? extends BothReject<Box<?>>> repeatedWildcardMismatch();
+              }
+
+              interface BoundSource { Box<@Nullable String> get(); }
+              abstract static class LegacyFirstBound<T extends LegacyBox & MarkedBox>
+                  implements BoundSource {
+                @Override public abstract T get();
+              }
+              abstract static class MarkedFirstBound<T extends MarkedBox & LegacyBox>
+                  implements BoundSource {
+                @Override public abstract T get();
+              }
+
+              interface ObjectSource { Object get(); }
+              abstract static class ArrayAsObject implements ObjectSource {
+                @Override public abstract String[] get();
+              }
+
+              interface RawChild extends Box {}
+              abstract static class FromRawChild implements BoundSource {
+                @Override public abstract RawChild get();
+              }
+
+              Box<@Nullable String> ordinaryReturn(NonNullFirst value) {
+                // BUG: Diagnostic contains: incompatible nullability in type argument
+                return value;
+              }
+
+              @NullUnmarked interface UnmarkedBound<T extends Box<String>> {}
+              UnmarkedBound<? extends Box<@Nullable String>> ordinaryImplicitBound(
+                  UnmarkedBound<?> value) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound
+                return value;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void topLevelNullnessUsesTheSelectedInheritedSignature() {
     makeTestHelperWithArgs(
             JSpecifyJavacConfig.withJSpecifyModeArgs(

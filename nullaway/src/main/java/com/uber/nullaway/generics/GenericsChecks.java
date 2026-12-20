@@ -3088,8 +3088,8 @@ public final class GenericsChecks {
     boolean overriddenMethodUnannotated =
         annotationInfo.isSymbolUnannotated(overriddenMethod, config, handler);
     CheckIdenticalNullabilityVisitor visitor =
-        new CheckIdenticalNullabilityVisitor(
-            state, this, config, handler, null, overrideSupertypePreparer(state));
+        CheckIdenticalNullabilityVisitor.forOverride(
+            state, this, config, handler, overrideSupertypePreparer(state));
     boolean mismatch =
         checkTypeParameterNullnessForOverridingMethodReturnType(
             tree, overriddenMethodType, overriddenMethodUnannotated, state, visitor);
@@ -3190,12 +3190,9 @@ public final class GenericsChecks {
                     site = owners.overriding().type; // diff-coverage: ignore -- Defensive fallback.
                   }
                   List<Type> views =
-                      ClassDeclarationNullnessAnnotUtils.getDistinctAnnotatedSupertypes(
-                          (Type.ClassType) site,
-                          owners.overridden(),
-                          state.getTypes(),
-                          config,
-                          prepareSupertype);
+                      new ClassDeclarationNullnessAnnotUtils.AnnotatedSupertypes(
+                              state.getTypes(), config, prepareSupertype)
+                          .get((Type.ClassType) site, owners.overridden());
                   return views.isEmpty() ? List.of(site) : views;
                 });
     Type declarationType =
