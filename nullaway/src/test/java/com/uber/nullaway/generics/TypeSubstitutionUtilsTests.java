@@ -656,10 +656,10 @@ public class TypeSubstitutionUtilsTests {
     public Description matchMethod(MethodTree tree, VisitorState state) {
       var method = ASTHelpers.getSymbol(tree);
       var returnType = (Type.ClassType) method.getReturnType();
-      Type bound =
+      var bounds =
           GenericsUtils.effectiveUpperBoundsForTypeArguments(
-                  returnType, state, config, handler, !method.name.contentEquals("ordinaryUse"))
-              .getLast();
+              returnType, state, config, handler, !method.name.contentEquals("ordinaryUse"));
+      Type bound = bounds.get(bounds.size() - 1);
       if (method.name.contentEquals("unmarkedOverrideBound")) {
         assertWithMessage("unspecified bound for %s: %s", method, bound)
             .that(UnspecifiedNullness.isUnspecified(bound))
