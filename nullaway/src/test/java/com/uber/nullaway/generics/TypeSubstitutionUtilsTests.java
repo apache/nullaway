@@ -559,7 +559,9 @@ public class TypeSubstitutionUtilsTests {
           Type copy =
               new Type.ClassType(clause.getEnclosingType(), clause.getTypeArguments(), clause.tsym);
           assertThat(marked.tsym).isSameInstanceAs(clause.tsym);
-          assertThat(UnspecifiedNullness.isUnspecified(marked.getTypeArguments().head)).isTrue();
+          assertWithMessage("marker on the first argument of %s prepared from %s", marked, clause)
+              .that(UnspecifiedNullness.isUnspecified(marked.getTypeArguments().head))
+              .isTrue();
           assertThat(
                   UnspecifiedNullness.prepareSupertype(
                       declaringClass, copy, state, config, nullAway.getHandler()))
