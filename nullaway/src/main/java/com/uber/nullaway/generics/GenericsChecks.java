@@ -4601,7 +4601,7 @@ public final class GenericsChecks {
         && !overriddenClass.isIntersection()
         && overridingMethodReturnType instanceof Type.ClassType
         && !overriddenClass.tsym.equals(overridingMethodReturnType.tsym)) {
-      returnTypeAsSuper = visitor.mismatchedSupertype(overriddenClass, overridingMethodReturnType);
+      returnTypeAsSuper = visitor.checkClassSubtype(overriddenClass, overridingMethodReturnType);
       if (returnTypeAsSuper == null) {
         return false;
       }

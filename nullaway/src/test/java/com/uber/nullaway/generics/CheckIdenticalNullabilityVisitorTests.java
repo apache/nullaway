@@ -133,7 +133,7 @@ public class CheckIdenticalNullabilityVisitorTests {
       assertWithMessage("projection with different nullness").that(preparations[0]).isEqualTo(3);
       var rawBase = (Type.ClassType) state.getTypes().erasure(base);
       assertWithMessage("projection to raw %s from %s", rawBase, child)
-          .that(visitor.mismatchedSupertype(rawBase, child))
+          .that(visitor.checkClassSubtype(rawBase, child))
           .isNull();
       var recorder =
           new NullabilityMismatches(base, nullableChild, state.getTypes(), nullAway.getConfig());

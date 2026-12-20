@@ -68,11 +68,16 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   /**
    * Checks in progress or finished during the current outermost wildcard comparison. A repeat can
    * return true while the same check is in progress or already belongs to a candidate that must
-   * pass. Discard the checks added by a failed supertype candidate before trying another.
+   * pass.
    */
   private @Nullable ProvisionalContainment provisionalWildcardComparisons;
 
-  /** Tracks provisional comparison keys and can roll back the additions from a failed candidate. */
+  /**
+   * Tracks provisional wildcard comparisons while trying inheritance paths to the same supertype.
+   *
+   * <p>A later path may need a comparison recorded by an earlier path that failed. Rolling back the
+   * failed path's entries lets the visitor evaluate that comparison again.
+   */
   private static final class ProvisionalContainment {
     private final Set<ContainmentKey> keys = new HashSet<>();
     private final Deque<ContainmentKey> additions = new ArrayDeque<>();
@@ -86,7 +91,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       return true;
     }
 
-    /** Drops checks added after the candidate started. */
+    /** Drops checks added since the failed inheritance path's checkpoint. */
     private void rollback(int checkpoint) {
       while (additions.size() != checkpoint) {
         keys.remove(additions.removeLast());
@@ -314,15 +319,18 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     if (lhsType.isIntersection()) {
       return handleIntersectionType((Type.IntersectionClassType) lhsType, rhsType);
     }
-    return mismatchedSupertype(lhsType, rhsType) == null;
+    return checkClassSubtype(lhsType, rhsType) == null;
   }
 
   /**
-   * Returns a rejected view of the RHS as the LHS's supertype if no view is compatible. Returns
-   * null for compatible or skipped comparisons. The LHS must be a non-intersection class or
-   * interface type and any RHS wildcard or capture must already be resolved.
+   * Checks whether {@code rhsType} is a subtype of {@code lhsType} with respect to nested nullness.
+   * The LHS must be a non-intersection class or interface type, and any RHS wildcard or capture
+   * must already be resolved.
+   *
+   * @return a rejected supertype view for diagnostics when every view fails, or {@code null} when a
+   *     view passes or the comparison is skipped
    */
-  Type.@Nullable ClassType mismatchedSupertype(Type.ClassType lhsType, Type rhsType) {
+  Type.@Nullable ClassType checkClassSubtype(Type.ClassType lhsType, Type rhsType) {
     if (lhsType.isRaw()) {
       return null;
     }

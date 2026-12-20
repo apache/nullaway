@@ -318,7 +318,7 @@ public class TypeSubstitutionUtilsTests {
               nullAway.getHandler(),
               (owner, declared) -> declared);
       assertWithMessage("comparison of %s with wildcard handling disabled", type)
-          .that(visitor.mismatchedSupertype(lhs, type))
+          .that(visitor.checkClassSubtype(lhs, type))
           .isNull();
       assertWithMessage("argument reads of %s", type).that(lhs.reads).isAtMost(2);
       return NO_MATCH;
