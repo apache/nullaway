@@ -17,6 +17,7 @@
 
 package com.uber.nullaway.generics;
 
+import static com.google.common.collect.Iterables.getOnlyElement;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
@@ -25,6 +26,7 @@ import static com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry.Kind
 import static com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry.Kind.WILDCARD_BOUND;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -149,6 +151,62 @@ public class TypeSubstitutionUtilsTests {
             }
             """)
         .doTest();
+  }
+
+  @Test
+  public void reusesInheritedOwnerTypesAcrossOverrides() {
+    CompilationTestHelper.newInstance(OverrideOwnerTypesChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked interface Base<T> { T first(); int second(); }
+            @NullMarked abstract class Test implements Base<String> {
+              @Override public abstract String first();
+              @Override public abstract int second();
+            }
+            """)
+        .doTest();
+  }
+
+  /** Counts supertype walks across methods overridden by the same class. */
+  @BugPattern(summary = "Checks reuse of inherited owner types", severity = SUGGESTION)
+  public static final class OverrideOwnerTypesChecker extends BugChecker
+      implements BugChecker.ClassTreeMatcher {
+    private final NullAway nullAway =
+        new NullAway(
+            ErrorProneFlags.fromMap(
+                Map.of("NullAway:OnlyNullMarked", "true", "NullAway:JSpecifyMode", "true")));
+
+    @Override
+    public Description matchClass(ClassTree tree, VisitorState state) {
+      if (!tree.getSimpleName().contentEquals("Test")) {
+        return NO_MATCH;
+      }
+      var types = spy(state.getTypes());
+      var countedState = spy(state);
+      doReturn(types).when(countedState).getTypes();
+      int checked = 0;
+      for (var member : tree.getMembers()) {
+        if (member instanceof MethodTree method && !ASTHelpers.getSymbol(method).isConstructor()) {
+          var overriding = ASTHelpers.getSymbol(method);
+          var overridden =
+              getOnlyElement(ASTHelpers.findSuperMethods(overriding, state.getTypes()));
+          var modeled =
+              getOnlyElement(
+                  nullAway
+                      .getGenericsChecks()
+                      .getModeledOverriddenMethodTypes(overriding, overridden, countedState));
+          assertWithMessage("substituted return type of %s", overridden)
+              .that(modeled.getReturnType().tsym)
+              .isSameInstanceAs(overriding.getReturnType().tsym);
+          checked++;
+        }
+      }
+      assertThat(checked).isEqualTo(2);
+      verify(types, times(1)).directSupertypes(ASTHelpers.getSymbol(tree).type);
+      return NO_MATCH;
+    }
   }
 
   @Test
