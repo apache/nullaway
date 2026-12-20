@@ -60,9 +60,9 @@ final class JavacInstantiations {
    * conflicting variables are omitted.
    *
    * <p>Also omits variables with no occurrences or an occurrence whose corresponding attributed
-   * type is missing, erroneous, or still contains a requested variable. A variable omitted at one
-   * occurrence stays omitted even if a later occurrence agrees with an earlier match. Does not use
-   * declaration bounds to fill missing entries or traverse fixed type-variable bounds.
+   * type is missing or still contains a requested variable. A variable omitted at one occurrence
+   * stays omitted even if a later occurrence agrees with an earlier match. Does not use declaration
+   * bounds to fill missing entries or traverse fixed type-variable bounds.
    *
    * @param declaration the declaration type, with receiver type arguments substituted for calls
    * @param attributed javac's attributed type for the same call or constructed class
@@ -97,11 +97,20 @@ final class JavacInstantiations {
   /** Matches syntactic type positions, deliberately not traversing type-variable bounds. */
   private static final class Matcher
       extends Types.DefaultTypeVisitor<@Nullable Void, @Nullable Type> {
+    /** Type-variable elements whose instantiations are being inferred; all others stay fixed. */
     private final Set<Element> variables;
+
     private final Types types;
     private final Config config;
+
+    /** Maps inference targets to their consistent javac-inferred types found so far. */
     private final Map<Element, Type> instantiations = new LinkedHashMap<>();
+
     private final Set<Element> rejected = new LinkedHashSet<>();
+
+    /**
+     * Maps each declaration type to attributed types already matched against it, all by identity.
+     */
     private final IdentityHashMap<Type, Set<Type>> seen = new IdentityHashMap<>();
 
     private Matcher(List<? extends Element> vars, Types types, Config config) {
@@ -113,18 +122,18 @@ final class JavacInstantiations {
     /** Traverses corresponding shapes, never replacing a fixed variable with its bound. */
     private void match(@Nullable Type declaration, @Nullable Type attributed) {
       if (declaration == null || attributed == null) {
+        if (declaration
+            != null) { // mutant: equivalent RemoveConditionalMutator_EQUAL_IF -- collectVariables
+          // ignores null
         rejectVariables(declaration);
+        }
         return;
       }
-      if (!enter(seen, declaration, attributed)) {
+      if (!markPairVisited(seen, declaration, attributed)) {
         return;
       }
       if (attributed instanceof ForAll quantified) {
         match(declaration, quantified.qtype);
-        return;
-      }
-      if (declaration.isErroneous() || attributed.isErroneous()) {
-        rejectVariables(declaration);
         return;
       }
       declaration.accept(this, attributed);
@@ -206,13 +215,6 @@ final class JavacInstantiations {
       return null;
     }
 
-    /** Rejects occurrences in error types, which can contain class-position arguments. */
-    @Override
-    public @Nullable Void visitErrorType(Type.ErrorType declaration, @Nullable Type attributed) {
-      rejectVariables(declaration);
-      return null;
-    }
-
     /**
      * Matches explicit wildcard bounds, including original captures and concrete adapted bounds.
      */
@@ -249,7 +251,7 @@ final class JavacInstantiations {
       }
       Set<Element> unresolved = new LinkedHashSet<>();
       collectVariables(attributed, unresolved, Collections.newSetFromMap(new IdentityHashMap<>()));
-      if (!unresolved.isEmpty() || attributed.isErroneous()) {
+      if (!unresolved.isEmpty()) {
         reject(variable);
         return;
       }
@@ -262,7 +264,7 @@ final class JavacInstantiations {
     }
 
     /** Permanently removes all listed variables occurring in a mismatched declaration subtree. */
-    private void rejectVariables(@Nullable Type declaration) {
+    private void rejectVariables(Type declaration) {
       Set<Element> affected = new LinkedHashSet<>();
       collectVariables(declaration, affected, Collections.newSetFromMap(new IdentityHashMap<>()));
       for (Element variable : affected) {
@@ -276,7 +278,10 @@ final class JavacInstantiations {
       instantiations.remove(variable);
     }
 
-    /** Collects syntactic occurrences, not variables merely mentioned by declaration bounds. */
+    /**
+     * Adds occurrences of the inference targets in {@code type} to {@code result}. Does not
+     * traverse type-variable bounds.
+     */
     private void collectVariables(@Nullable Type type, Set<Element> result, Set<Type> visited) {
       if (type == null || !visited.add(type)) {
         return;
@@ -314,7 +319,7 @@ final class JavacInstantiations {
 
     /** Compares exact nominal shapes, without subtype alignment or annotation comparisons. */
     private boolean sameShape(Type left, Type right, Map<Type, Set<Type>> compared) {
-      if (!enter(compared, left, right)) {
+      if (!markPairVisited(compared, left, right)) {
             return true;
           }
       if (left instanceof CapturedType || right instanceof CapturedType) {
@@ -369,8 +374,9 @@ final class JavacInstantiations {
     return ((TypeVariable) variable).asElement();
   }
 
-  /** Registers an identity pair, returning false for an already visited recursive edge. */
-  private static boolean enter(Map<Type, Set<Type>> pairs, Type declaration, Type attributed) {
+  /** Records a type pair by identity, returning true only on its first visit. */
+  private static boolean markPairVisited(
+      Map<Type, Set<Type>> pairs, Type declaration, Type attributed) {
     return pairs
         .computeIfAbsent(declaration, unused -> Collections.newSetFromMap(new IdentityHashMap<>()))
         .add(attributed);

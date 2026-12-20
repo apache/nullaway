@@ -65,7 +65,6 @@ public class JavacInstantiationsTests {
             "capturedWildcardDeclaration",
             "capturedWildcardAttribution",
             "supertypeAlignment",
-            "errorDeclaration",
             "fixedDeclaration",
             "conflictingInstantiations",
             "mismatchedArity",
@@ -75,7 +74,6 @@ public class JavacInstantiationsTests {
             "wildcardKindConflict",
             "wildcardConcreteAttributionAccepted",
             "wildcardFixedAttribution",
-            "errorAttribution",
             "rejectSelf",
             "rejectArray",
             "rejectClass",
@@ -261,19 +259,6 @@ public class JavacInstantiationsTests {
           attributed = parameters.get(6).type;
           expected = attributed.getTypeArguments().head;
         }
-        case "errorDeclaration" -> {
-          Type error =
-              new Type.ErrorType(method.name, (Symbol.TypeSymbol) method.owner, Type.noType) {
-                @Override
-                public com.sun.tools.javac.util.List<Type> getTypeArguments() {
-                  return com.sun.tools.javac.util.List.of(variable);
-                }
-              };
-          // ErrorType is a ClassType: its unmatched occurrences still reject a prior match.
-          declaration = executable(state, List.of(variable, error), object, List.of());
-          attributed = executable(state, List.of(string, string), object, List.of());
-          rejected = true;
-        }
         case "fixedDeclaration" -> {
           declaration = parameters.get(5).type;
           rejected = true;
@@ -317,10 +302,6 @@ public class JavacInstantiationsTests {
           declaration = executable(state, List.of(variable, wildcard), object, List.of());
           attributed =
               executable(state, List.of(string, parameters.get(5).type), object, List.of());
-          rejected = true;
-        }
-        case "errorAttribution" -> {
-          attributed = state.getSymtab().errType;
           rejected = true;
         }
         case "rejectSelf" -> {
