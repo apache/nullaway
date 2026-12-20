@@ -349,6 +349,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         provisional.rollback(checkpoint);
       }
     }
+    // failed to find a compatible view; return some view for diagnostic purposes
     return (Type.ClassType) views.get(0);
   }
 
