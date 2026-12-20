@@ -37,8 +37,13 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * Prepares types in declarations for override substitution. An unspecified component accepts either
- * nullness while its nested components still participate in the comparison.
+ * Prepares method signatures, supertype clauses, and formal bounds for override substitution.
+ *
+ * <p>In unmarked code, preparation adds a synthetic unspecified-nullness marker to unannotated
+ * components. Bare wildcards in unmarked signatures and supertype clauses also receive the marker.
+ * A comparison accepts either nullness at a component with the marker and still checks its nested
+ * components. In marked code, preparing an unannotated type-variable use whose bound excludes
+ * {@code null} in all worlds adds a synthetic {@code @NonNull} annotation.
  *
  * <p>The visitor's {@code Boolean} argument, {@code prepareCurrentType}, controls whether to
  * prepare the nullness of the type passed to that visit. A visit can still prepare nested types
