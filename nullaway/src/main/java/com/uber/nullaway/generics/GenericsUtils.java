@@ -181,9 +181,14 @@ public class GenericsUtils {
    *
    * <p>For a non-wildcard argument, the effective upper bound is the argument itself. For a
    * wildcard with an implicit upper bound, this method uses capture conversion of the complete
-   * containing type to recover the contextual bound. Existing captures likewise use their
-   * structural upper bounds, rather than relying on {@link WildcardType#bound}, which javac can
-   * mutate while computing an unrelated supertype.
+   * containing type to recover the contextual bound. Existing captures use {@link
+   * CapturedType#getUpperBound()}. Javac can mutate the backing wildcard's {@link
+   * WildcardType#bound} while computing an unrelated supertype.
+   *
+   * <p>For example, in {@code Box<?>} where {@code Box<T extends List<String>>} is declared in
+   * unmarked code, javac supplies {@code List<String>} as the capture's upper bound. Override
+   * checking preserves the unspecified nullness of {@code List} and {@code String} when it comes
+   * from that declaration, even if {@code Box<?>} is written in marked code.
    *
    * @param classType the parameterized type whose arguments are being inspected
    * @param state visitor state
@@ -191,7 +196,8 @@ public class GenericsUtils {
    * @param handler NullAway extension handler
    * @param mismatches diagnostic recorder for captures created for written wildcards, or {@code
    *     null} if the comparison is not being recorded
-   * @param prepareDeclarationBounds whether to derive nested nullness from implicit formal bounds
+   * @param prepareDeclarationBounds whether to apply the override-checking nullness rules to bounds
+   *     supplied by the formal type parameter
    * @return effective upper bounds aligned with {@link ClassType#getTypeArguments()}
    */
   static java.util.List<Type> effectiveUpperBoundsForTypeArguments(
@@ -251,8 +257,9 @@ public class GenericsUtils {
       Type.TypeVar correspondingTypeVariable = (Type.TypeVar) correspondingTypeVariables.get(i);
       Type upperBoundSource;
       if (typeArgument instanceof CapturedType capturedType) {
-        // Use the capture's structural bound. Its backing wildcard can have a stale declaration
-        // formal in its mutable bound field after javac inspects an unrelated supertype.
+        // Use the upper bound javac computed for the capture. Its backing wildcard can have a stale
+        // declaration formal in its mutable bound field after javac inspects an unrelated
+        // supertype.
         upperBoundSource = capturedType;
       } else if (typeArgument instanceof WildcardType wildcardType) {
         if (wildcardType.kind == BoundKind.EXTENDS) {
@@ -284,14 +291,12 @@ public class GenericsUtils {
   /**
    * Resolves the effective upper bound of a wildcard, capture, or capture-conversion result.
    *
-   * <p>Existing captures are resolved from their structural upper bounds. Explicit annotations on
-   * an {@code extends} bound are restored before following dependent captures. For an implicit
-   * bound, annotations on the capture and its structural bound are handled first. Nullability from
-   * the corresponding declaration formal is consulted only when its declared upper bound has the
-   * same underlying Java type as the compiler-computed structural bound, including a recursive
-   * class bound whose nested type arguments were changed by capture conversion. If capture
-   * substitution replaced that declared bound with a different type, the formal no longer supplies
-   * nullability for the result.
+   * <p>Existing captures start with the upper bound returned by {@link
+   * CapturedType#getUpperBound()}. Explicit annotations on an {@code extends} bound are restored
+   * before following an upper bound that is itself a capture. For an implicit bound, annotations on
+   * the capture and its computed bound take precedence. The formal type parameter supplies nullness
+   * when its declared upper bound still describes the computed type, including when capture
+   * conversion changes the type arguments of a recursive class bound.
    *
    * @param type the wildcard, capture, or capture-conversion result to resolve
    * @param formalTypeVariable the corresponding declaration formal, or {@code null} when none is
@@ -301,7 +306,8 @@ public class GenericsUtils {
    * @param state visitor state
    * @param config NullAway configuration
    * @param handler NullAway extension handler
-   * @param prepareDeclarationBounds whether to derive nested nullness from implicit formal bounds
+   * @param prepareDeclarationBounds whether to apply the override-checking nullness rules to bounds
+   *     supplied by the formal type parameter
    * @return the resolved effective upper bound
    */
   private static Type resolveEffectiveUpperBound(
@@ -316,15 +322,15 @@ public class GenericsUtils {
     if (type instanceof CapturedType capturedType) {
       upperBound = capturedType.getUpperBound();
       if (capturedType.wildcard != null && capturedType.wildcard.kind == BoundKind.EXTENDS) {
-        // Explicit annotations can be restored onto the backing extends bound without also being
-        // copied to javac's structural bound. The extends bound itself is stable; only the implicit
-        // formal stored in WildcardType.bound is mutable.
+        // Annotations restored onto the written extends bound can be missing from the capture's
+        // computed upper bound. Javac can change WildcardType.bound independently of the written
+        // extends bound.
         upperBound =
             TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
                 capturedType.wildcard.getExtendsBound(), upperBound, state.getTypes(), config);
       } else {
         // An explicit annotation on the capture is a use-site projection and takes precedence over
-        // both the capture's structural bound and declaration-level fallback information.
+        // both the capture's computed upper bound and declaration-level fallback information.
         boolean captureHasDirectNullnessAnnotation = hasNullnessAnnotation(capturedType, config);
         if (captureHasDirectNullnessAnnotation) {
           upperBound =
@@ -406,7 +412,8 @@ public class GenericsUtils {
    * @param state visitor state
    * @param config NullAway configuration
    * @param handler NullAway extension handler
-   * @param prepareDeclarationBounds whether to restore the formal declaration's nested defaults
+   * @param prepareDeclarationBounds whether to preserve the formal declaration's unspecified
+   *     nullness and apply its nested defaults for override checking
    * @return the upper bound with applicable declaration-level nullability applied
    */
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"})
@@ -441,28 +448,31 @@ public class GenericsUtils {
               declaredUpperBound, upperBound, state.getTypes(), config);
       upperBoundHasExplicitNullnessAnnotation = hasNullnessAnnotation(upperBound, config);
     }
-    if (upperBoundIsNullable(formalTypeVar.asElement(), config, handler, state)
-        && !upperBoundHasExplicitNullnessAnnotation) {
-      upperBound =
-          TypeSubstitutionUtils.typeWithAnnot(
-              upperBound, GenericsChecks.getSyntheticNullableAnnotType(state));
+    var prepared =
+        prepareDeclarationBounds
+            ? UnspecifiedNullness.prepareUpperBound(formalTypeVar, state, config, handler)
+            : null;
+    if (!upperBoundHasExplicitNullnessAnnotation
+        && upperBoundIsNullable(formalTypeVar.asElement(), config, handler, state)) {
+      // Use the unspecified marker for override checks when the formal supplies that default.
+      Type annotation =
+          prepared != null && prepared.unspecifiedRootDefault()
+              ? UnspecifiedNullness.markerType(state)
+              : GenericsChecks.getSyntheticNullableAnnotType(state);
+      upperBound = TypeSubstitutionUtils.typeWithAnnot(upperBound, annotation);
     }
-    if (prepareDeclarationBounds) {
-      Type prepared = UnspecifiedNullness.prepareUpperBound(formalTypeVar, state, config, handler);
-      if (!restoreDeclaration || prepared != formalTypeVar.tsym.type.getUpperBound()) {
-        upperBound =
-            TypeSubstitutionUtils.restoreBoundNullness(
-                prepared, upperBound, state.getTypes(), config);
-      }
+    if (prepared != null
+        && (!restoreDeclaration || prepared.type() != formalTypeVar.tsym.type.getUpperBound())) {
+      upperBound =
+          TypeSubstitutionUtils.restoreBoundNullness(
+              prepared.type(), upperBound, state.getTypes(), config);
     }
     return upperBound;
   }
 
   /**
    * Whether {@code type} is {@code @Nullable} at its top level by an annotation NullAway added
-   * rather than one written in the source, as {@link
-   * #applyDeclarationUpperBoundNullabilityIfApplicable} adds to the upper bound of a type variable
-   * of unannotated code that carries no nullness annotation of its own.
+   * rather than one written in the source
    */
   static boolean hasSyntheticNullable(Type type, VisitorState state) {
     Symbol.TypeSymbol synthetic = GenericsChecks.getSyntheticNullableAnnotType(state).tsym;

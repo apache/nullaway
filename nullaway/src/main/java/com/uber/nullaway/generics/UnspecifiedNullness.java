@@ -75,11 +75,14 @@ final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
   private static final Supplier<Map<Symbol.TypeSymbol, Boolean>> NULL_EXCLUSIVE_BOUNDS =
       VisitorState.memoize(state -> new HashMap<>());
 
-  private static final Supplier<Map<Symbol.TypeSymbol, Type>> PREPARED_UPPER_BOUNDS =
+  private static final Supplier<Map<Symbol.TypeSymbol, PreparedUpperBound>> PREPARED_UPPER_BOUNDS =
       VisitorState.memoize(state -> new HashMap<>());
 
   /** Identifies a direct supertype clause independently of javac's type instances. */
   private record SupertypeClause(Symbol.ClassSymbol declaringClass, Symbol.TypeSymbol supertype) {}
+
+  /** A prepared formal bound and whether its root defaults to unspecified in override checks. */
+  record PreparedUpperBound(Type type, boolean unspecifiedRootDefault) {}
 
   private final Config config;
   private final VisitorState state;
@@ -99,7 +102,7 @@ final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
     this.handler = handler;
     this.unmarked = unmarked;
     this.preparingUpperBound = preparingUpperBound;
-    this.marker = new Attribute.TypeCompound(MARKER.get(state), List.nil(), null);
+    this.marker = new Attribute.TypeCompound(markerType(state), List.nil(), null);
   }
 
   /**
@@ -145,8 +148,8 @@ final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
             });
   }
 
-  /** Prepares the nested components of a wildcard's formal bound in its declaration scope. */
-  static Type prepareUpperBound(
+  /** Prepares a wildcard's formal bound in its declaration scope and caches its root default. */
+  static PreparedUpperBound prepareUpperBound(
       Type.TypeVar formal, VisitorState state, Config config, Handler handler) {
     return PREPARED_UPPER_BOUNDS
         .get(state)
@@ -156,9 +159,22 @@ final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
               boolean unmarked =
                   CodeAnnotationInfo.instance(state.context)
                       .isSymbolUnannotated(symbol.owner, config, handler);
-              return new UnspecifiedNullness(state, config, handler, unmarked, true)
-                  .visit(symbol.type.getUpperBound(), false);
+              Type bound = symbol.type.getUpperBound();
+              // Replacing the annotation on an intersection would replace its components' nullness.
+              boolean unspecifiedRootDefault =
+                  unmarked
+                      && !bound.isIntersection()
+                      && !GenericsUtils.hasNullableUpperBoundModel(symbol, handler, state);
+              Type prepared =
+                  new UnspecifiedNullness(state, config, handler, unmarked, true)
+                      .visit(bound, false);
+              return new PreparedUpperBound(prepared, unspecifiedRootDefault);
             });
+  }
+
+  /** Returns the synthetic annotation type for unspecified nullness. */
+  static Type markerType(VisitorState state) {
+    return MARKER.get(state);
   }
 
   /** Returns whether the annotation represents unspecified nullness. */

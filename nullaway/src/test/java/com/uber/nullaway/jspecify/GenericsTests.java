@@ -2935,6 +2935,7 @@ public class GenericsTests extends NullAwayTestsBase {
             class Test {
               interface Box<T extends @Nullable Object> {}
               @NullUnmarked interface UnmarkedBox<T extends Box<String>> {}
+              @NullUnmarked interface NullableBox<T extends @Nullable Box<String>> {}
               @NullUnmarked interface DependentBox<T extends Box<String>, U extends T> {}
               @NullUnmarked
               interface AnnotatedBound<U extends @Nullable Object, T extends @Nullable Box<@Nullable U>> {}
@@ -2973,6 +2974,19 @@ public class GenericsTests extends NullAwayTestsBase {
                 public abstract void explicitNullableBound(
                     // BUG: Diagnostic contains: mismatched type parameter nullability
                     MarkedBox<? extends Box<? extends String>> value);
+              }
+              @NullUnmarked
+              interface GenericLegacy<P extends @Nullable Object, Q extends @Nullable Object> {
+                void wildcardFromMarkedClause(P value);
+                void explicitlyNullableBoundRoot(Q value);
+              }
+              abstract static class FromMarkedClause
+                  implements GenericLegacy<UnmarkedBox<?>, NullableBox<?>> {
+                @Override public abstract void wildcardFromMarkedClause(
+                    UnmarkedBox<? extends Box<@Nullable String>> value);
+                @Override public abstract void explicitlyNullableBoundRoot(
+                    // BUG: Diagnostic contains: mismatched type parameter nullability
+                    NullableBox<? extends Box<@Nullable String>> value);
               }
             }
             """)

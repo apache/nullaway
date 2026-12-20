@@ -357,15 +357,17 @@ public class TypeSubstitutionUtilsTests {
         var formal = (Type.TypeVar) ASTHelpers.getSymbol(tree).type.getTypeArguments().head;
         var copy = new Type.TypeVar(formal.tsym, formal.getUpperBound(), formal.getLowerBound());
         Handler handler = new Handler() {};
-        Type bound = UnspecifiedNullness.prepareUpperBound(formal, state, config, handler);
+        var prepared = UnspecifiedNullness.prepareUpperBound(formal, state, config, handler);
+        Type bound = prepared.type();
         assertWithMessage("Prepared bound of %s: %s", formal, bound)
             .that(UnspecifiedNullness.isUnspecified(bound.getTypeArguments().head))
             .isTrue();
         assertThat(UnspecifiedNullness.prepareUpperBound(copy, state, config, handler))
-            .isSameInstanceAs(bound);
+            .isSameInstanceAs(prepared);
         var intersection = (Type.TypeVar) ASTHelpers.getSymbol(tree).type.getTypeArguments().last();
         // A fresh wildcard in each comparison would invalidate recursive containment checks.
-        assertThat(UnspecifiedNullness.prepareUpperBound(intersection, state, config, handler))
+        assertThat(
+                UnspecifiedNullness.prepareUpperBound(intersection, state, config, handler).type())
             .isSameInstanceAs(intersection.getUpperBound());
         // Only a bound visible in the message should affect how the other arguments are printed.
         var bare = new Type.WildcardType(bound, BoundKind.UNBOUND, state.getSymtab().boundClass);
@@ -607,6 +609,77 @@ public class TypeSubstitutionUtilsTests {
             }
             """)
         .doTest();
+  }
+
+  @Test
+  public void effectiveBoundKeepsNullableModelsAndOrdinaryDefaults() {
+    CompilationTestHelper.newInstance(EffectiveBoundDefaultChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.*;
+            @NullUnmarked interface Legacy<T> {}
+            @NullUnmarked interface Modeled<T> {}
+            @NullUnmarked interface Intersection<T extends @Nullable Runnable & AutoCloseable> {}
+            @NullMarked interface Test<T extends @Nullable Object, U extends T> {
+              Legacy<?> ordinaryUse();
+              Legacy<?> unmarkedOverrideBound();
+              Modeled<?> modeledOverrideBound();
+              Intersection<?> intersectionOverrideBound();
+              Test<T, ?> markedDependentOverrideBound();
+            }
+            """)
+        .doTest();
+  }
+
+  /** Checks which declaration defaults and library models supply an effective bound's root. */
+  @BugPattern(summary = "Checks nullness defaults on effective upper bounds", severity = SUGGESTION)
+  public static final class EffectiveBoundDefaultChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    private final Config config =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")))
+            .getConfig();
+    private int modelLookups;
+    private final Handler handler =
+        new Handler() {
+          @Override
+          public boolean onOverrideClassTypeVariableUpperBound(String className, int index) {
+            if (className.equals("Modeled")) {
+              modelLookups++;
+              return true;
+            }
+            return false;
+          }
+        };
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      var method = ASTHelpers.getSymbol(tree);
+      var returnType = (Type.ClassType) method.getReturnType();
+      Type bound =
+          GenericsUtils.effectiveUpperBoundsForTypeArguments(
+                  returnType, state, config, handler, !method.name.contentEquals("ordinaryUse"))
+              .getLast();
+      if (method.name.contentEquals("unmarkedOverrideBound")) {
+        assertWithMessage("unspecified bound for %s: %s", method, bound)
+            .that(UnspecifiedNullness.isUnspecified(bound))
+            .isTrue();
+      } else if (method.name.contentEquals("intersectionOverrideBound")) {
+        assertWithMessage("nullable intersection bound for %s: %s", method, bound)
+            .that(GenericsUtils.isAnnotatedAsNullable(bound, config))
+            .isTrue();
+      } else {
+        assertWithMessage("synthetic nullable bound for %s: %s", method, bound)
+            .that(GenericsUtils.hasSyntheticNullable(bound, state))
+            .isTrue();
+      }
+      if (method.name.contentEquals("modeledOverrideBound")) {
+        GenericsUtils.effectiveUpperBoundsForTypeArguments(
+            returnType, state, config, handler, true);
+        assertWithMessage("model lookups for %s", method).that(modelLookups).isEqualTo(1);
+      }
+      return NO_MATCH;
+    }
   }
 
   /** Checks how concrete components of a formal bound combine with the captured type. */
