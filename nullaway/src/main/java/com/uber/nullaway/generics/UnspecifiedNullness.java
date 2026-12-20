@@ -37,8 +37,19 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * Prepares nested types in declarations for override substitution. An unspecified component accepts
- * either nullness while its nested components still participate in the comparison.
+ * Prepares types in declarations for override substitution. An unspecified component accepts either
+ * nullness while its nested components still participate in the comparison.
+ *
+ * <p>The visitor's {@code Boolean} argument, {@code prepareCurrentType}, controls whether to
+ * prepare the nullness of the type passed to that visit. A visit can still prepare nested types
+ * when the argument is {@code false}. For example, this lets the visitor prepare {@code String} in
+ * {@code Box<String>} while leaving the nullness of {@code Box} itself to the override checker.
+ *
+ * <p>The override checker already accounts for the declaration's markedness when it checks the
+ * top-level nullness of parameters and returns, so most of those types start with {@code false}.
+ * Direct type-variable uses in marked signatures are prepared even at the root so that substitution
+ * preserves the guarantee of a bound that excludes {@code null}; see {@link
+ * #visitParameterOrReturnType(Type)}
  */
 @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // Compare javac type objects by identity.
 final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
@@ -92,9 +103,9 @@ final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
   }
 
   /**
-   * Prepares nested components of a method signature in its declaration scope before substitution.
-   * Preserves root parameter and return nullness and method type-variable bounds. Reuses the result
-   * for the same declaration type within a compilation.
+   * Prepares a method signature in its declaration scope before substitution. Preserves the
+   * non-null guarantee of type-variable uses in marked signatures, including direct parameters and
+   * returns. Reuses the result for the same declaration type within a compilation.
    */
   static Type prepareMethodType(
       Symbol.MethodSymbol method, VisitorState state, Config config, Handler handler) {
@@ -191,13 +202,38 @@ final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
 
   /** Retains the original type variables when marking a generic method's signature. */
   @Override
-  public Type visitForAll(Type.ForAll type, Boolean markRoot) {
-    Type signature = visit(type.qtype, markRoot);
+  public Type visitForAll(Type.ForAll type, Boolean prepareCurrentType) {
+    Type signature = visit(type.qtype, prepareCurrentType);
     return signature == type.qtype ? type : new Type.ForAll(type.tvars, signature);
   }
 
+  /**
+   * Prepares nested parameter and return types and preserves the non-null guarantee of direct
+   * type-variable uses in marked signatures.
+   */
   @Override
-  public Type visitClassType(Type.ClassType type, Boolean markRoot) {
+  public Type visitMethodType(Type.MethodType type, Boolean unused) {
+    List<Type> parameters = type.argtypes.map(this::visitParameterOrReturnType);
+    Type returnType = visitParameterOrReturnType(type.restype);
+    if (parameters == type.argtypes && returnType == type.restype) {
+      return type;
+    }
+    return new Type.MethodType(parameters, returnType, type.thrown, type.tsym);
+  }
+
+  /**
+   * Prepares a parameter or return type for substitution, including its root when it is a type
+   * variable in a marked signature. An unannotated type-variable use whose bound excludes {@code
+   * null} receives a synthetic {@code @NonNull} annotation so that later substitution preserves its
+   * non-null guarantee.
+   */
+  private Type visitParameterOrReturnType(Type type) {
+    return visit( // mutant: equivalent RemoveConditionalMutator_EQUAL_IF#2 -- Concrete root no-op.
+        type, !unmarked && type instanceof Type.TypeVar);
+  }
+
+  @Override
+  public Type visitClassType(Type.ClassType type, Boolean prepareCurrentType) {
     if (type instanceof Type.IntersectionClassType intersection) {
       List<Type> components = intersection.getComponents();
       List<Type> prepared = components.map(component -> visit(component, false));
@@ -213,17 +249,17 @@ final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
         enclosing == markedEnclosing && arguments == markedArguments
             ? type
             : TYPE_METADATA_BUILDER.createClassType(type, markedEnclosing, markedArguments);
-    return markRoot ? prepareComponent(withMarkedChildren) : withMarkedChildren;
+    return prepareCurrentType ? prepareComponent(withMarkedChildren) : withMarkedChildren;
   }
 
   @Override
-  public Type visitArrayType(Type.ArrayType type, Boolean markRoot) {
+  public Type visitArrayType(Type.ArrayType type, Boolean prepareCurrentType) {
     Type withMarkedElement = super.visitArrayType(type, true);
-    return markRoot ? prepareComponent(withMarkedElement) : withMarkedElement;
+    return prepareCurrentType ? prepareComponent(withMarkedElement) : withMarkedElement;
   }
 
   @Override
-  public Type visitWildcardType(Type.WildcardType type, Boolean markRoot) {
+  public Type visitWildcardType(Type.WildcardType type, Boolean unused) {
     if (type.kind != BoundKind.UNBOUND) {
       return super.visitWildcardType(type, true);
     }
@@ -233,8 +269,8 @@ final class UnspecifiedNullness extends Type.StructuralTypeMapping<Boolean> {
   }
 
   @Override
-  public Type visitTypeVar(Type.TypeVar type, Boolean markRoot) {
-    return markRoot ? prepareComponent(type) : type;
+  public Type visitTypeVar(Type.TypeVar type, Boolean prepareCurrentType) {
+    return prepareCurrentType ? prepareComponent(type) : type;
   }
 
   /** Determines the component's annotated or default operator before substitution. */

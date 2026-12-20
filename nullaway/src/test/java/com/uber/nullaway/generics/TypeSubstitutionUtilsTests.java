@@ -80,6 +80,21 @@ public class TypeSubstitutionUtilsTests {
   }
 
   @Test
+  public void preparesDirectTypeVariableParameterInMarkedSignature() {
+    CompilationTestHelper.newInstance(UnspecifiedDeclarationChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked
+            interface Test<T> {
+              void nonNullParameter(T value);
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void repeatedUseOfUnmarkedSupertypeReusesMarkedClause() {
     CompilationTestHelper.newInstance(UnspecifiedDeclarationChecker.class, getClass())
         .addSourceLines(
@@ -393,8 +408,9 @@ public class TypeSubstitutionUtilsTests {
   /**
    * Checks how declarations with unspecified nullness are prepared and reused. The class {@code
    * Clauses} checks marking and reuse of supertype clauses. Methods whose names start with {@code
-   * root} check that the return type's root stays unmarked. The method {@code reused} checks reuse
-   * of a prepared method signature.
+   * root} check that the return type's root stays unmarked. The method {@code nonNullParameter}
+   * checks preparation of a parameter whose type variable excludes null. The method {@code reused}
+   * checks reuse of a prepared method signature.
    *
    * <p>Every other method exercises library models on a bare wildcard in an unmarked signature. Use
    * a return type like {@code Box<?>} with {@code Box<T extends List<String>>}. The first argument
@@ -435,6 +451,13 @@ public class TypeSubstitutionUtilsTests {
       Type declaration = method.type;
       Type first =
           UnspecifiedNullness.prepareMethodType(method, state, config, nullAway.getHandler());
+      if (tree.getName().contentEquals("nonNullParameter")) {
+        Type parameter = first.getParameterTypes().head;
+        assertWithMessage("non-null operator on prepared parameter %s", parameter)
+            .that(GenericsUtils.isAnnotatedAsNonNull(parameter, config))
+            .isTrue();
+        return NO_MATCH;
+      }
       Type returnType = first.getReturnType();
       if (tree.getName().toString().startsWith("root")) {
         assertWithMessage("nullness at the root of %s", tree.getName())

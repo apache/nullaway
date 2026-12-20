@@ -3053,6 +3053,8 @@ public class GenericsTests extends NullAwayTestsBase {
               interface Box<T extends @Nullable Object> {}
               interface Root<T extends @Nullable Object> { T throughClause(); }
               interface Strict<T, U extends T> extends Root<Box<U>> {
+                T nonNullReturn();
+                T compatibleNonNullReturn();
                 Box<T> implicitBound();
                 Box<U> dependentBound();
                 void put(Box<T> value);
@@ -3067,12 +3069,14 @@ public class GenericsTests extends NullAwayTestsBase {
                 Box<U> nullableIntersection();
               }
               interface Permissive<T extends @Nullable Object, U extends T> {
+                T unspecifiedReturn();
                 Box<U> dependentNullableBound();
                 Box<T> nullableBound();
                 Box<@NonNull T> explicitUse();
               }
               @NullUnmarked
               interface Legacy<T, U extends @NonNull Object> {
+                U unmarkedRootReturn();
                 Box<T> unmarkedUse();
                 @NullMarked Box<T> unmarkedBound();
                 @NullMarked Box<U> explicitUnmarkedBound();
@@ -3081,6 +3085,11 @@ public class GenericsTests extends NullAwayTestsBase {
               interface Mid extends Strict<String, String>, Explicit<String>, Permissive<String, String>,
                   Legacy<String, String>, Intersections<Value, Value> {}
               abstract static class Impl implements Mid {
+                // BUG: Diagnostic contains: method returns @Nullable, but superclass method
+                @Override public abstract @Nullable String nonNullReturn();
+                @Override public abstract String compatibleNonNullReturn();
+                @Override public abstract @Nullable String unspecifiedReturn();
+                @Override public abstract @Nullable String unmarkedRootReturn();
                 // BUG: Diagnostic contains: mismatched type parameter nullability
                 @Override public abstract Box<@Nullable String> throughClause();
                 // BUG: Diagnostic contains: mismatched type parameter nullability
