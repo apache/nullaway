@@ -140,8 +140,10 @@ the [project review decision](https://github.com/apache/nullaway/pull/2231#issue
 Excluded roles are Markdown documentation, plain-text/data files, JSON, Git
 ignore/attribute files, and legal texts. The list uses full-path Python globs;
 tests cover nested paths and verify that ordinary code remains audited.
-Upstream patches and binary resources remain explicitly listed. No blanket
-code-directory or named Java-file exceptions are used.
+The scoped `.github/third-party/*.patch` rule covers upstream patch payloads in
+all project subdirectories; shell/Java helpers there remain audited. Binary
+resources remain explicitly listed. No blanket code-directory or named Java-file
+exceptions are used.
 Do not exclude code extensions or modules to silence failures. These are project
 review decisions, not blanket ASF exemptions for those file types. Preserve
 third-party notices rather than replacing them with ASF headers.

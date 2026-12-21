@@ -180,8 +180,7 @@ class ExclusionTests(TemporaryFilesTestCase):
             "**/.gitattributes",
             "*.txt",
             "*.json",
-            ".github/third-party/calcite/sql-select-operator-hints.patch",
-            ".github/third-party/spring-framework/37528-content-caching-response-wrapper.patch",
+            ".github/third-party/*.patch",
             "gradle/wrapper/gradle-wrapper.jar",
             "nullaway/src/main/resources/jspecify-jdk.astubx",
             "jar-infer/android-jarinfer-models-sdk28/src/main/resources/jarinfer.astubx",
@@ -201,14 +200,19 @@ class ExclusionTests(TemporaryFilesTestCase):
                     ".github/third-party/README.md", ".github/PULL_REQUEST_TEMPLATE.md",
                     "nested/.gitignore", "nested/.gitattributes", "renovate.json", "Renovate.json",
                     "new-module/settings.json", "new-module/LICENSE.txt", "docs/example.txt",
-                    "fixtures/example.txt", "config/license-exclusions.txt"]
+                    "fixtures/example.txt", "config/license-exclusions.txt",
+                    ".github/third-party/calcite/sql-select-operator-hints.patch",
+                    ".github/third-party/spring-framework/37528-content-caching-response-wrapper.patch",
+                    ".github/third-party/calcite/new.patch", ".github/third-party/new-project/fix.patch",
+                    ".github/third-party/new-project/nested/fix.patch", ".github/third-party/root.patch"]
         included = [
             "src/Main.java", "src/TimSort.java", "src/LimitedInputStream.java",
             "src/GangliaReporter.java", ".github/workflows/check.yml", "new-module/NOTICE",
             "new-module/settings.properties", "licenses-backup/upstream.java",
             "new-module/dependency.jar", "new-module/model.astubx",
             "new-module/testKeyStore.jks", "new-module/image.png", "new-module/change.patch",
-            ".github/third-party/calcite/new.patch", ".github/third-party/new-project/source.java",
+            ".github/third-party/apply-patches.sh", ".github/third-party/new-project/helper.sh",
+            ".github/third-party/new-project/source.java", ".github/third-party-backup/fix.patch",
             "gradle/wrapper/other.jar", "sample-app/src/main/res/mipmap-xxhdpi/new.png",
             "new-module/payload.unknown-extension",
         ]

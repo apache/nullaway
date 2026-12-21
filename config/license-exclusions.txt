@@ -24,9 +24,9 @@ licenses/*
 *.txt
 *.json
 
-# NullAway-specific verbatim upstream patch payloads; comments can break patches.
-.github/third-party/calcite/sql-select-operator-hints.patch
-.github/third-party/spring-framework/37528-content-caching-response-wrapper.patch
+# Verbatim upstream patches in all project subdirectories, including future ones.
+# fnmatch * matches / too; keep first-party shell/Java helpers in this tree audited.
+.github/third-party/*.patch
 
 # Binary wrapper with its own embedded license; see source provenance review.
 gradle/wrapper/gradle-wrapper.jar
