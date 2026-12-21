@@ -60,51 +60,25 @@ DOs and DON'Ts
 * DO include tests when adding new features. When fixing bugs, start with adding a test that highlights how the current behavior is broken.
 * DO keep the discussions focused. When a new or related topic comes up it's often better to create new issue than to side track the discussion.
 
-* DON'T remove third-party copyright notices or relicense copied code. Discuss licensing changes with the project maintainers and update the inventory when adding third-party material.
+* DO preserve third-party copyright and license notices, and discuss licensing changes with the project maintainers.
 
 Distribution licensing
 ----------------------
 
-License generation follows [JMeter's approach](https://github.com/apache/jmeter/blob/master/src/licenses/build.gradle.kts),
-using `GatherLicenseTask` and `Apache2LicenseRenderer` from
-`com.github.vlsi.gradle:stage-vote-release-plugin:3.0.2`. The scopes are separate:
+When adding incorporated third-party source, update [THIRD_PARTY.md](THIRD_PARTY.md)
+and its legal texts in `licenses/source/`. When upgrading bundled dependencies,
+review the [versioned licensing exceptions](licenses/exceptions/README.md).
 
-- Root `sourceLicenseDir` (with `renderLicenseForSource`) prepares
-  `build/licenses/source` for the tracked source distribution.
-- Module `projectLicenseDir` (with `gatherProjectLicenses` and
-  `renderProjectLicense`) prepares `build/licenses/project` for that module's
-  code, including only its incorporated source contributions.
-- Shadow-module `binaryLicenseDir` (with `gatherBinaryLicenses` and
-  `renderLicenseForBinary`) prepares `build/licenses/binary` for its packaged
-  resolved dependencies and contributions from included project components.
+Build the artifacts and check their licensing:
 
-Release JARs package only their applicable generated tree under `META-INF/`; do not add
-root `THIRD_PARTY.md` or all checked-in legal texts to binaries. Generated binary
-output is authoritative for dependency selection. Do not maintain a second
-resolved dependency catalog in source documentation. Apache-2.0 is covered by the canonical project
-license without extra copies; WALA's EPL-2.0 text needs an exception because plugin 3.0.2 cannot
-supply it. For missing legal resources or incorrect detection use only
-[documented, exact-version exceptions](licenses/exceptions/README.md), re-review
-them on upgrades, and request upstream fixes. Build and inspect the applicable
-outputs after changes, following [RELEASING.md](RELEASING.md); successful
-gathering and rendering do not establish redistribution permission.
+```bash
+./gradlew assemble sourceDistribution
+python scripts/check_jar_licenses.py
+python scripts/check_license_generation.py
+```
 
-The development-only JMH fat benchmark is outside release-license generation
-and packaging. The archive checker skips `jmh/*-jmh.jar` by default; explicitly
-checking it fails as `not covered by release licensing`. JMH's thin/source JARs
-retain their own-source Pig licensing. Before distributing a fat benchmark,
-wire its actual dependency graph through binary gathering and complete legal
-review; do not infer coverage from a passing release check. No benchmark-only
-exception texts are maintained.
-
-Distribution unit tests are included by shared licensing test discovery:
-`python -B -m unittest discover -s scripts -p 'test_*license*.py'`. Do not run
-those test files a second time in the distribution-verification step.
-The existing blocking Linux CI build runs `./gradlew sourceDistribution`,
-`python scripts/check_jar_licenses.py`, and `python scripts/check_license_generation.py`
-after building the artifacts.
-These checks belong with distribution generation; the separate header audit
-does not depend on these tasks or scripts. No additional CI job is created.
+See [THIRD_PARTY.md](THIRD_PARTY.md) for provenance and licensing inputs, and
+[RELEASING.md](RELEASING.md) for release review and artifact-specific requirements.
 
 Code coverage and mutation testing
 ----------------------------------
