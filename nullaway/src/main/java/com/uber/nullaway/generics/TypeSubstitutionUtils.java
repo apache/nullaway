@@ -17,8 +17,8 @@
 
 package com.uber.nullaway.generics;
 
+import static com.uber.nullaway.Nullness.NULLABLE;
 import static com.uber.nullaway.generics.ClassDeclarationNullnessAnnotUtils.getAnnotatedSupertype;
-import static com.uber.nullaway.generics.ConstraintSolver.InferredNullability.NULLABLE;
 import static com.uber.nullaway.generics.TypeMetadataBuilder.TYPE_METADATA_BUILDER;
 
 import com.google.common.base.Verify;
@@ -237,84 +237,75 @@ public class TypeSubstitutionUtils {
   }
 
   /**
-   * Updates a type {@code typeToUpdate} by applying inferred nullability for type variables. The
-   * update proceeds in three steps:
+   * Applies inferred nullability without changing javac's Java type structure. Full substitutions
+   * supply nested annotations; top-level-only results preserve the target's nested annotations.
    *
-   * <p>1. Substitute inferred nullability for type variables in the original type {@code origType}.
-   * So, if the {@code origType} is {@code List<T>}, and we inferred T to be nullable, the result
-   * will be {@code List<@Nullable T>}.
-   *
-   * <p>2. Restore any explicit nullability annotations that were present on {@code origType} to the
-   * result of 1. So, if {@code origType} was {@code List<@NonNull T>}, the result will be {@code
-   * List<@NonNull T>}, even if T was inferred to be nullable.
-   *
-   * <p>3 . Apply the nullability annotations from the result of 2 to {@code typeToUpdate}. So, if
-   * {@code typeToUpdate} is {@code List<String>}, and the result of 2 is {@code List<@Nullable T>},
-   * the final result will be {@code List<@Nullable String>}.
+   * <p>Substitutes inferred results into {@code origType}, restores its explicit annotations, then
+   * transfers the annotations to {@code typeToUpdate}. For example, substituting {@code T
+   * = @Nullable List<@Nullable String>} into {@code @NonNull T} uses {@code @NonNull List<@Nullable
+   * String>} as the annotation source.
    *
    * @param typeToUpdate the type to update
    * @param origType the original type with type variables and possibly explicit nullability
    *     annotations
-   * @param typeVarNullability a map from type variable elements to their inferred nullability
+   * @param inferredTypes inferred results keyed by declared variable
    * @param state the visitor state
    * @param config the NullAway config
-   * @return the updated type with inferred nullability applied
+   * @return the attributed type with inferred nullability annotations
    */
-  static Type updateTypeWithInferredNullability(
+  static Type updateTypeWithInferredTypes(
       Type typeToUpdate,
       Type origType,
-      @Nullable Map<Element, ConstraintSolver.InferredNullability> typeVarNullability,
+      @Nullable Map<Element, ConstraintSolver.InferredType> inferredTypes,
       VisitorState state,
       Config config) {
-    if (typeVarNullability == null) {
+    if (inferredTypes == null) {
       // no updates to perform
       return typeToUpdate;
     }
-    // step 1
+
     Type inferredNullabilitySubstituted =
-        substituteInferredNullabilityForTypeVariables(origType, typeVarNullability, state, config);
-    // step 2
+        substituteInferredTypesForTypeVariables(origType, inferredTypes, state, config);
+
     Type origExplicitAnnotationsRestored =
         restoreExplicitNullabilityAnnotations(
             origType, inferredNullabilitySubstituted, state.getTypes(), config);
-    // step 3
+
     // TODO optimize these steps to avoid doing so many substitutions in the future, if needed
     return restoreExplicitNullabilityAnnotations(
         origExplicitAnnotationsRestored, typeToUpdate, state.getTypes(), config);
   }
 
   /**
-   * Updates a method type {@code typeToUpdate} by applying inferred nullability for type variables.
-   * The update is applied to the argument types, return type, and thrown types of the method type,
-   * using {@link #updateMethodTypeWithInferredNullability(Type.MethodType, Type.MethodType, Map,
-   * VisitorState, Config)}
+   * Applies {@link #updateTypeWithInferredTypes(Type, Type, Map, VisitorState, Config)} to a
+   * method's parameter, return, and thrown types.
    *
    * @param methodTypeToUpdate method type to update
    * @param origMethodType original method type, with type variables and possibly explicit
    *     nullability annotations
-   * @param typeVarNullability a map from type variable elements to their inferred nullability
+   * @param inferredTypes inferred results keyed by declared variable
    * @param state the visitor state
    * @param config the NullAway config
-   * @return the updated method type with inferred nullability applied
+   * @return the method type with inferred nullability annotations
    */
   @SuppressWarnings("ReferenceEquality")
-  public static Type.MethodType updateMethodTypeWithInferredNullability(
+  public static Type.MethodType updateMethodTypeWithInferredTypes(
       Type.MethodType methodTypeToUpdate,
       Type.MethodType origMethodType,
-      @Nullable Map<Element, ConstraintSolver.InferredNullability> typeVarNullability,
+      @Nullable Map<Element, ConstraintSolver.InferredType> inferredTypes,
       VisitorState state,
       Config config) {
     List<Type> argtypes = methodTypeToUpdate.argtypes;
     Type restype = methodTypeToUpdate.restype;
     List<Type> thrown = methodTypeToUpdate.thrown;
     List<Type> argtypes1 =
-        updateTypeListNullability(
-            argtypes, origMethodType.argtypes, typeVarNullability, state, config);
+        updateTypeListWithInferredTypes(
+            argtypes, origMethodType.argtypes, inferredTypes, state, config);
     Type restype1 =
-        updateTypeWithInferredNullability(
-            restype, origMethodType.restype, typeVarNullability, state, config);
+        updateTypeWithInferredTypes(restype, origMethodType.restype, inferredTypes, state, config);
     List<Type> thrown1 =
-        updateTypeListNullability(thrown, origMethodType.thrown, typeVarNullability, state, config);
+        updateTypeListWithInferredTypes(
+            thrown, origMethodType.thrown, inferredTypes, state, config);
     if (argtypes1 == argtypes && restype1 == restype && thrown1 == thrown) {
       return methodTypeToUpdate;
     } else {
@@ -322,11 +313,12 @@ public class TypeSubstitutionUtils {
     }
   }
 
+  /** Applies inferred types to corresponding entries of the attributed and original type lists. */
   @SuppressWarnings("ReferenceEquality")
-  private static List<Type> updateTypeListNullability(
+  private static List<Type> updateTypeListWithInferredTypes(
       List<Type> typesToUpdate,
       List<Type> origTypes,
-      @Nullable Map<Element, ConstraintSolver.InferredNullability> typeVarNullability,
+      @Nullable Map<Element, ConstraintSolver.InferredType> inferredTypes,
       VisitorState state,
       Config config) {
     ListBuffer<Type> buf = new ListBuffer<>();
@@ -334,8 +326,7 @@ public class TypeSubstitutionUtils {
     for (List<Type> l = typesToUpdate, l1 = origTypes; l.nonEmpty(); l = l.tail, l1 = l1.tail) {
       Type toUpdate = l.head;
       Type orig = l1.head;
-      Type t2 =
-          updateTypeWithInferredNullability(toUpdate, orig, typeVarNullability, state, config);
+      Type t2 = updateTypeWithInferredTypes(toUpdate, orig, inferredTypes, state, config);
       buf.append(t2);
       if (t2 != toUpdate) {
         changed = true;
@@ -345,23 +336,22 @@ public class TypeSubstitutionUtils {
   }
 
   /**
-   * Substitutes inferred nullability for type variables in the given target type.
+   * Substitutes inferred types or top-level qualifiers at declared type-variable occurrences.
    *
    * @param targetType type to which to apply substitutions
-   * @param typeVarNullability a map from type variable elements to their inferred nullability
+   * @param inferredTypes inferred results keyed by declared variable
    * @param state the visitor state
    * @param config the NullAway config
-   * @return the type resulting from applying inferred nullability substitutions
+   * @return an annotation source; explicit occurrence overrides are retained by substitution
    */
-  private static Type substituteInferredNullabilityForTypeVariables(
+  private static Type substituteInferredTypesForTypeVariables(
       Type targetType,
-      Map<Element, ConstraintSolver.InferredNullability> typeVarNullability,
+      Map<Element, ConstraintSolver.InferredType> inferredTypes,
       VisitorState state,
       Config config) {
     ListBuffer<Type> typeVars = new ListBuffer<>();
-    ListBuffer<Type> inferredTypes = new ListBuffer<>();
-    for (Map.Entry<Element, ConstraintSolver.InferredNullability> entry :
-        typeVarNullability.entrySet()) {
+    ListBuffer<Type> replacementTypes = new ListBuffer<>();
+    for (Map.Entry<Element, ConstraintSolver.InferredType> entry : inferredTypes.entrySet()) {
       // find all TypeVars occurring in targetType with the same symbol and substitute for those.
       // we can have multiple such TypeVars due to previous substitutions that modified the type
       // in some way, e.g., by changing its bounds
@@ -370,17 +360,24 @@ public class TypeSubstitutionUtils {
       targetType.accept(tvc, null);
       for (Type.TypeVar tv : tvc.getMatches()) {
         typeVars.append(tv);
-        inferredTypes.append(
-            typeWithAnnot(
-                tv,
-                entry.getValue() == NULLABLE
-                    ? GenericsChecks.getSyntheticNullableAnnotType(state)
-                    : GenericsChecks.getSyntheticNonNullAnnotType(state)));
+        ConstraintSolver.InferredType inferred = entry.getValue();
+        if (inferred instanceof ConstraintSolver.FullInferredType substitution) {
+          replacementTypes.append(substitution.type());
+        } else {
+          ConstraintSolver.TopLevelOnly topLevelOnly = (ConstraintSolver.TopLevelOnly) inferred;
+          replacementTypes.append(
+              typeWithAnnot(
+                  tv,
+                  topLevelOnly.nullness() == NULLABLE
+                      ? GenericsChecks.getSyntheticNullableAnnotType(state)
+                      : GenericsChecks.getSyntheticNonNullAnnotType(state)));
+        }
       }
     }
     List<Type> typeVarsToReplace = typeVars.toList();
     if (!typeVarsToReplace.isEmpty()) {
-      return subst(state.getTypes(), targetType, typeVarsToReplace, inferredTypes.toList(), config);
+      return subst(
+          state.getTypes(), targetType, typeVarsToReplace, replacementTypes.toList(), config);
     } else {
       return targetType;
     }
