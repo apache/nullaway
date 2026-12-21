@@ -97,6 +97,12 @@ wire its actual dependency graph through binary gathering and complete legal
 review; do not infer coverage from a passing release check. No benchmark-only
 exception texts are maintained.
 
+The existing blocking Linux CI build runs the two distribution-tooling test
+suites, `./gradlew sourceDistribution`, `python scripts/check_jar_licenses.py`,
+and `python scripts/check_license_generation.py` after building the artifacts.
+These checks belong with distribution generation; the separate header audit
+does not depend on these tasks or scripts. No additional CI job is created.
+
 Code coverage and mutation testing
 ----------------------------------
 
