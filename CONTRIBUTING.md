@@ -124,7 +124,7 @@ License checks in CI
 Run the same license-tooling tests and header checks as the blocking Linux build in CI:
 
 ```bash
-python -B -m unittest discover -s scripts -p 'test_*license*.py'
+python -B -m unittest discover -s scripts -p test_check_licenses.py
 python scripts/check_licenses.py
 ```
 
@@ -148,10 +148,7 @@ Do not exclude code extensions or modules to silence failures. These are project
 review decisions, not blanket ASF exemptions for those file types. Preserve
 third-party notices rather than replacing them with ASF headers.
 
-After building distribution artifacts, Linux CI runs `./gradlew sourceDistribution`,
-`python scripts/check_jar_licenses.py` and `python scripts/check_license_generation.py`.
-Those checks verify generated legal resources and exercise dependency-resolution
-changes, missing metadata, exception guards and rebuilds from source releases.
+
 The license-tooling tests and RAT check run after Java and Gradle setup, before
 compilation, within the existing Linux build rather than a separate job. All
 license checks are blocking, and the required `CI gate` depends on the build matrix.

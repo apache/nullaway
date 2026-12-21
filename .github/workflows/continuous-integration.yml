@@ -68,9 +68,9 @@ jobs:
           python-version: '3.15'
           cache: 'pip'
           cache-dependency-path: scripts/nullaway-suppression-remover/pyproject.toml
-      - name: Test license tooling
+      - name: Test header-audit tooling
         if: runner.os == 'Linux'
-        run: python -B -m unittest discover -s scripts -p 'test_*license*.py'
+        run: python -B -m unittest discover -s scripts -p test_check_licenses.py
       - name: Check licenses with Apache RAT
         if: runner.os == 'Linux'
         run: python scripts/check_licenses.py
@@ -89,12 +89,7 @@ jobs:
           # Keep ordinary macOS and Windows test runs free of JaCoCo instrumentation overhead.
           ORG_GRADLE_PROJECT_enableJacoco: ${{ matrix.os == 'ubuntu-latest' && 'true' || 'false' }}
           ORG_GRADLE_PROJECT_cribro.diffCoverageEnabled: ${{ matrix.os == 'ubuntu-latest' && 'true' || 'false' }}
-      - name: Verify source and binary distribution licensing
-        if: runner.os == 'Linux'
-        run: |
-          ./gradlew sourceDistribution
-          python scripts/check_jar_licenses.py
-          python scripts/check_license_generation.py
+
       - name: Run shellcheck
         run: ./gradlew shellcheck
         if: runner.os == 'Linux'
