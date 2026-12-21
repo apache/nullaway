@@ -57,6 +57,11 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   private final GenericsChecks genericsChecks;
   private final Config config;
   private final Handler handler;
+
+  /**
+   * For computing all the possible annotated views of a supertype (through different inheritance
+   * paths)
+   */
   private final @Nullable AnnotatedSupertypes overrideSupertypes;
 
   /** Where to record each rejected comparison, or {@code null} to return at the first one. */
@@ -66,9 +71,11 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   private @Nullable Set<ContainmentKey> successfulWildcardComparisons;
 
   /**
-   * Checks in progress or finished during the current outermost wildcard comparison. A repeat can
-   * return true while the same check is in progress or already belongs to a candidate that must
-   * pass.
+   * Records wildcard containment checks started during the current outermost wildcard comparison.
+   *
+   * <p>If the visitor reaches a recorded {@link ContainmentKey} again, it returns {@code true}
+   * immediately for that occurrence. The original check can still fail and reject the current
+   * inheritance path or the outermost wildcard comparison.
    */
   private @Nullable ProvisionalContainment provisionalWildcardComparisons;
 
