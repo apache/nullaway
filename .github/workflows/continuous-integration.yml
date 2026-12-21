@@ -68,9 +68,9 @@ jobs:
           python-version: '3.15'
           cache: 'pip'
           cache-dependency-path: scripts/nullaway-suppression-remover/pyproject.toml
-      - name: Test header-audit tooling
+      - name: Test license tooling
         if: runner.os == 'Linux'
-        run: python -B -m unittest discover -s scripts -p test_check_licenses.py
+        run: python -B -m unittest discover -s scripts -p 'test_*license*.py'
       - name: Check licenses with Apache RAT
         if: runner.os == 'Linux'
         run: python scripts/check_licenses.py

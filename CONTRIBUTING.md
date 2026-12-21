@@ -124,7 +124,7 @@ License checks in CI
 Run the same license-tooling tests and header checks as the blocking Linux build in CI:
 
 ```bash
-python -B -m unittest discover -s scripts -p test_check_licenses.py
+python -B -m unittest discover -s scripts -p 'test_*license*.py'
 python scripts/check_licenses.py
 ```
 
@@ -149,6 +149,9 @@ review decisions, not blanket ASF exemptions for those file types. Preserve
 third-party notices rather than replacing them with ASF headers.
 
 
+The shared discovery command runs all matching licensing unit tests that are
+present, without requiring distribution tooling to exist. Do not run individual
+licensing unit-test files again in distribution-verification steps.
 The license-tooling tests and RAT check run after Java and Gradle setup, before
 compilation, within the existing Linux build rather than a separate job. All
 license checks are blocking, and the required `CI gate` depends on the build matrix.
