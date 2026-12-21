@@ -118,47 +118,18 @@ disclosures (taken from the [JabRef policy](https://github.com/JabRef/jabref/blo
 <!-- second example -->
 > I used ChatGPT to help me understand an error message and suggest debugging steps. I implemented the fix myself after verifying it.
 
-License checks in CI
---------------------
+License checks
+---------------
 
-Run the same license-tooling tests and header checks as the blocking Linux build in CI:
+Follow the [ASF source-header policy](https://www.apache.org/legal/src-headers.html#headers)
+for new source code and preserve existing third-party notices.
+
+With Python 3, Git and Java 11 or newer available, add new files to Git and run:
 
 ```bash
 python -B -m unittest discover -s scripts -p 'test_*license*.py'
 python scripts/check_licenses.py
 ```
 
-The RAT check requires Python 3, Git and Java 11 or newer. It downloads Apache RAT
-0.16.1 from Maven Central on first use, verifies its pinned SHA-256 on every run,
-and scans current working-tree versions of tracked files, including hidden
-files. Add new files to Git before checking them. The report is written to
-`build/license-check/rat-report.xml`; untracked files and build outputs are not
-scanned. Missing, unrecognized or unapproved headers fail the check.
-
-`config/license-exclusions.txt` defines NullAway's header-audit scope following
-the [project review decision](https://github.com/apache/nullaway/pull/2231#issuecomment-7446986155).
-Excluded roles are Markdown documentation, plain-text/data files, JSON, Git
-ignore/attribute files, and legal texts. The list uses full-path Python globs;
-tests cover nested paths and verify that ordinary code remains audited.
-The scoped `.github/third-party/*.patch` rule covers upstream patch payloads in
-all project subdirectories; shell/Java helpers there remain audited. Binary
-resources remain explicitly listed. No blanket code-directory or named Java-file
-exceptions are used.
-Do not exclude code extensions or modules to silence failures. These are project
-review decisions, not blanket ASF exemptions for those file types. Preserve
-third-party notices rather than replacing them with ASF headers.
-
-
-The shared discovery command runs all matching licensing unit tests that are
-present, without requiring distribution tooling to exist. Do not run individual
-licensing unit-test files again in distribution-verification steps.
-The license-tooling tests and RAT check run after Java and Gradle setup, before
-compilation, within the existing Linux build rather than a separate job. All
-license checks are blocking, and the required `CI gate` depends on the build matrix.
-
-See the [ASF source-header policy](https://www.apache.org/legal/src-headers.html#headers),
-[documentation guidance](https://www.apache.org/legal/src-headers.html#faq-docs),
-[header exceptions](https://www.apache.org/legal/src-headers.html#faq-exceptions)
-and [package-specific licensing requirements](https://www.apache.org/legal/release-policy.html#licensing-documentation).
-ASF policy requires appropriate licensing; it does not prescribe RAT or these
-particular scripts, and passing them is not legal release approval.
+Review any reported files in `build/license-check/rat-report.xml`.
+See `config/license-exclusions.txt` for the configured audit scope.
