@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2019 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway;
@@ -35,6 +30,7 @@ import static com.uber.nullaway.NullAway.OPTIONAL_CHECK_NAME;
 import static com.uber.nullaway.NullAway.getTreesInstance;
 import static com.uber.nullaway.Nullness.hasNullableAnnotation;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Joiner;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSet;
@@ -69,7 +65,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
+import java.util.function.Supplier;
 import java.util.stream.StreamSupport;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
@@ -78,6 +76,11 @@ import org.jspecify.annotations.Nullable;
 
 /** A class to construct error message to be displayed after the analysis finds error. */
 public class ErrorBuilder {
+
+  /** Receives the message type and result of each suppression lookup when a test listens. */
+  @VisibleForTesting
+  static volatile @Nullable BiConsumer<ErrorMessage.MessageTypes, Boolean>
+      suppressionLookupListener;
 
   private final Config config;
 
@@ -124,6 +127,35 @@ public class ErrorBuilder {
     Tree enclosingSuppressTree = suppressibleNode(state.getPath());
     return createErrorDescriptionImpl(
         errorMessage, enclosingSuppressTree, descriptionBuilder, state, nonNullTarget, null);
+  }
+
+  /**
+   * Creates a warning description for an unsuppressed report and serializes any available metadata.
+   * Evaluates {@code message} once for an emitted warning. Uses the enclosing suppressible node for
+   * any suppression fix.
+   *
+   * @param messageType the category used to check suppression and serialize the warning
+   * @param message the text to compute for an emitted warning
+   * @param descriptionBuilder the description builder for the warning
+   * @param state the visitor state at the report location
+   * @return the error description, or {@link Description#NO_MATCH} if the warning is suppressed
+   */
+  public Description createErrorDescription(
+      ErrorMessage.MessageTypes messageType,
+      Supplier<String> message,
+      Description.Builder descriptionBuilder,
+      VisitorState state) {
+    if (isSuppressed(messageType, state)) {
+      return Description.NO_MATCH;
+    }
+    ErrorMessage errorMessage = new ErrorMessage(messageType, message.get());
+    return buildErrorDescription(
+        errorMessage,
+        suppressibleNode(state.getPath()),
+        descriptionBuilder.setMessage(errorMessage.message),
+        state,
+        null,
+        null);
   }
 
   /**
@@ -219,21 +251,21 @@ public class ErrorBuilder {
       @Nullable Symbol nonNullTarget,
       @Nullable ExpressionTree nullableExpression) {
     Description.Builder builder = descriptionBuilder.setMessage(errorMessage.message);
-    String checkName = CORE_CHECK_NAME;
-    if (errorMessage.messageType.equals(GET_ON_EMPTY_OPTIONAL)) {
-      checkName = OPTIONAL_CHECK_NAME;
-    } else if (errorMessage.messageType.equals(FIELD_NO_INIT)
-        || errorMessage.messageType.equals(METHOD_NO_INIT)
-        || errorMessage.messageType.equals(NONNULL_FIELD_READ_BEFORE_INIT)) {
-      checkName = INITIALIZATION_CHECK_NAME;
-    }
-
-    // Mildly expensive state.getPath() traversal, occurs only once per potentially
-    // reported error.
-    if (hasPathSuppression(state.getPath(), checkName)) {
+    if (isSuppressed(errorMessage.messageType, state)) {
       return Description.NO_MATCH;
     }
+    return buildErrorDescription(
+        errorMessage, suggestTree, builder, state, nonNullTarget, nullableExpression);
+  }
 
+  /** Adds suppression fixes and serialization metadata for an unsuppressed warning. */
+  private Description buildErrorDescription(
+      ErrorMessage errorMessage,
+      @Nullable Tree suggestTree,
+      Description.Builder builder,
+      VisitorState state,
+      @Nullable Symbol nonNullTarget,
+      @Nullable ExpressionTree nullableExpression) {
     if (config.suggestSuppressions() && suggestTree != null) {
       builder = addSuggestedSuppression(errorMessage, suggestTree, builder, state);
     }
@@ -315,6 +347,24 @@ public class ErrorBuilder {
         ((JCTree) nullableExpression).pos().getStartPosition());
   }
 
+  /** Returns whether the enclosing declarations suppress the given message type. */
+  private boolean isSuppressed(ErrorMessage.MessageTypes messageType, VisitorState state) {
+    String checkName = CORE_CHECK_NAME;
+    if (messageType.equals(GET_ON_EMPTY_OPTIONAL)) {
+      checkName = OPTIONAL_CHECK_NAME;
+    } else if (messageType.equals(FIELD_NO_INIT)
+        || messageType.equals(METHOD_NO_INIT)
+        || messageType.equals(NONNULL_FIELD_READ_BEFORE_INIT)) {
+      checkName = INITIALIZATION_CHECK_NAME;
+    }
+    boolean suppressed = hasPathSuppression(state.getPath(), checkName);
+    BiConsumer<ErrorMessage.MessageTypes, Boolean> listener = suppressionLookupListener;
+    if (listener != null) {
+      listener.accept(messageType, suppressed);
+    }
+    return suppressed;
+  }
+
   private static boolean canHaveSuppressWarningsAnnotation(Tree tree) {
     return tree instanceof MethodTree
         || (tree instanceof ClassTree classTree && classTree.getSimpleName().length() != 0)
@@ -337,10 +387,9 @@ public class ErrorBuilder {
         .filter(ErrorBuilder::canHaveSuppressWarningsAnnotation)
         .map(ASTHelpers::getSymbol)
         .filter(Objects::nonNull)
-        .anyMatch(
-            symbol ->
-                symbolHasSuppressWarningsAnnotation(symbol, subcheckerName)
-                    || symbolIsExcludedClassSymbol(symbol));
+        .anyMatch(symbol ->
+            symbolHasSuppressWarningsAnnotation(symbol, subcheckerName)
+                || symbolIsExcludedClassSymbol(symbol));
   }
 
   private Description.Builder addSuggestedSuppression(

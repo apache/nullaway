@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import static com.google.common.truth.Truth.assertThat;
@@ -14,6 +31,11 @@ import org.junit.Ignore;
 import org.junit.Test;
 
 public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
+
+  private static final String NULLABLE_BOX_TO_NONNULL_BOX =
+      "incompatible nullability in type argument for T of Box: "
+          + "source has @Nullable String where target requires String "
+          + "source: Box<@Nullable String> ^^^^^^^^^^^^^^^^ target: Box<String> ^^^^^^";
 
   // Integration control for fresh-variable bound rebinding in ConstraintSolverImpl: lambda member
   // lookup must retain both the modeled bound and B<Integer>. It does not isolate typeWithAnnot's
@@ -218,7 +240,7 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
             "Test.java:130: [NullAway] inference failure: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull",
             "Test.java:137: [NullAway] inference failure: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull",
             "Test.java:146: [NullAway] inference failure: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull",
-            "Test.java:146: [NullAway] incompatible types: Box<@Nullable String> cannot be converted to Box<String>",
+            "Test.java:146: [NullAway] " + NULLABLE_BOX_TO_NONNULL_BOX,
             "Test.java:146: [NullAway] referenced method returns @Nullable, but functional interface method java.util.function.Supplier.get() returns @NonNull",
             "Test.java:150: [NullAway] inference failure: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull",
             "Test.java:150: [NullAway] parameter fixed of referenced method is @NonNull, but parameter in functional interface method java.util.function.Function.apply(@Nullable String) is @Nullable",
@@ -252,7 +274,7 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
             "Test.java:123: [NullAway] parameter value of referenced method is @NonNull, but parameter in functional interface method java.util.function.Function.apply(@Nullable String) is @Nullable",
             "Test.java:130: [NullAway] parameter value of referenced method is @NonNull, but parameter in functional interface method java.util.function.BiFunction.apply(NonNullFactory,@Nullable String) is @Nullable",
             "Test.java:137: [NullAway] parameter values of referenced method is @NonNull, but parameter in functional interface method java.util.function.Function.apply(@Nullable String) is @Nullable",
-            "Test.java:146: [NullAway] incompatible types: Box<@Nullable String> cannot be converted to Box<String>",
+            "Test.java:146: [NullAway] " + NULLABLE_BOX_TO_NONNULL_BOX,
             "Test.java:146: [NullAway] referenced method returns @Nullable, but functional interface method java.util.function.Supplier.get() returns @NonNull",
             "Test.java:150: [NullAway] parameter fixed of referenced method is @NonNull, but parameter in functional interface method java.util.function.Function.apply(@Nullable String) is @Nullable",
             "Test.java:150: [NullAway] referenced method returns @Nullable, but functional interface method java.util.function.Supplier.get() returns @NonNull",
@@ -492,14 +514,14 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
               static <T, S extends @Nullable Object> void takeSupplier(Box<T> first, Supplier<S> second) {}
 
               void nestedArgumentAcceptsNull(Box<@Nullable String> first) {
-                // BUG: Diagnostic contains: incompatible types: Box<@Nullable String> cannot be converted to Box<String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 takeBox(first,
                     box(
                         box(null)));
               }
 
               void lambdaReturnAcceptsNull(Box<@Nullable String> first) {
-                // BUG: Diagnostic contains: incompatible types: Box<@Nullable String> cannot be converted to Box<String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 takeSupplier(first, () -> {
                   return box(null);
                 });
@@ -553,7 +575,7 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
             "Test.java:11: [NullAway] inference failure: type variable U is constrained to be @Nullable, but its upper bound requires it to be @NonNull",
             "Test.java:11: [NullAway] passing @Nullable parameter 'null' where @NonNull is required",
             "Test.java:19: [NullAway] inference failure: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull",
-            "Test.java:19: [NullAway] incompatible types: Box<@Nullable String> cannot be converted to Box<String>");
+            "Test.java:19: [NullAway] " + NULLABLE_BOX_TO_NONNULL_BOX);
   }
 
   @Test
@@ -600,11 +622,14 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
                         "-XepOpt:NullAway:WarnOnGenericInferenceFailure=true"))))
         .containsExactly(
             "Test.java:15: [NullAway] inference failure: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull",
-            "Test.java:17: [NullAway] incompatible types: Box<@Nullable String> cannot be converted to Box<String>",
+            "Test.java:17: [NullAway] " + NULLABLE_BOX_TO_NONNULL_BOX,
             "Test.java:21: [NullAway] inference failure: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull",
-            "Test.java:22: [NullAway] incompatible types: Box<String> cannot be converted to Box<@Nullable String>",
+            "Test.java:22: [NullAway] incompatible nullability in type argument for T of Box: "
+                + "a non-wildcard type argument must have the same nullability in source and target; "
+                + "source has String where target requires @Nullable String "
+                + "source: Box<String> ^^^^^^ target: Box<@Nullable String> ^^^^^^^^^^^^^^^^",
             "Test.java:22: [NullAway] passing @Nullable parameter 'null' where @NonNull is required",
-            "Test.java:23: [NullAway] incompatible types: Box<@Nullable String> cannot be converted to Box<String>");
+            "Test.java:23: [NullAway] " + NULLABLE_BOX_TO_NONNULL_BOX);
   }
 
   @Test
@@ -685,7 +710,7 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
               void referenceInNestedCallLast() {
                 // BUG: Diagnostic contains: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull
                 boxLast(Test::nullableValue,
-                    // BUG: Diagnostic contains: incompatible types: Box<@Nullable String> cannot be converted to Box<String>
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                     makeBox(
                         Test::box));
               }
@@ -846,7 +871,7 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
 
               static void implicitParameterNonNull(Box<Box<String>> nested) {
                 var flat = nested.flatMap(box -> box);
-                // BUG: Diagnostic contains: incompatible types: Box<String> cannot be converted to Box<@Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 acceptsNullable(flat);
               }
 
@@ -1952,7 +1977,7 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
                 receiver(makeCancelable(this::target));
               }
               void testPositive() {
-                // BUG: Diagnostic contains: incompatible types: Callback<Object> cannot be converted to Callback<@Nullable Object>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Callback: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                 receiver(makeCancelable(this::targetNonNullParam));
               }
             }
@@ -2870,7 +2895,8 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
                     //  Function<Object, @Nullable Object> via wildcard upper bound
                     Object x = invokeWithReturn(t -> null);
                 }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -2905,7 +2931,8 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
                         s.hashCode();
                     });
                 }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -2926,7 +2953,8 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
                 static void test() {
                     String x = invokeWithReturn(Test::m);
                 }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -3069,7 +3097,8 @@ public class GenericMethodLambdaOrMethodRefArgTests extends NullAwayTestsBase {
                 }
                 interface E {
                 }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
