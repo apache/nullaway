@@ -36,7 +36,11 @@ import org.jspecify.annotations.Nullable;
 final class GenericTypePrettyPrintingVisitor
     extends Types.DefaultTypeVisitor<@Nullable Void, @Nullable Void> {
 
-  /** UTF-16 offsets, nesting depth and one-based mismatch numbers for one printed node. */
+  /**
+   * UTF-16 offsets, nesting depth and one-based mismatch numbers for one printed node. For an array
+   * that is the component of another array, the offsets cover only the outermost dimension of that
+   * component. The depth counts the ranges that enclose this one.
+   */
   record Range(int start, int end, int depth, List<Integer> indices) {}
 
   private final VisitorState state;
@@ -64,8 +68,11 @@ final class GenericTypePrettyPrintingVisitor
     return ranges;
   }
 
-  /** Marks a node once even if several mismatches share it. */
-  private void append(Type type) {
+  /**
+   * Returns the one-based numbers of the mismatches marked at the current path, or {@code null}
+   * where there are none.
+   */
+  private @Nullable List<Integer> mismatchesAtCurrentPath() {
     List<Integer> indices = null;
     for (int i = 0; i < markedPaths.size(); i++) {
       TypePath path = markedPaths.get(i);
@@ -76,6 +83,12 @@ final class GenericTypePrettyPrintingVisitor
         indices.add(i + 1);
       }
     }
+    return indices;
+  }
+
+  /** Marks a node once even if several mismatches share it. */
+  private void append(Type type) {
+    List<Integer> indices = mismatchesAtCurrentPath();
     if (indices == null) {
       type.accept(this, null);
       return;
@@ -182,13 +195,44 @@ final class GenericTypePrettyPrintingVisitor
     return null;
   }
 
+  /**
+   * Prints the element type and then the dimensions, outermost first as in source (JLS 10.2).
+   *
+   * <p>The text of a component that is itself an array is not contiguous. For {@code String [] []}
+   * it is {@code String} and the second dimension. The range of such a component covers only its
+   * outermost dimension, with the annotation on it.
+   */
   @Override
   public @Nullable Void visitArrayType(Type.ArrayType t, @Nullable Void unused) {
-    descend(TypePath.Step.arrayElement(), t.elemtype);
-    text.append(' ');
-    appendNullness(t, text);
-    text.append("[]");
+    TypePath outermost = currentPath;
+    Type element = t;
+    while (element instanceof Type.ArrayType array) {
+      currentPath = currentPath.then(TypePath.Step.arrayElement());
+      element = array.elemtype;
+    }
+    append(element);
+    currentPath = outermost;
+    appendDimension(t);
+    Type component = t.elemtype;
+    while (component instanceof Type.ArrayType array) {
+      currentPath = currentPath.then(TypePath.Step.arrayElement());
+      int start = text.length() + 1;
+      appendDimension(array);
+      List<Integer> indices = mismatchesAtCurrentPath();
+      if (indices != null) {
+        ranges.add(new Range(start, text.length(), depth, indices));
+      }
+      component = array.elemtype;
+    }
+    currentPath = outermost;
     return null;
+  }
+
+  /** Appends the brackets of {@code array} alone, after a space and with its annotation. */
+  private void appendDimension(Type.ArrayType array) {
+    text.append(' ');
+    appendNullness(array, text);
+    text.append("[]");
   }
 
   @Override
