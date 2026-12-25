@@ -4777,6 +4777,20 @@ public final class GenericsChecks {
   }
 
   /**
+   * Returns whether {@code type} is a type variable that may be instantiated with a nullable type
+   * argument, so that a value of that type may be null even though the type itself is not annotated
+   * {@code @Nullable}. An explicit {@code @NonNull} on {@code type} excludes null.
+   *
+   * @param type the type of a value
+   * @param state visitor state
+   */
+  public boolean isTypeVariableAdmittingNull(Type type, VisitorState state) {
+    return type instanceof Type.TypeVar
+        && !GenericsUtils.isAnnotatedAsNonNull(type, config)
+        && GenericsUtils.upperBoundIsNullable(type.tsym, config, handler, state);
+  }
+
+  /**
    * Returns whether {@code type} is {@code typeVariable}, or a type variable or capture whose chain
    * of upper bounds reaches {@code typeVariable} with no nullable bound along the way. A type
    * variable's bound is nullable by the rule of {@link GenericsUtils#declaredUpperBoundIsNullable},
