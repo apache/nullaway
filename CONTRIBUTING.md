@@ -60,7 +60,25 @@ DOs and DON'Ts
 * DO include tests when adding new features. When fixing bugs, start with adding a test that highlights how the current behavior is broken.
 * DO keep the discussions focused. When a new or related topic comes up it's often better to create new issue than to side track the discussion.
 
-* DON'T submit PRs that alter licensing related files or headers. If you believe there's a problem with them, file an issue and we'll be happy to discuss it.
+* DO preserve third-party copyright and license notices, and discuss licensing changes with the project maintainers.
+
+Distribution licensing
+----------------------
+
+When adding incorporated third-party source, update [THIRD_PARTY.md](THIRD_PARTY.md)
+and its legal texts in `licenses/source/`. When upgrading bundled dependencies,
+review the [versioned licensing exceptions](licenses/exceptions/README.md).
+
+Build the artifacts and check their licensing:
+
+```bash
+./gradlew assemble sourceDistribution
+python scripts/check_jar_licenses.py
+python scripts/check_license_generation.py
+```
+
+See [THIRD_PARTY.md](THIRD_PARTY.md) for provenance and licensing inputs, and
+[RELEASING.md](RELEASING.md) for release review and artifact-specific requirements.
 
 Code coverage and mutation testing
 ----------------------------------
