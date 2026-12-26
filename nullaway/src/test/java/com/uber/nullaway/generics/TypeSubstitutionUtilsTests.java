@@ -17,10 +17,20 @@
 
 package com.uber.nullaway.generics;
 
+import static com.google.common.collect.Iterables.getOnlyElement;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
+import static com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry.Kind.TYPE_ARGUMENT;
+import static com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry.Kind.WILDCARD_BOUND;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atMost;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.BugPattern;
@@ -31,13 +41,19 @@ import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
 import com.google.errorprone.suppliers.Supplier;
 import com.google.errorprone.util.ASTHelpers;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
+import com.sun.tools.javac.util.List;
 import com.sun.tools.javac.util.Name;
 import com.uber.nullaway.Config;
 import com.uber.nullaway.NullAway;
+import com.uber.nullaway.generics.ClassDeclarationNullnessAnnotUtils.AnnotatedSupertypes;
+import com.uber.nullaway.handlers.Handler;
+import com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry;
 import com.uber.nullaway.librarymodel.NestedTypePathUpdater;
 import java.util.Map;
 import org.junit.Test;
@@ -45,18 +61,818 @@ import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
 /**
- * Tests copying mutable javac types and restoring their nullability annotations.
+ * Tests copying mutable javac types, restoring their nullability annotations, and marking
+ * unspecified nullness in unmarked declarations.
  *
- * <p>These behaviors require types created by an active javac compilation, so each test compiles a
- * small source file with {@link TypeCopyIsolationChecker}. Special field names in that source
- * select the operation that the checker exercises; the assertions themselves run inside the checker
- * while the corresponding javac types are available.
+ * <p>Each test compiles a small source file with a checker that runs the assertions while javac's
+ * types are available. The names in that source select what the checker exercises.
  */
 @RunWith(JUnit4.class)
 public class TypeSubstitutionUtilsTests {
 
   @Test
-  public void replaceUnboundedWildcardUpperBoundDoesNotMutateFormalTypeVariable() {
+  public void repeatedUseOfUnmarkedMethodReusesMarkedDeclaration() {
+    CompilationTestHelper.newInstance(UnspecifiedDeclarationChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            interface Test {
+              List<String> reused();
+              @org.jspecify.annotations.NullMarked List<?> rootMarkedWildcard();
+              String rootClass();
+              String[] rootArray();
+              <T> T rootGeneric();
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void preparesDirectTypeVariableParameterInMarkedSignature() {
+    CompilationTestHelper.newInstance(UnspecifiedDeclarationChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked
+            interface Test<T> {
+              void nonNullParameter(T value);
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void repeatedUseOfUnmarkedSupertypeReusesMarkedClause() {
+    CompilationTestHelper.newInstance(UnspecifiedDeclarationChecker.class, getClass())
+        .addSourceLines(
+            "Clauses.java",
+            """
+            interface First<T> {}
+            interface Second<T> {}
+            interface Clauses extends First<String>, Second<Integer> {}
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void libraryModelReplacesUnspecifiedWildcardUpperBound() {
+    CompilationTestHelper.newInstance(UnspecifiedDeclarationChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.lang.annotation.ElementType;
+            import java.lang.annotation.Target;
+            import java.util.List;
+            interface Test {
+              @Target(ElementType.TYPE_USE) @interface Tag {}
+              interface Box<T extends List<String>> {}
+              Box<@Tag ?> modeled();
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void overrideDeclarationsShareTypeVariableBoundProof() {
+    CompilationTestHelper.newInstance(OverrideBoundChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked
+            interface Test<T> {
+              List<T> first();
+              List<T> second();
+              @org.jspecify.annotations.NullUnmarked
+              interface Legacy<U extends List<String>, V extends List<?> & Runnable> {}
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void reusesInheritedOwnerTypesAcrossOverrides() {
+    CompilationTestHelper.newInstance(OverrideOwnerTypesChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked interface Base<T> { T first(); int second(); }
+            @NullMarked abstract class Test implements Base<String> {
+              @Override public abstract String first();
+              @Override public abstract int second();
+            }
+            """)
+        .doTest();
+  }
+
+  /** Counts supertype walks across methods overridden by the same class. */
+  @BugPattern(summary = "Checks reuse of inherited owner types", severity = SUGGESTION)
+  public static final class OverrideOwnerTypesChecker extends BugChecker
+      implements BugChecker.ClassTreeMatcher {
+    private final NullAway nullAway =
+        new NullAway(
+            ErrorProneFlags.fromMap(
+                Map.of("NullAway:OnlyNullMarked", "true", "NullAway:JSpecifyMode", "true")));
+
+    @Override
+    public Description matchClass(ClassTree tree, VisitorState state) {
+      if (!tree.getSimpleName().contentEquals("Test")) {
+        return NO_MATCH;
+      }
+      var types = spy(state.getTypes());
+      var countedState = spy(state);
+      doReturn(types).when(countedState).getTypes();
+      int checked = 0;
+      for (var member : tree.getMembers()) {
+        if (member instanceof MethodTree method && !ASTHelpers.getSymbol(method).isConstructor()) {
+          var overriding = ASTHelpers.getSymbol(method);
+          var overridden =
+              getOnlyElement(ASTHelpers.findSuperMethods(overriding, state.getTypes()));
+          var modeled =
+              getOnlyElement(
+                  nullAway
+                      .getGenericsChecks()
+                      .getModeledOverriddenMethodTypes(overriding, overridden, countedState));
+          assertWithMessage("substituted return type of %s", overridden)
+              .that(modeled.getReturnType().tsym)
+              .isSameInstanceAs(overriding.getReturnType().tsym);
+          checked++;
+        }
+      }
+      assertThat(checked).isEqualTo(2);
+      verify(types, times(1)).directSupertypes(ASTHelpers.getSymbol(tree).type);
+      return NO_MATCH;
+    }
+  }
+
+  @Test
+  public void sharedGenericDiamondReusesEquivalentParameterizations() {
+    StringBuilder source =
+        new StringBuilder(
+            """
+            import java.util.List;
+            interface Root<T> {}
+            interface Left0<T> extends Root<List<T>> {}
+            interface Right0<T> extends Root<List<T>> {}
+            """);
+    for (int level = 1; level <= 5; level++) {
+      source.append(
+          """
+          interface Left%d<T> extends Left%d<T>, Right%d<T> {}
+          interface Right%d<T> extends Left%d<T>, Right%d<T> {}
+          """
+              .formatted(level, level - 1, level - 1, level, level - 1, level - 1));
+    }
+    source.append(
+        """
+        interface Unrelated<T> {}
+        interface Raw extends Root {}
+        interface Test<T> extends Left5<T>, Right5<T>, Unrelated<T> {}
+        """);
+    CompilationTestHelper.newInstance(OverrideSupertypeChecker.class, getClass())
+        .addSourceLines("Test.java", source.toString())
+        .doTest();
+  }
+
+  @Test
+  public void inheritedViewsRetainDistinctCaptureAndIntersectionBounds() {
+    CompilationTestHelper.newInstance(CompoundArgumentChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            interface Root<T> {}
+            interface Left extends Root<Object> {}
+            interface Right extends Root<Object> {}
+            interface Test<T extends Runnable & AutoCloseable> extends Left, Right {
+              Root<?> captured();
+            }
+            """)
+        .doTest();
+  }
+
+  /** Supplies javac types that cannot be written directly in an extends clause. */
+  @BugPattern(summary = "Checks inherited views with shared symbols", severity = SUGGESTION)
+  public static final class CompoundArgumentChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    private final Config config =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")))
+            .getConfig();
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      var method = ASTHelpers.getSymbol(tree);
+      var site = (Type.ClassType) method.owner.type;
+      var root = (Symbol.ClassSymbol) method.getReturnType().tsym;
+      Type nullable = GenericsChecks.getSyntheticNullableAnnotType(state);
+      Type capturedRoot = state.getTypes().capture(method.getReturnType());
+      var capture = (Type.CapturedType) capturedRoot.getTypeArguments().head;
+      var copy = TypeSubstitutionUtils.replaceCapturedTypeWildcard(capture, capture.wildcard);
+      copy.setUpperBound(TypeSubstitutionUtils.typeWithAnnot(capture.getUpperBound(), nullable));
+      checkViews(site, root, state, capture, copy);
+
+      var formal = (Type.TypeVar) site.getTypeArguments().head;
+      var intersection = (Type.IntersectionClassType) formal.getUpperBound();
+      var narrower =
+          new Type.TypeVar(
+              formal.tsym, intersection.getExplicitComponents().head, formal.getLowerBound());
+      checkViews(site, root, state, formal, narrower);
+      List<Type> components = intersection.getComponents();
+      Type last = TypeSubstitutionUtils.typeWithAnnot(components.last(), nullable);
+      var projected =
+          TypeSubstitutionUtils.rebuildIntersection(
+              intersection, components.take(components.size() - 1).append(last));
+      checkViews(site, root, state, intersection, projected);
+      return NO_MATCH;
+    }
+
+    /** Applies each argument to one inheritance path and checks that both views survive. */
+    private void checkViews(
+        Type.ClassType site,
+        Symbol.ClassSymbol root,
+        VisitorState state,
+        Type original,
+        Type projected) {
+      var views =
+          new AnnotatedSupertypes(
+                  state.getTypes(),
+                  config,
+                  (owner, clause) -> {
+                    if (!clause.tsym.equals(root)) {
+                      return clause;
+                    }
+                    Type argument =
+                        owner.getSimpleName().contentEquals("Left") ? original : projected;
+                    return new Type.ClassType(clause.getEnclosingType(), List.of(argument), root);
+                  })
+              .get(site, root);
+      assertWithMessage("views of %s and %s", original, projected).that(views).hasSize(2);
+    }
+  }
+
+  @Test(timeout = 30_000)
+  public void sharesRepeatedTypeArgumentsWithinOneParameterization() {
+    CompilationTestHelper.newInstance(SharedArgumentChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            interface Pair<L, R> {}
+            interface Root<T> {}
+            class Test { Root<Pair<String, String>> site; }
+            """)
+        .doTest();
+  }
+
+  /** Counts reads of a class's arguments without modifying the type javac attributed. */
+  private static final class CountingClassType extends Type.ClassType {
+    private int reads;
+
+    CountingClassType(Type original) {
+      super(original.getEnclosingType(), original.getTypeArguments(), original.tsym);
+    }
+
+    @Override
+    public List<Type> getTypeArguments() {
+      reads++;
+      return super.getTypeArguments();
+    }
+  }
+
+  @Test
+  public void overrideComparisonSkipsEffectiveBoundsWithWildcardsDisabled() {
+    CompilationTestHelper.newInstance(DisabledWildcardChecker.class, getClass())
+        .addSourceLines("Test.java", "interface Test<T> { void compare(Test<?> value); }")
+        .doTest();
+  }
+
+  /** Counts type-argument reads when override comparison skips wildcard bounds. */
+  @BugPattern(
+      summary = "Checks that disabled wildcard handling skips bounds",
+      severity = SUGGESTION)
+  public static final class DisabledWildcardChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    private final NullAway nullAway =
+        new NullAway(
+            ErrorProneFlags.fromMap(
+                Map.of(
+                    "NullAway:OnlyNullMarked",
+                    "true",
+                    "NullAway:HandleWildcardGenerics",
+                    "false")));
+
+    /** Compares the fixture parameter against another view of the same type. */
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      Type type = ASTHelpers.getSymbol(tree).getParameters().head.type;
+      var lhs = new CountingClassType(type);
+      var visitor =
+          CheckIdenticalNullabilityVisitor.forOverride(
+              state,
+              nullAway.getGenericsChecks(),
+              nullAway.getConfig(),
+              nullAway.getHandler(),
+              (owner, declared) -> declared);
+      assertWithMessage("comparison of %s with wildcard handling disabled", type)
+          .that(visitor.checkClassSubtype(lhs, type))
+          .isNull();
+      assertWithMessage("argument reads of %s", type).that(lhs.reads).isAtMost(2);
+      return NO_MATCH;
+    }
+  }
+
+  /** Builds a shared argument graph without making javac expand its source representation. */
+  @BugPattern(summary = "Checks traversal of shared type arguments", severity = SUGGESTION)
+  public static final class SharedArgumentChecker extends BugChecker
+      implements BugChecker.VariableTreeMatcher {
+    private final Config config =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")))
+            .getConfig();
+
+    @Override
+    public Description matchVariable(VariableTree tree, VisitorState state) {
+      Type site = ASTHelpers.getSymbol(tree).type;
+      Type pair = site.getTypeArguments().head;
+      // Each level doubles the number of paths to the same leaf.
+      var leaf = new CountingClassType(pair);
+      Type shared = leaf;
+      for (int i = 0; i < 12; i++) {
+        shared = new Type.ClassType(pair.getEnclosingType(), List.of(shared, shared), pair.tsym);
+      }
+      var root = new Type.ClassType(site.getEnclosingType(), List.of(shared), site.tsym);
+      var views =
+          new AnnotatedSupertypes(state.getTypes(), config, (owner, type) -> type)
+              .get(root, (Symbol.ClassSymbol) site.tsym);
+      assertThat(views).containsExactly(root);
+      assertThat(leaf.reads).isAtMost(2);
+      return NO_MATCH;
+    }
+  }
+
+  /** Counts inheritance-edge preparation independently of javac's own inheritance validation. */
+  @BugPattern(summary = "Checks reuse of parameterized inheritance paths", severity = SUGGESTION)
+  public static final class OverrideSupertypeChecker extends BugChecker
+      implements BugChecker.ClassTreeMatcher {
+    private static final Supplier<Symbol> ROOT =
+        VisitorState.memoize(state -> state.getSymbolFromString("Root"));
+    private static final Supplier<Symbol> UNRELATED =
+        VisitorState.memoize(state -> state.getSymbolFromString("Unrelated"));
+    private final Config config =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")))
+            .getConfig();
+
+    @Override
+    public Description matchClass(ClassTree tree, VisitorState state) {
+      boolean raw = tree.getSimpleName().contentEquals("Raw");
+      if (!raw && !tree.getSimpleName().contentEquals("Test")) {
+        return NO_MATCH;
+      }
+      var root = (Symbol.ClassSymbol) ROOT.get(state);
+      var site = (Type.ClassType) ASTHelpers.getSymbol(tree).type;
+      int[] preparations = {0};
+      var types = spy(state.getTypes());
+      var supertypes =
+          new AnnotatedSupertypes(
+              types,
+              config,
+              (declaringClass, directSupertype) -> {
+                assertThat(directSupertype.tsym.getSimpleName().toString())
+                    .isNotEqualTo("Unrelated");
+                preparations[0]++;
+                return directSupertype;
+              });
+      var views = supertypes.get(site, root);
+      assertThat(views).hasSize(raw ? 0 : 1);
+      assertThat(preparations[0]).isLessThan(40);
+      verify(types, never()).closure(any(Type.class));
+      verify(types, atMost(30)).directSupertypes(any(Type.class));
+      if (!raw) {
+        var concreteSite =
+            new Type.ClassType(
+                site.getEnclosingType(), List.of(state.getSymtab().stringType), site.tsym);
+        var concreteViews = supertypes.get(concreteSite, root);
+        assertThat(concreteViews).hasSize(1);
+        assertThat(concreteViews.get(0).getTypeArguments().head.getTypeArguments())
+            .containsExactly(state.getSymtab().stringType);
+        verify(types, times(1)).directSupertypes(UNRELATED.get(state).type);
+      }
+      return NO_MATCH;
+    }
+  }
+
+  /**
+   * Observes bound model lookups while preparing distinct declarations that use the same formal.
+   */
+  @BugPattern(summary = "Checks reuse of an override bound proof", severity = SUGGESTION)
+  public static final class OverrideBoundChecker extends BugChecker
+      implements BugChecker.ClassTreeMatcher {
+    private final Config config =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")))
+            .getConfig();
+    private int boundLookups;
+
+    @Override
+    public Description matchClass(ClassTree tree, VisitorState state) {
+      if (tree.getSimpleName().contentEquals("Legacy")) {
+        var formal = (Type.TypeVar) ASTHelpers.getSymbol(tree).type.getTypeArguments().head;
+        var copy = new Type.TypeVar(formal.tsym, formal.getUpperBound(), formal.getLowerBound());
+        Handler handler = new Handler() {};
+        var prepared = UnspecifiedNullness.prepareUpperBound(formal, state, config, handler);
+        Type bound = prepared.type();
+        assertWithMessage("Prepared bound of %s: %s", formal, bound)
+            .that(UnspecifiedNullness.isUnspecified(bound.getTypeArguments().head))
+            .isTrue();
+        assertThat(UnspecifiedNullness.prepareUpperBound(copy, state, config, handler))
+            .isSameInstanceAs(prepared);
+        var intersection = (Type.TypeVar) ASTHelpers.getSymbol(tree).type.getTypeArguments().last();
+        // A fresh wildcard in each comparison would invalidate recursive containment checks.
+        assertThat(
+                UnspecifiedNullness.prepareUpperBound(intersection, state, config, handler).type())
+            .isSameInstanceAs(intersection.getUpperBound());
+        // Only a bound visible in the message should affect how the other arguments are printed.
+        var bare = new Type.WildcardType(bound, BoundKind.UNBOUND, state.getSymtab().boundClass);
+        assertWithMessage("hidden implicit bound %s of %s", bound, bare)
+            .that(UnspecifiedNullness.hasUnspecifiedComponent(bare))
+            .isFalse();
+        for (BoundKind kind : List.of(BoundKind.EXTENDS, BoundKind.SUPER)) {
+          var wildcard = new Type.WildcardType(bound, kind, state.getSymtab().boundClass);
+          assertWithMessage("visible bound of %s", wildcard)
+              .that(UnspecifiedNullness.hasUnspecifiedComponent(wildcard))
+              .isTrue();
+        }
+        return NO_MATCH;
+      }
+      Handler handler =
+          new Handler() {
+            @Override
+            public boolean onOverrideClassTypeVariableUpperBound(String className, int index) {
+              boundLookups++;
+              return true;
+            }
+          };
+      for (var member : tree.getMembers()) {
+        if (member instanceof MethodTree method) {
+          Type prepared =
+              UnspecifiedNullness.prepareMethodType(
+                  ASTHelpers.getSymbol(method), state, config, handler);
+          assertWithMessage("Prepared type of %s: %s", method.getName(), prepared)
+              .that(
+                  GenericsUtils.isAnnotatedAsNonNull(
+                      prepared.getReturnType().getTypeArguments().head, config))
+              .isFalse();
+        }
+      }
+      assertThat(boundLookups).isEqualTo(1);
+      return NO_MATCH;
+    }
+  }
+
+  /**
+   * Checks how declarations with unspecified nullness are prepared and reused. The class {@code
+   * Clauses} checks marking and reuse of supertype clauses. Methods whose names start with {@code
+   * root} check that the return type's root stays unmarked. The method {@code nonNullParameter}
+   * checks preparation of a parameter whose type variable excludes null. The method {@code reused}
+   * checks reuse of a prepared method signature.
+   *
+   * <p>Every other method exercises library models on a bare wildcard in an unmarked signature. Use
+   * a return type like {@code Box<?>} with {@code Box<T extends List<String>>}. The first argument
+   * must be a bare wildcard whose formal bound has exactly one type argument, so the checker can
+   * test both a valid and an invalid path into that bound.
+   */
+  @BugPattern(summary = "Checks unspecified declaration nullness", severity = SUGGESTION)
+  public static final class UnspecifiedDeclarationChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher, BugChecker.ClassTreeMatcher {
+    private final NullAway nullAway =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")));
+    private final Config config = nullAway.getConfig();
+
+    @Override
+    public Description matchClass(ClassTree tree, VisitorState state) {
+      if (tree.getSimpleName().contentEquals("Clauses")) {
+        Symbol.ClassSymbol declaringClass = ASTHelpers.getSymbol(tree);
+        for (Type clause : declaringClass.getInterfaces()) {
+          Type marked =
+              UnspecifiedNullness.prepareSupertype(
+                  declaringClass, clause, state, config, nullAway.getHandler());
+          Type copy =
+              new Type.ClassType(clause.getEnclosingType(), clause.getTypeArguments(), clause.tsym);
+          assertThat(marked.tsym).isSameInstanceAs(clause.tsym);
+          assertWithMessage("marker on the first argument of %s prepared from %s", marked, clause)
+              .that(UnspecifiedNullness.isUnspecified(marked.getTypeArguments().head))
+              .isTrue();
+          assertThat(
+                  UnspecifiedNullness.prepareSupertype(
+                      declaringClass, copy, state, config, nullAway.getHandler()))
+              .isSameInstanceAs(marked);
+        }
+      }
+      return NO_MATCH;
+    }
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      Symbol.MethodSymbol method = ASTHelpers.getSymbol(tree);
+      Type declaration = method.type;
+      Type first =
+          UnspecifiedNullness.prepareMethodType(method, state, config, nullAway.getHandler());
+      if (tree.getName().contentEquals("nonNullParameter")) {
+        Type parameter = first.getParameterTypes().head;
+        assertWithMessage("non-null operator on prepared parameter %s", parameter)
+            .that(GenericsUtils.isAnnotatedAsNonNull(parameter, config))
+            .isTrue();
+        return NO_MATCH;
+      }
+      Type returnType = first.getReturnType();
+      if (tree.getName().toString().startsWith("root")) {
+        assertWithMessage("nullness at the root of %s", tree.getName())
+            .that(UnspecifiedNullness.isUnspecified(returnType))
+            .isFalse();
+        if (!(returnType instanceof Type.ArrayType)) {
+          assertThat(first).isSameInstanceAs(declaration);
+        }
+        return NO_MATCH;
+      }
+      assertWithMessage(
+              "marker on the first argument of %s returned by %s", returnType, tree.getName())
+          .that(UnspecifiedNullness.isUnspecified(returnType.getTypeArguments().head))
+          .isTrue();
+      if (tree.getName().contentEquals("reused")) {
+        assertThat(
+                UnspecifiedNullness.prepareMethodType(method, state, config, nullAway.getHandler()))
+            .isSameInstanceAs(first);
+      } else {
+        checkModeledWildcard(returnType, declaration.getReturnType(), state);
+      }
+      return NO_MATCH;
+    }
+
+    /**
+     * Checks that a library model displaces the unspecified nullness marker only where it applies.
+     */
+    private void checkModeledWildcard(
+        Type returnType, Type originalReturnType, VisitorState state) {
+      TypePathEntry typeArgument = new TypePathEntry(TYPE_ARGUMENT, 0);
+      TypePathEntry wildcardBound = new TypePathEntry(WILDCARD_BOUND, 0);
+      Type nullable = GenericsChecks.getSyntheticNullableAnnotType(state);
+      Type.WildcardType originalWildcard =
+          (Type.WildcardType) originalReturnType.getTypeArguments().head;
+      Type.WildcardType markedWildcard = (Type.WildcardType) returnType.getTypeArguments().head;
+      Type.WildcardType copiedWildcard =
+          TypeSubstitutionUtils.replaceImplicitWildcardUpperBound(
+              markedWildcard, markedWildcard.bound, originalWildcard.bound.getUpperBound());
+      assertWithMessage("marker after replacing the implicit upper bound of %s", markedWildcard)
+          .that(UnspecifiedNullness.isUnspecified(copiedWildcard))
+          .isTrue();
+      Type.WildcardType explicitWildcard =
+          new Type.WildcardType(
+              originalWildcard.bound.getUpperBound(), BoundKind.EXTENDS, originalWildcard.tsym);
+      Type.WildcardType restoredWildcard =
+          (Type.WildcardType)
+              TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+                  markedWildcard, explicitWildcard, state.getTypes(), config);
+      assertWithMessage("marker after restoring %s onto %s", markedWildcard, explicitWildcard)
+          .that(UnspecifiedNullness.isUnspecified(restoredWildcard.getExtendsBound()))
+          .isTrue();
+      for (ImmutableList<TypePathEntry> path :
+          ImmutableList.of(
+              ImmutableList.of(typeArgument), ImmutableList.of(typeArgument, wildcardBound))) {
+        Type modeled = NestedTypePathUpdater.addAnnotation(returnType, path, nullable);
+        Type.WildcardType wildcard = (Type.WildcardType) modeled.getTypeArguments().head;
+        assertWithMessage("marker on %s after applying a model at %s", wildcard, path)
+            .that(UnspecifiedNullness.isUnspecified(wildcard))
+            .isFalse();
+        assertWithMessage("nullable upper bound of %s after applying a model at %s", wildcard, path)
+            .that(GenericsUtils.isAnnotatedAsNullable(wildcard.bound.getUpperBound(), config))
+            .isTrue();
+        assertThat(wildcard.getAnnotationMirrors())
+            .containsExactlyElementsIn(originalWildcard.getAnnotationMirrors());
+      }
+      Type unchanged =
+          NestedTypePathUpdater.addAnnotation(
+              returnType,
+              ImmutableList.of(typeArgument, wildcardBound, new TypePathEntry(TYPE_ARGUMENT, 1)),
+              nullable);
+      assertThat(unchanged).isSameInstanceAs(returnType);
+      Type modeledNested =
+          NestedTypePathUpdater.addAnnotation(
+              returnType, ImmutableList.of(typeArgument, wildcardBound, typeArgument), nullable);
+      assertWithMessage("marker after modeling a nested type argument of %s", returnType)
+          .that(UnspecifiedNullness.isUnspecified(modeledNested.getTypeArguments().head))
+          .isTrue();
+      Type captured = state.getTypes().capture(returnType);
+      Type modeledCapture =
+          NestedTypePathUpdater.addAnnotation(captured, ImmutableList.of(typeArgument), nullable);
+      Type.CapturedType capture = (Type.CapturedType) modeledCapture.getTypeArguments().head;
+      assertWithMessage("wildcard marker after modeling the capture in %s", captured)
+          .that(UnspecifiedNullness.isUnspecified(capture.wildcard))
+          .isFalse();
+      assertWithMessage("nullable upper bound after modeling the capture in %s", captured)
+          .that(GenericsUtils.isAnnotatedAsNullable(capture.getUpperBound(), config))
+          .isTrue();
+    }
+  }
+
+  @Test
+  public void unchangedFormalBoundNeedsOnlyOneRestoration() {
+    CompilationTestHelper.newInstance(BoundWorkChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked
+            interface Test<T extends List<String>> {
+              Test<?> captured();
+            }
+            """)
+        .doTest();
+  }
+
+  /** Compares the work to restore a plain bound in an override and an ordinary assignment. */
+  @BugPattern(summary = "Checks repeated traversal of wildcard bounds", severity = SUGGESTION)
+  public static final class BoundWorkChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    private final NullAway nullAway =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")));
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      Type result = ASTHelpers.getSymbol(tree).getReturnType();
+      var captured = (Type.ClassType) state.getTypes().capture(result);
+      var argument = (Type.CapturedType) captured.getTypeArguments().head;
+      var bound = new CountingClassType(argument.getUpperBound());
+      argument.setUpperBound(bound);
+      GenericsUtils.effectiveUpperBoundsForTypeArguments(
+          captured, state, nullAway.getConfig(), nullAway.getHandler(), false);
+      int ordinaryReads = bound.reads;
+      bound.reads = 0;
+      var bounds =
+          GenericsUtils.effectiveUpperBoundsForTypeArguments(
+              captured, state, nullAway.getConfig(), nullAway.getHandler(), true);
+      assertThat(bounds).containsExactly(bound);
+      assertThat(bound.reads).isAtMost(ordinaryReads);
+      return NO_MATCH;
+    }
+  }
+
+  @Test
+  public void contextualBoundsRetainQualifiersAndFillMissingArguments() {
+    CompilationTestHelper.newInstance(ContextualBoundChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.*;
+            interface Tuple<A, B, C> {}
+            @NullMarked
+            interface Test<T extends @Nullable Tuple<@NonNull String, @Nullable String, @Nullable String>> {
+              @NonNull Tuple<@Nullable String, @NonNull String, String> marked(Test<?> input);
+              @NullUnmarked
+              Tuple<@Nullable String, @NonNull String, String> unmarked();
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void effectiveBoundKeepsNullableModelsAndOrdinaryDefaults() {
+    CompilationTestHelper.newInstance(EffectiveBoundDefaultChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.*;
+            @NullUnmarked interface Legacy<T> {}
+            @NullUnmarked interface Modeled<T> {}
+            @NullUnmarked interface Intersection<T extends @Nullable Runnable & AutoCloseable> {}
+            @NullMarked interface Test<T extends @Nullable Object, U extends T> {
+              Legacy<?> ordinaryUse();
+              Legacy<?> unmarkedOverrideBound();
+              Modeled<?> modeledOverrideBound();
+              Intersection<?> intersectionOverrideBound();
+              Test<T, ?> markedDependentOverrideBound();
+            }
+            """)
+        .doTest();
+  }
+
+  /** Checks which declaration defaults and library models supply an effective bound's root. */
+  @BugPattern(summary = "Checks nullness defaults on effective upper bounds", severity = SUGGESTION)
+  public static final class EffectiveBoundDefaultChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    private final Config config =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")))
+            .getConfig();
+    private int modelLookups;
+    private final Handler handler =
+        new Handler() {
+          @Override
+          public boolean onOverrideClassTypeVariableUpperBound(String className, int index) {
+            if (className.equals("Modeled")) {
+              modelLookups++;
+              return true;
+            }
+            return false;
+          }
+        };
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      var method = ASTHelpers.getSymbol(tree);
+      var returnType = (Type.ClassType) method.getReturnType();
+      var bounds =
+          GenericsUtils.effectiveUpperBoundsForTypeArguments(
+              returnType, state, config, handler, !method.name.contentEquals("ordinaryUse"));
+      Type bound = bounds.get(bounds.size() - 1);
+      if (method.name.contentEquals("unmarkedOverrideBound")) {
+        assertWithMessage("unspecified bound for %s: %s", method, bound)
+            .that(UnspecifiedNullness.isUnspecified(bound))
+            .isTrue();
+      } else if (method.name.contentEquals("intersectionOverrideBound")) {
+        assertWithMessage("nullable intersection bound for %s: %s", method, bound)
+            .that(GenericsUtils.isAnnotatedAsNullable(bound, config))
+            .isTrue();
+      } else {
+        assertWithMessage("synthetic nullable bound for %s: %s", method, bound)
+            .that(GenericsUtils.hasSyntheticNullable(bound, state))
+            .isTrue();
+      }
+      if (method.name.contentEquals("modeledOverrideBound")) {
+        GenericsUtils.effectiveUpperBoundsForTypeArguments(
+            returnType, state, config, handler, true);
+        assertWithMessage("model lookups for %s", method).that(modelLookups).isEqualTo(1);
+      }
+      return NO_MATCH;
+    }
+  }
+
+  /** Checks how concrete components of a formal bound combine with the captured type. */
+  @BugPattern(summary = "Checks contextual upper bounds", severity = SUGGESTION)
+  public static final class ContextualBoundChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    private final NullAway nullAway =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")));
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      Config config = nullAway.getConfig();
+      Symbol.MethodSymbol method = ASTHelpers.getSymbol(tree);
+      Type declared = method.owner.type.getTypeArguments().head.getUpperBound();
+      Type contextual =
+          UnspecifiedNullness.prepareMethodType(method, state, config, nullAway.getHandler())
+              .getReturnType();
+      Type restored;
+      if (tree.getName().contentEquals("unmarked")) {
+        restored =
+            TypeSubstitutionUtils.restoreBoundNullness(
+                declared, contextual, state.getTypes(), config);
+        assertThat(restored.getAnnotationMirrors()).isEmpty();
+      } else {
+        var captured = (Type.ClassType) state.getTypes().capture(method.getParameters().head.type);
+        var argument = (Type.CapturedType) captured.getTypeArguments().head;
+        // A fresh capture can have a more specific root than the declaration.
+        argument.setUpperBound(contextual);
+        restored =
+            GenericsUtils.effectiveUpperBoundsForTypeArguments(
+                    captured, state, config, nullAway.getHandler(), true)
+                .get(0);
+        assertWithMessage("contextual root of %s", restored)
+            .that(GenericsUtils.isAnnotatedAsNonNull(restored, config))
+            .isTrue();
+        Type unqualified =
+            new Type.ClassType(
+                contextual.getEnclosingType(), contextual.getTypeArguments(), contextual.tsym);
+        argument.setUpperBound(unqualified);
+        Type ordinary =
+            GenericsUtils.effectiveUpperBoundsForTypeArguments(
+                    captured, state, config, nullAway.getHandler(), false)
+                .get(0);
+        assertWithMessage("nested declaration annotation in %s", ordinary)
+            .that(GenericsUtils.isAnnotatedAsNullable(ordinary.getTypeArguments().last(), config))
+            .isTrue();
+      }
+      var arguments = restored.getTypeArguments();
+      assertWithMessage("nullable first argument of %s", restored)
+          .that(GenericsUtils.isAnnotatedAsNullable(arguments.get(0), config))
+          .isTrue();
+      assertWithMessage("non-null second argument of %s", restored)
+          .that(GenericsUtils.isAnnotatedAsNonNull(arguments.get(1), config))
+          .isTrue();
+      if (tree.getName().contentEquals("unmarked")) {
+        assertWithMessage("unspecified last argument of %s", restored)
+            .that(UnspecifiedNullness.isUnspecified(arguments.get(2)))
+            .isTrue();
+      } else {
+        assertWithMessage("declared last argument of %s", restored)
+            .that(GenericsUtils.isAnnotatedAsNullable(arguments.get(2), config))
+            .isTrue();
+      }
+      return NO_MATCH;
+    }
+  }
+
+  @Test
+  public void replaceImplicitWildcardUpperBoundDoesNotMutateFormalTypeVariable() {
     CompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
@@ -299,8 +1115,10 @@ public class TypeSubstitutionUtilsTests {
      */
     private static void checkUnboundedWildcardReplacement(TestTypeContext context) {
       Type.WildcardType updatedWildcard =
-          TypeSubstitutionUtils.replaceUnboundedWildcardUpperBound(
-              context.unboundedWildcard(), context.updatedUpperBound());
+          TypeSubstitutionUtils.replaceImplicitWildcardUpperBound(
+              context.unboundedWildcard(),
+              context.formalTypeVariable(),
+              context.updatedUpperBound());
       assertThat(context.formalTypeVariable().getUpperBound())
           .isSameInstanceAs(context.originalUpperBound());
       assertThat(updatedWildcard).isNotSameInstanceAs(context.unboundedWildcard());

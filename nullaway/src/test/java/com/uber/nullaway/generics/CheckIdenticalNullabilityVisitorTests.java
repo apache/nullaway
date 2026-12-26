@@ -21,6 +21,11 @@ import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.google.errorprone.BugPattern;
 import com.google.errorprone.CompilationTestHelper;
@@ -29,6 +34,7 @@ import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
 import com.google.errorprone.util.ASTHelpers;
+import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Symbol;
@@ -48,6 +54,128 @@ import org.junit.Test;
  * fixtures use javac's real captured bounds.
  */
 public class CheckIdenticalNullabilityVisitorTests {
+
+  @Test
+  public void overrideComparisonReusesProjectionsOfEquivalentTypes() {
+    CompilationTestHelper.newInstance(ProjectionCacheChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.*;
+            @NullMarked interface Base<T extends @Nullable Object> {}
+            interface Other<T extends @Nullable Object> {}
+            interface Child<T extends @Nullable Object> extends Base<T>, Other<T> {}
+            @NullMarked interface Strict extends Base<String> {}
+            @NullUnmarked interface Flexible extends Base<String> {}
+            @NullMarked interface MarkedFirst extends Strict, Flexible {}
+            @NullMarked interface Box<T extends @Nullable Object> {}
+            interface Test {
+              void compare(Base<String> base, Other<String> other, Child<String> child,
+                  Child<@Nullable String> nullableChild);
+              void compareWildcards(Box<? extends Base<@Nullable String>> target,
+                  Box<? extends MarkedFirst> source);
+            }
+            """)
+        .doTest();
+  }
+
+  /** Counts inheritance-edge preparations across comparisons in a single override visitor. */
+  @BugPattern(summary = "Checks reuse of override supertype projections", severity = SUGGESTION)
+  public static final class ProjectionCacheChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    private final NullAway nullAway =
+        new NullAway(
+            ErrorProneFlags.fromMap(
+                Map.of(
+                    "NullAway:OnlyNullMarked", "true", "NullAway:HandleWildcardGenerics", "true")));
+
+    /** Uses the parameters of {@code compare} as the destination and return types. */
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      if (tree.getName().contentEquals("compareWildcards")) {
+        checkWildcardReuse(ASTHelpers.getSymbol(tree), state);
+        return NO_MATCH;
+      }
+      if (!tree.getName().contentEquals("compare")) {
+        return NO_MATCH;
+      }
+      var parameters = ASTHelpers.getSymbol(tree).getParameters();
+      Type base = parameters.get(0).type;
+      Type other = parameters.get(1).type;
+      Type child = parameters.get(2).type;
+      Type nullableChild = parameters.get(3).type;
+      Type freshChild =
+          new Type.ClassType(child.getEnclosingType(), child.getTypeArguments(), child.tsym);
+      int[] preparations = {0};
+      var visitor =
+          CheckIdenticalNullabilityVisitor.forOverride(
+              state,
+              nullAway.getGenericsChecks(),
+              nullAway.getConfig(),
+              nullAway.getHandler(),
+              (owner, declared) -> {
+                preparations[0]++;
+                return declared;
+              });
+      assertWithMessage("%s as %s", child, base).that(visitor.isSubtype(base, child)).isTrue();
+      assertWithMessage("preparations for %s as %s", child, base)
+          .that(preparations[0])
+          .isEqualTo(1);
+      assertWithMessage("fresh %s as %s", freshChild, base)
+          .that(visitor.isSubtype(base, freshChild))
+          .isTrue();
+      assertWithMessage("projection of an equivalent subtype").that(preparations[0]).isEqualTo(1);
+      assertWithMessage("%s as %s", child, other).that(visitor.isSubtype(other, child)).isTrue();
+      assertWithMessage("projection to a different owner").that(preparations[0]).isEqualTo(2);
+      assertWithMessage("%s as %s", nullableChild, base)
+          .that(visitor.isSubtype(base, nullableChild))
+          .isFalse();
+      assertWithMessage("projection with different nullness").that(preparations[0]).isEqualTo(3);
+      var rawBase = (Type.ClassType) state.getTypes().erasure(base);
+      assertWithMessage("projection to raw %s from %s", rawBase, child)
+          .that(visitor.checkClassSubtype(rawBase, child))
+          .isNull();
+      var recorder =
+          new NullabilityMismatches(base, nullableChild, state.getTypes(), nullAway.getConfig());
+      var recordingVisitor =
+          new CheckIdenticalNullabilityVisitor(
+              state,
+              nullAway.getGenericsChecks(),
+              nullAway.getConfig(),
+              nullAway.getHandler(),
+              recorder);
+      assertWithMessage("recorded comparison of %s as %s", nullableChild, base)
+          .that(recordingVisitor.isSubtype(base, nullableChild))
+          .isFalse();
+      return NO_MATCH;
+    }
+
+    /** Confirms that a rejected view leaves the enclosing wildcard check eligible for reuse. */
+    private void checkWildcardReuse(Symbol.MethodSymbol method, VisitorState state) {
+      Type target = method.getParameters().head.type;
+      Type source = method.getParameters().tail.head.type;
+      var config = nullAway.getConfig();
+      var handler = nullAway.getHandler();
+      var visitor =
+          spy(
+              CheckIdenticalNullabilityVisitor.forOverride(
+                  state,
+                  nullAway.getGenericsChecks(),
+                  config,
+                  handler,
+                  (owner, declared) ->
+                      UnspecifiedNullness.prepareSupertype(
+                          owner, declared, state, config, handler)));
+      assertWithMessage("first comparison of %s against %s", source, target)
+          .that(visitor.isSubtype(target, source))
+          .isTrue();
+      clearInvocations(visitor);
+      assertWithMessage("repeated comparison of %s against %s", source, target)
+          .that(visitor.isSubtype(target, source))
+          .isTrue();
+      verify(visitor, times(1)).visitClassType(any(Type.ClassType.class), any(Type.class));
+    }
+  }
 
   @Test(timeout = 30_000)
   public void sharedBoundsHaveLinearDeterministicComparisonCounts() {
@@ -497,11 +625,11 @@ public class CheckIdenticalNullabilityVisitorTests {
     private String checkFreshBoundsCycle(Type.ClassType original, VisitorState state) {
       Type firstBound =
           GenericsUtils.effectiveUpperBoundsForTypeArguments(
-                  original, state, nullAway.getConfig(), nullAway.getHandler())
+                  original, state, nullAway.getConfig(), nullAway.getHandler(), false)
               .get(0);
       Type secondBound =
           GenericsUtils.effectiveUpperBoundsForTypeArguments(
-                  original, state, nullAway.getConfig(), nullAway.getHandler())
+                  original, state, nullAway.getConfig(), nullAway.getHandler(), false)
               .get(0);
       assertThat(firstBound.isIntersection()).isTrue();
       assertThat(secondBound).isNotSameInstanceAs(firstBound);
@@ -528,7 +656,7 @@ public class CheckIdenticalNullabilityVisitorTests {
               original.getEnclosingType(), List.of(rhsWildcard, rhsWildcard), original.tsym);
       java.util.List<Type> rhsBounds =
           GenericsUtils.effectiveUpperBoundsForTypeArguments(
-              rhs, state, nullAway.getConfig(), nullAway.getHandler());
+              rhs, state, nullAway.getConfig(), nullAway.getHandler(), false);
       assertThat(nullAway.getGenericsChecks().isNullableAnnotated(rhsBounds.get(0))).isFalse();
       assertThat(nullAway.getGenericsChecks().isNullableAnnotated(rhsBounds.get(1))).isTrue();
       Type.ClassType firstOnlyRhs =
@@ -545,12 +673,12 @@ public class CheckIdenticalNullabilityVisitorTests {
       Type.ClassType firstBound =
           (Type.ClassType)
               GenericsUtils.effectiveUpperBoundsForTypeArguments(
-                      original, state, nullAway.getConfig(), nullAway.getHandler())
+                      original, state, nullAway.getConfig(), nullAway.getHandler(), false)
                   .get(0);
       Type.ClassType secondBound =
           (Type.ClassType)
               GenericsUtils.effectiveUpperBoundsForTypeArguments(
-                      original, state, nullAway.getConfig(), nullAway.getHandler())
+                      original, state, nullAway.getConfig(), nullAway.getHandler(), false)
                   .get(0);
       assertThat(firstBound.getTypeArguments().head)
           .isSameInstanceAs(secondBound.getTypeArguments().head);
