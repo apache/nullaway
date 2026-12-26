@@ -135,6 +135,11 @@ import org.jspecify.annotations.Nullable;
  * first column of its run, and where it would run into the number before it, it goes on another row
  * below, still above the carets of the next level.
  *
+ * <p>For an array component that is itself an array, the caret marks only the outermost dimension
+ * of that component, {@code @Nullable []} in {@code Integer [] @Nullable []}, since the text of the
+ * component is not contiguous. That run shares a row with the runs under the element type and under
+ * deeper dimensions.
+ *
  * <p>A single bare wildcard of an unnumbered message carries a label, {@code implicit upper bound:
  * B (from T of C)}, when the declared bound of the type parameter at its position on the printed
  * type agrees with the comparison. Other wildcards get a note of the same content, {@code the
@@ -616,7 +621,7 @@ final class NullabilityMismatchMessage {
 
   /**
    * The columns of one marked node in the printed type, from {@code start} to {@code end}, the
-   * number of marked nodes around it, and the one-based numbers of the mismatches it marks.
+   * number of marked spans that enclose it, and the one-based numbers of the mismatches it marks.
    */
   private record MarkSpan(
       int start, int end, int depth, List<Integer> indices, boolean bareWildcard) {}

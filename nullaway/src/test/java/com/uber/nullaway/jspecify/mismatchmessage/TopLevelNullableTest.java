@@ -39,7 +39,8 @@ public class TopLevelNullableTest {
             Map.entry("Outer.@Nullable Middle.Inner", false),
             Map.entry("Outer<Map.@Nullable Entry>.Inner", false),
             Map.entry("String @Nullable []", true),
-            Map.entry("String @Nullable [] []", false),
+            Map.entry("String @Nullable [] []", true),
+            Map.entry("String [] @Nullable []", false),
             Map.entry("@Nullable String []", false),
             Map.entry("Outer.@Nullable Inner []", false),
             Map.entry("@Nullable String @Nullable []", true));

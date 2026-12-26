@@ -246,8 +246,6 @@ public class PathTests extends MismatchMessageTestBase {
         """);
   }
 
-  // The target line prints the dimensions innermost first, Integer @Nullable [] [] for the declared
-  // Integer[] @Nullable [], so it reads as the opposite nullness (#2201).
   @Test
   public void caretsLocateTheComponentOfANestedArray() {
     assertMessage(
@@ -255,7 +253,7 @@ public class PathTests extends MismatchMessageTestBase {
         incompatible nullability in nested array component type: source has @Nullable Integer where target requires Integer
             source: @Nullable Integer [] []
                     ^^^^^^^^^^^^^^^^^
-            target: Integer @Nullable [] []
+            target: Integer [] @Nullable []
                     ^^^^^^^
         """,
         """
@@ -273,13 +271,151 @@ public class PathTests extends MismatchMessageTestBase {
         incompatible nullability in nested array component type: source has @Nullable Integer where target requires Integer
             source: @Nullable Integer [] [] []
                     ^^^^^^^^^^^^^^^^^
-            target: Integer @Nullable [] [] []
+            target: Integer [] [] @Nullable []
                     ^^^^^^^
         """,
         """
         void test(@Nullable Integer[][][] src3) {
           // BUG: Diagnostic matches: MESSAGE
           Integer[][] @Nullable [] t = src3;
+        }
+        """);
+  }
+
+  @Test
+  public void aCaretOnAnArrayComponentMarksItsOutermostDimension() {
+    assertMessages(
+        Map.of(
+            "SECOND_OF_TWO",
+            """
+            incompatible nullability in array component type: source has Integer @Nullable [] where target requires Integer []
+                source: Integer [] @Nullable []
+                                   ^^^^^^^^^^^^
+                target: Integer [] []
+                                   ^^
+            """,
+            "SECOND_OF_THREE",
+            """
+            incompatible nullability in array component type: source has Integer @Nullable [] [] where target requires Integer [] []
+                source: Integer [] @Nullable [] []
+                                   ^^^^^^^^^^^^
+                target: Integer [] [] []
+                                   ^^
+            """,
+            "THIRD_OF_THREE",
+            """
+            incompatible nullability in nested array component type: source has Integer @Nullable [] where target requires Integer []
+                source: Integer @Nullable [] [] @Nullable []
+                                                ^^^^^^^^^^^^
+                target: Integer @Nullable [] [] []
+                                                ^^
+            """,
+            "OUTERMOST_IN_A_TYPE_ARGUMENT",
+            """
+            incompatible nullability in type argument for E of List: source has Integer @Nullable [] [] where target requires Integer [] []
+                source: List<Integer @Nullable [] []>
+                             ^^^^^^^^^^^^^^^^^^^^^^^
+                target: List<Integer [] []>
+                             ^^^^^^^^^^^^^
+            """),
+        """
+        void secondOfTwo(Integer[] @Nullable [] source) {
+          // BUG: Diagnostic matches: SECOND_OF_TWO
+          Integer[][] target = source;
+        }
+        void secondOfThree(Integer[] @Nullable [][] source) {
+          // BUG: Diagnostic matches: SECOND_OF_THREE
+          Integer[][][] target = source;
+        }
+        void thirdOfThree(Integer @Nullable [][] @Nullable [] source) {
+          // BUG: Diagnostic matches: THIRD_OF_THREE
+          Integer @Nullable [][][] target = source;
+        }
+        static void take(List<Integer[][]> target) {}
+        void outermostInATypeArgument(List<Integer @Nullable [][]> source) {
+          // BUG: Diagnostic matches: OUTERMOST_IN_A_TYPE_ARGUMENT
+          take(source);
+        }
+        """);
+  }
+
+  @Test
+  public void marksInOneArrayShareARowUnlessOneCoversTheWholeArray() {
+    assertMessages(
+        Map.of(
+            "COMPONENT_AND_ELEMENT",
+            """
+            incompatible nullability in nested array component type and 1 other differing position: source has @Nullable String @Nullable [] where target requires @Nullable String []
+                source: Same<@Nullable String [] @Nullable []>
+                             ^^^^^^^^^^^^^^^^    ^^^^^^^^^^^^
+                             2                   1
+                target: Pair<@Nullable String [] [], String [] @Nullable []>
+                                                 ^^  ^^^^^^
+                                                 1   2
+             \s
+                1. path: type argument for A of Pair -> component type
+                   source: @Nullable String @Nullable []
+                   target: @Nullable String []
+             \s
+                2. path: type argument for B of Pair -> component type -> component type
+                   source: @Nullable String
+                   target: String
+            """,
+            "WHOLE_ARRAY_AND_COMPONENT",
+            """
+            incompatible nullability in type argument for A of Pair and 1 other differing position: source has String @Nullable [] @Nullable [] where target requires String [] @Nullable []
+                source: Same<String @Nullable [] @Nullable []>
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                             1
+                                                 ^^^^^^^^^^^^
+                                                 2
+                target: Pair<String [] @Nullable [], String @Nullable [] []>
+                             ^^^^^^^^^^^^^^^^^^^^^^                      ^^
+                             1                                           2
+             \s
+                1. path: type argument for A of Pair
+                   source: String @Nullable [] @Nullable []
+                   target: String [] @Nullable []
+             \s
+                2. path: type argument for B of Pair -> component type
+                   source: String @Nullable []
+                   target: String []
+            """,
+            "ADJACENT_COMPONENTS",
+            """
+            incompatible nullability in nested array component type and 1 other differing position: source has String @Nullable [] @Nullable [] where target requires String [] @Nullable []
+                source: Same<String [] @Nullable [] @Nullable []>
+                                       ^^^^^^^^^^^^ ^^^^^^^^^^^^
+                                       1            2
+                target: Pair<String [] [] @Nullable [], String [] @Nullable [] []>
+                                       ^^                                      ^^
+                                       1                                       2
+             \s
+                1. path: type argument for A of Pair -> component type
+                   source: String @Nullable [] @Nullable []
+                   target: String [] @Nullable []
+             \s
+                2. path: type argument for B of Pair -> component type -> component type
+                   source: String @Nullable []
+                   target: String []
+            """),
+        """
+        interface Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        interface Same<T extends @Nullable Object> extends Pair<T, T> {}
+        static void takeComponentAndElement(Pair<@Nullable String[][], String[] @Nullable []> target) {}
+        void componentAndElement(Same<@Nullable String[] @Nullable []> source) {
+          // BUG: Diagnostic matches: COMPONENT_AND_ELEMENT
+          takeComponentAndElement(source);
+        }
+        static void takeWholeArrayAndComponent(Pair<String[] @Nullable [], String @Nullable [][]> target) {}
+        void wholeArrayAndComponent(Same<String @Nullable [] @Nullable []> source) {
+          // BUG: Diagnostic matches: WHOLE_ARRAY_AND_COMPONENT
+          takeWholeArrayAndComponent(source);
+        }
+        static void takeAdjacentComponents(Pair<String[][] @Nullable [], String[] @Nullable [][]> target) {}
+        void adjacentComponents(Same<String[] @Nullable [] @Nullable []> source) {
+          // BUG: Diagnostic matches: ADJACENT_COMPONENTS
+          takeAdjacentComponents(source);
         }
         """);
   }
