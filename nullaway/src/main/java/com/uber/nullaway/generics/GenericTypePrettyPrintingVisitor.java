@@ -66,6 +66,14 @@ final class GenericTypePrettyPrintingVisitor
 
   /** Marks a node once even if several mismatches share it. */
   private void append(Type type) {
+    appendMarked(
+        () -> {
+          type.accept(this, null);
+        });
+  }
+
+  /** Renders one fragment, wrapping the text it adds in a range when a mark reaches this node. */
+  private void appendMarked(Runnable render) {
     List<Integer> indices = null;
     for (int i = 0; i < markedPaths.size(); i++) {
       TypePath path = markedPaths.get(i);
@@ -77,12 +85,12 @@ final class GenericTypePrettyPrintingVisitor
       }
     }
     if (indices == null) {
-      type.accept(this, null);
+      render.run();
       return;
     }
     int start = text.length();
     depth++;
-    type.accept(this, null);
+    render.run();
     depth--;
     ranges.add(new Range(start, text.length(), depth, indices));
   }
@@ -184,10 +192,47 @@ final class GenericTypePrettyPrintingVisitor
 
   @Override
   public @Nullable Void visitArrayType(Type.ArrayType t, @Nullable Void unused) {
-    descend(TypePath.Step.arrayElement(), t.elemtype);
-    text.append(' ');
-    appendNullness(t, text);
-    text.append("[]");
+    // javac keeps a dimension's nullness on the ArrayType node of the dimension it describes,
+    // and the written form puts it right before that dimension's bracket pair, outermost
+    // dimension first, as in Integer[] @Nullable []. Rendering the chain outside-in keeps every
+    // annotation at its written position; rendering element-first would place an inner
+    // dimension's nullness next to the base type, where it reads as the opposite nullness.
+    List<Type.ArrayType> dimensions = new ArrayList<>();
+    Type element = t;
+    while (element instanceof Type.ArrayType array) {
+      dimensions.add(array);
+      element = array.elemtype;
+    }
+    TypePath parent = currentPath;
+    // the element comes first in the written form, at the end of the path steps
+    currentPath = parent;
+    for (int i = 0; i < dimensions.size(); i++) {
+      currentPath = currentPath.then(TypePath.Step.arrayElement());
+    }
+    append(element);
+    // then each dimension's nullness immediately before its own bracket pair; the outermost
+    // dimension is the node this visit renders, whose mark already wraps the whole rendering,
+    // so only deeper dimensions carry their own mark
+    for (int i = 0; i < dimensions.size(); i++) {
+      Type.ArrayType dimension = dimensions.get(i);
+      if (i == 0) {
+        text.append(' ');
+        appendNullness(dimension, text);
+        text.append("[]");
+        continue;
+      }
+      currentPath = parent;
+      for (int j = 0; j < i; j++) {
+        currentPath = currentPath.then(TypePath.Step.arrayElement());
+      }
+      appendMarked(
+          () -> {
+            text.append(' ');
+            appendNullness(dimension, text);
+            text.append("[]");
+          });
+    }
+    currentPath = parent;
     return null;
   }
 
