@@ -2336,6 +2336,127 @@ public class NullnessOperatorTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @Test
+  public void castToNonNullOfTypeVariableValue() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                Arrays.asList(
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:CastToNonNullMethod=Util.castNonNull")))
+        .addSourceLines(
+            "Util.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Util {
+              @SuppressWarnings("NullAway")
+              static <T extends @Nullable Object> T castNonNull(@Nullable T t) {
+                return t;
+              }
+            }
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object, N> {
+              interface Box<R extends @Nullable Object> {
+                R get();
+                @NonNull R getNonNull();
+              }
+              Object nullableBound(T t) {
+                return Util.castNonNull(t);
+              }
+              Object parenthesizedAndCast(T t) {
+                return Util.castNonNull(((Object) t));
+              }
+              static <U extends @Nullable Object> U id(U u) {
+                return u;
+              }
+              Object genericCallResult(T t) {
+                return Util.castNonNull(id(t));
+              }
+              Object castGenericCallResult(T t) {
+                return Util.castNonNull(((Object) id(t)));
+              }
+              <S extends T> Object nullableBoundThroughTypeVariable(S s) {
+                return Util.castNonNull(s);
+              }
+              Object arrayElement(T[] array) {
+                return Util.castNonNull(array[0]);
+              }
+              Object methodResult(Box<T> box) {
+                return Util.castNonNull(box.get());
+              }
+              Object wildcardMethodResult(Box<? extends T> box) {
+                return Util.castNonNull(box.get());
+              }
+              Object nullCheckedValue(T t) {
+                // T is still the type of the checked value, so the redundant cast is not reported
+                return t != null ? Util.castNonNull(t) : "";
+              }
+              Object nullableUse(@Nullable N n) {
+                return Util.castNonNull(n);
+              }
+              Object nonNullBound(N n) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'n' to CastToNonNullMethod
+                return Util.castNonNull(n);
+              }
+              <S extends @NonNull T> Object nonNullBoundOverNullableBound(S s) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 's' to CastToNonNullMethod
+                return Util.castNonNull(s);
+              }
+              Object nonNullUse(@NonNull T t) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 't' to CastToNonNullMethod
+                return Util.castNonNull(t);
+              }
+              Object nonNullMethodResult(Box<T> box) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'box.getNonNull()' to
+                return Util.castNonNull(box.getNonNull());
+              }
+              Object nonNullTypeArgument(Box<@NonNull T> box) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'box.get()' to
+                return Util.castNonNull(box.get());
+              }
+              Object substitutedMethodResult(Box<String> box) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'box.get()' to
+                return Util.castNonNull(box.get());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void castToNonNullOfTypeVariableValueOutsideJSpecifyMode() {
+    makeTestHelperWithArgs(
+            Arrays.asList(
+                "-XepOpt:NullAway:OnlyNullMarked=true",
+                "-XepOpt:NullAway:CastToNonNullMethod=Test.castNonNull"))
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              @SuppressWarnings("NullAway")
+              static Object castNonNull(@Nullable Object o) {
+                return o;
+              }
+              Object nullableBound(T t) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 't' to CastToNonNullMethod
+                return castNonNull(t);
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(

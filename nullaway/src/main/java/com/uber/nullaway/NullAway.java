@@ -366,6 +366,30 @@ public class NullAway extends BugChecker
     return codeAnnotationInfo.isSymbolUnannotated(methodSymbol, config, handler);
   }
 
+  /**
+   * Checks if, in JSpecify mode, the type of the given expression is a type variable whose upper
+   * bound admits null. Such a value may be null, depending on the type argument, although {@link
+   * #mayBeNullExpr} treats it as non-null. The answer depends only on types, so it is also true for
+   * a value that an enclosing null check proves non-null.
+   *
+   * @param expr the expression to check
+   * @param state the visitor state
+   * @return true if the value of the expression may be null because of its type variable's bound
+   */
+  private boolean isTypeVariableValueAdmittingNull(ExpressionTree expr, VisitorState state) {
+    if (!config.isJSpecifyMode()) {
+      return false;
+    }
+    // mayBeNullExpr strips casts too, so the type describes the same expression
+    ExpressionTree strippedExpr = NullabilityUtil.stripParensAndCasts(expr);
+    Symbol symbol = ASTHelpers.getSymbol(strippedExpr);
+    if (symbol != null && Nullness.hasNonNullAnnotation(symbol, config)) {
+      return false;
+    }
+    Type type = castToNonNull(ASTHelpers.getType(strippedExpr));
+    return genericsChecks.isTypeVariableAdmittingNull(type, state);
+  }
+
   private boolean withinAnnotatedCode(VisitorState state) {
     return switch (nullMarkingForTopLevelClass) {
       case FULLY_MARKED -> true;
@@ -2688,7 +2712,10 @@ public class NullAway extends BugChecker
         // Initializer block
         isInitializer = true;
       }
-      if (!isInitializer && !isCallToUnmarkedMethod(actual) && !mayBeNullExpr(state, actual)) {
+      if (!isInitializer
+          && !isCallToUnmarkedMethod(actual)
+          && !mayBeNullExpr(state, actual)
+          && !isTypeVariableValueAdmittingNull(actual, state)) {
         String message =
             "passing known @NonNull parameter '"
                 + state.getSourceForNode(actual)
