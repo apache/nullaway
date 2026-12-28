@@ -50,6 +50,65 @@ public class GenericsTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void parameterizedTypeArgumentInstantiation() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.List;
+            import java.util.Map;
+            import org.jspecify.annotations.Nullable;
+            class Test {
+              static class NonNullTypeParam<E> {}
+              static class NullableTypeParam<E extends @Nullable Object> {}
+              static <T> void nonNullMethod() {}
+              static <T extends @Nullable Object> void nullableMethod() {}
+              // BUG: Diagnostic contains: Generic type parameter
+              @Nullable NonNullTypeParam<@Nullable List<String>> field;
+              // BUG: Diagnostic contains: Generic type parameter
+              static void parameter(NonNullTypeParam<@Nullable List<String>> t) {}
+              // BUG: Diagnostic contains: Generic type parameter
+              static class Subclass extends NonNullTypeParam<@Nullable List<String>> {}
+              // BUG: Diagnostic contains: Generic type parameter
+              static <T extends NonNullTypeParam<@Nullable List<String>>> void bound() {}
+              static void constructorCall() {
+                // BUG: Diagnostic contains: Generic type parameter
+                new NonNullTypeParam<@Nullable List<String>>();
+                new NonNullTypeParam<List<String>>();
+              }
+              static void qualifiedName() {
+                // BUG: Diagnostic contains: Generic type parameter
+                new NonNullTypeParam<java.util.@Nullable List<String>>();
+                // BUG: Diagnostic contains: Generic type parameter
+                new NonNullTypeParam<Map.@Nullable Entry<String, String>>();
+              }
+              static void nestedTypeArgument() {
+                // BUG: Diagnostic contains: Generic type parameter
+                new NullableTypeParam<NonNullTypeParam<@Nullable List<String>>>();
+              }
+              static void explicitMethodTypeArgument() {
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable List<String>>nonNullMethod();
+              }
+              static void nullableBound() {
+                new NullableTypeParam<@Nullable List<String>>();
+                Test.<@Nullable List<String>>nullableMethod();
+              }
+              static void onlyInnerTypeArgumentNullable() {
+                new NonNullTypeParam<NullableTypeParam<@Nullable String>>();
+                new NonNullTypeParam<NullableTypeParam<@Nullable List<String>>>();
+                Test.<NullableTypeParam<@Nullable String>>nonNullMethod();
+              }
+              static void nullableArrayElement() {
+                new NonNullTypeParam<@Nullable List<String>[]>();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void constructorTypeParamInstantiation() {
     makeHelper()
         .addSourceLines(

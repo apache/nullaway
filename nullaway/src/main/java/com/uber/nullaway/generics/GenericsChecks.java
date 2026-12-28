@@ -314,20 +314,8 @@ public final class GenericsChecks {
     Map<Integer, Tree> nullableTypeArguments = new HashMap<>();
     for (int i = 0; i < typeArguments.size(); i++) {
       Tree curTypeArg = typeArguments.get(i);
-      if (curTypeArg instanceof AnnotatedTypeTree annotatedType) {
-        // Annotations directly on wildcards are illegal in JSpecify mode and are diagnosed in
-        // checkForNullnessAnnotationsOnWildcards().
-        if (annotatedType.getUnderlyingType() instanceof WildcardTree) {
-          continue;
-        }
-        for (AnnotationTree annotation : annotatedType.getAnnotations()) {
-          Type annotationType = ASTHelpers.getType(annotation);
-          if (annotationType != null
-              && Nullness.isNullableAnnotation(annotationType.toString(), config)) {
-            nullableTypeArguments.put(i, curTypeArg);
-            break;
-          }
-        }
+      if (isTypeArgumentAnnotatedNullable(curTypeArg)) {
+        nullableTypeArguments.put(i, curTypeArg);
       }
     }
     // base type that is being instantiated
@@ -345,6 +333,35 @@ public final class GenericsChecks {
             nullableTypeArguments.get(i), baseType, baseTypeArgs.get(i), state);
       }
     }
+  }
+
+  /**
+   * Returns whether a type argument is written with a {@code @Nullable} annotation that applies to
+   * the argument itself, not to one of its own type arguments.
+   */
+  private boolean isTypeArgumentAnnotatedNullable(Tree typeArgument) {
+    // javac represents @Nullable List<String> as a parameterized type whose generic type, List, is
+    // the annotated one
+    Tree possiblyAnnotated =
+        typeArgument instanceof ParameterizedTypeTree parameterizedType
+            ? parameterizedType.getType()
+            : typeArgument;
+    if (!(possiblyAnnotated instanceof AnnotatedTypeTree annotatedType)) {
+      return false;
+    }
+    // Annotations directly on wildcards are illegal in JSpecify mode and are diagnosed in
+    // checkForNullnessAnnotationsOnWildcards().
+    if (annotatedType.getUnderlyingType() instanceof WildcardTree) {
+      return false;
+    }
+    for (AnnotationTree annotation : annotatedType.getAnnotations()) {
+      Type annotationType = ASTHelpers.getType(annotation);
+      if (annotationType != null
+          && Nullness.isNullableAnnotation(annotationType.toString(), config)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -415,15 +432,8 @@ public final class GenericsChecks {
     Map<Integer, Tree> nullableTypeArguments = new HashMap<>();
     for (int i = 0; i < typeArguments.size(); i++) {
       Tree curTypeArg = typeArguments.get(i);
-      if (curTypeArg instanceof AnnotatedTypeTree annotatedType) {
-        for (AnnotationTree annotation : annotatedType.getAnnotations()) {
-          Type annotationType = ASTHelpers.getType(annotation);
-          if (annotationType != null
-              && Nullness.isNullableAnnotation(annotationType.toString(), config)) {
-            nullableTypeArguments.put(i, curTypeArg);
-            break;
-          }
-        }
+      if (isTypeArgumentAnnotatedNullable(curTypeArg)) {
+        nullableTypeArguments.put(i, curTypeArg);
       }
     }
     Symbol.MethodSymbol methodSymbol =

@@ -1760,6 +1760,32 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void nullableOnWildcardReportsOnlyIllegalLocation() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.lang.annotation.ElementType;
+            import java.lang.annotation.Target;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              @Target(ElementType.TYPE_USE)
+              @interface OtherAnnotation {}
+              static class NonNullTypeParam<E> {}
+              // the first annotation puts an error about the whole type argument on its own line
+              static void parameter(
+                NonNullTypeParam<
+                  @OtherAnnotation
+                  // BUG: Diagnostic contains: illegal location for annotation
+                  @Nullable ?> t) {}
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void inferredCaptureRetainsOriginFormalNullabilityAcrossGenericTypes() {
     makeHelper()
         .addSourceLines(
