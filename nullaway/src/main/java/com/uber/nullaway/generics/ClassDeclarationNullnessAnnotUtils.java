@@ -90,7 +90,9 @@ public class ClassDeclarationNullnessAnnotUtils {
     }
 
     for (Type supFormal : types.directSupertypes(currentFormal)) {
-      DeclaredType dt = (DeclaredType) supFormal; // version from the extends / implements clause
+      // Version from the extends / implements clause.  A component of an intersection can also be a
+      // type variable, e.g., when capturing `? extends W`; its supertypes are those of its bound.
+      DeclaredType dt = (DeclaredType) types.skipTypeVars(supFormal, false);
       if (dt.asElement().equals(targetOwner)) {
         out.add(dt);
         return true;
@@ -107,6 +109,8 @@ public class ClassDeclarationNullnessAnnotUtils {
    * Computes the inheritance path from {@code t} to {@code supertypeSymbol}. Each {@link
    * DeclaredType} in the list is the type as it appears in the relevant {@code extends} or {@code
    * implements} clause along the path, including any annotations on type arguments in the clauses.
+   * If {@code t} is an intersection with a type variable as a component, the path goes through the
+   * upper bound of that type variable.
    *
    * @param t the type to start from
    * @param supertypeSymbol the supertype symbol
