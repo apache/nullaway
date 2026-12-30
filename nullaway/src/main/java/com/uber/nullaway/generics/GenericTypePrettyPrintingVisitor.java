@@ -208,9 +208,9 @@ final class GenericTypePrettyPrintingVisitor
       for (int j = 0; j < i; j++) {
         currentPath = currentPath.then(TypePath.Step.arrayElement());
       }
+      text.append(' ');
       appendMarked(
           () -> {
-            text.append(' ');
             appendNullness(dimension, text);
             text.append("[]");
           });

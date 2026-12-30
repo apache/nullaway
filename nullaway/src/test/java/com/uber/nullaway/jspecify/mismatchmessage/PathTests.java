@@ -266,6 +266,24 @@ public class PathTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void caretsLocateTheAnnotatedComponentArray() {
+    assertMessage(
+        """
+        incompatible nullability in array component type: source has Integer @Nullable [] where target requires Integer []
+            source: Integer [] @Nullable []
+                               ^^^^^^^^^^^^
+            target: Integer [] []
+                               ^^
+        """,
+        """
+        void test(Integer[] @Nullable [] src) {
+          // BUG: Diagnostic matches: MESSAGE
+          Integer[][] t = src;
+        }
+        """);
+  }
+
+  @Test
   public void aNullableSourceIsComparedBelowItsOwnNullness() {
     assertMessage(
         """
