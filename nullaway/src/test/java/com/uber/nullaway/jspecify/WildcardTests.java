@@ -1774,7 +1774,9 @@ public class WildcardTests extends NullAwayTestsBase {
               @Target(ElementType.TYPE_USE)
               @interface OtherAnnotation {}
               static class NonNullTypeParam<E> {}
-              // the first annotation puts an error about the whole type argument on its own line
+              // @OtherAnnotation starts the type argument on a line of its own, so that a
+              // "Generic type parameter cannot be @Nullable" error, which must not be
+              // reported here, would be on a line with no expected diagnostic
               static void parameter(
                 NonNullTypeParam<
                   @OtherAnnotation

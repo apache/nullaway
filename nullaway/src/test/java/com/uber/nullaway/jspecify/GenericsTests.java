@@ -103,6 +103,41 @@ public class GenericsTests extends NullAwayTestsBase {
               static void nullableArrayElement() {
                 new NonNullTypeParam<@Nullable List<String>[]>();
               }
+              static void nullableArray() {
+                // BUG: Diagnostic contains: Generic type parameter
+                new NonNullTypeParam<List<String> @Nullable []>();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void parameterizedTypeArgumentErrorIsReportedAtAnnotation() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.List;
+            import org.jspecify.annotations.Nullable;
+            class Test {
+              static class NonNullTypeParam<E> {}
+              static <T> void nonNullMethod() {}
+              static void constructorCall() {
+                new NonNullTypeParam<
+                    // BUG: Diagnostic contains: Generic type parameter
+                    @Nullable
+                    List
+                    <String>>();
+              }
+              static void explicitMethodTypeArgument() {
+                Test.<
+                    // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                    @Nullable
+                    List
+                    <String>>nonNullMethod();
+              }
             }
             """)
         .doTest();
