@@ -578,6 +578,43 @@ public class AccessPathsTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void checkThroughElementOfFinalArrayIsNotTrustedInLambda() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.Map;
+            import javax.annotation.Nullable;
+            class Test {
+              static class Holder {
+                @Nullable final Object f = null;
+              }
+              final Holder[] holders = {new Holder()};
+              final Map<String, Object>[] maps;
+              Test(Map<String, Object>[] maps) {
+                this.maps = maps;
+              }
+              void finalFieldOfArrayElement() {
+                if (holders[0].f != null) {
+                  holders[0].f.toString();
+                  // BUG: Diagnostic contains: dereferenced expression 'holders[0].f' is @Nullable
+                  Runnable r = () -> holders[0].f.toString();
+                }
+              }
+              void mapInArrayElement() {
+                if (maps[0].get("a") != null) {
+                  maps[0].get("a").toString();
+                  // BUG: Diagnostic contains: dereferenced expression 'maps[0].get("a")' is @Nullable
+                  Runnable r = () -> maps[0].get("a").toString();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void testAccessUsingExplicitThis() {
     defaultCompilationHelper
         .addSourceLines(

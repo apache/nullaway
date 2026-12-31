@@ -1098,7 +1098,7 @@ public class JSpecifyArrayTests extends NullAwayTestsBase {
   }
 
   @Test
-  public void elementOfFinalArrayCheckedOutsideNestedMethod() {
+  public void elementCheckOutsideNestedMethodIsTrustedOnlyInSynchronousCallback() {
     makeHelper()
         .addSourceLines(
             "Test.java",

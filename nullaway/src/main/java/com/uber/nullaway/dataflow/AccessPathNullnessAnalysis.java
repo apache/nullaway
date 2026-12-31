@@ -300,8 +300,10 @@ public final class AccessPathNullnessAnalysis {
   /**
    * Get access paths for local variables and final (or {@code @MonotonicNonNull}) fields in the
    * store before some nested method node. An access path through an array element does not count as
-   * final, as array elements can change even when the array is held by a final field; like other
-   * such paths, it is kept only if the handler predicate accepts it.
+   * final, as array elements can change even when the array is held by a final field. Any other
+   * path is kept only if the predicate returned by {@link
+   * Handler#getAccessPathPredicateForNestedMethod} accepts it, as it does for a callback treated as
+   * synchronous.
    *
    * @param pathToNestedMethodNode tree path to some AST node representing a nested method
    * @param state visitor state
@@ -324,7 +326,7 @@ public final class AccessPathNullnessAnalysis {
       ImmutableList<AccessPathElement> elements = ap.getElements();
       for (int i = 0; i < elements.size(); i++) {
         AccessPathElement ape = elements.get(i);
-        // the Java element of an ArrayIndexElement is the array, not the element
+        // the Java element of an ArrayIndexElement is the array, not the array element
         if (ape instanceof ArrayIndexElement) {
           allAPNonRootElementsAreFinalFields = false;
           break;
