@@ -575,14 +575,23 @@ public class NullnessOperatorTests extends NullAwayTestsBase {
                   void store(Box<? extends T> box) {
                     // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field
                     field = box.get();
+                    // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field
+                    super.field = box.get();
+                    // BUG: Diagnostic contains: Writing @Nullable expression into array with @NonNull contents
+                    super.array[0] = box.get();
                     // BUG: Diagnostic contains: passing @Nullable parameter 'box.get()'
                     set(box.get());
+                    // BUG: Diagnostic contains: passing @Nullable parameter 'box.get()'
+                    super.set(box.get());
                   }
                 };
                 new Holder<T>(value, values) {
                   void store(Box<? extends T> box) {
                     field = box.get();
+                    super.field = box.get();
+                    super.array[0] = box.get();
                     set(box.get());
+                    super.set(box.get());
                   }
                 };
               }

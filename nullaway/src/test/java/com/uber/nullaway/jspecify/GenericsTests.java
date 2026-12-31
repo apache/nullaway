@@ -4115,6 +4115,302 @@ public class GenericsTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @Test
+  public void superUsageInAnonymousClass() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.ArrayList;
+            import java.util.HashMap;
+            import java.util.List;
+            import java.util.concurrent.atomic.AtomicReference;
+            import java.util.function.Consumer;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<T extends @Nullable Object> {
+                private T value;
+                Box(T value) { this.value = value; }
+                void set(T value) { this.value = value; }
+                T get() { return value; }
+              }
+              static class ArrayBox<T extends @Nullable Object> {
+                T[] array;
+                ArrayBox(T[] array) { this.array = array; }
+              }
+              static class Outer<O extends @Nullable Object> {
+                class Inner extends Box<O> {
+                  Inner(O value) { super(value); }
+                }
+              }
+              interface MyInterface<T extends @Nullable Object> {
+                default void set(T value) {}
+                default T get() { throw new AssertionError(); }
+              }
+              static void takeListSupplier(Supplier<List<String>> supplier) {}
+              static <U extends @Nullable Object> U from(Supplier<U> supplier) {
+                return supplier.get();
+              }
+              void atomicReference() {
+                new AtomicReference<@Nullable Object>(null) {
+                  void f1() { this.set(null); }
+                  void f2() { super.set(null); }
+                  Object f3() {
+                    // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                    return this.get();
+                  }
+                  Object f4() {
+                    // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                    return super.get();
+                  }
+                };
+                new AtomicReference<Object>("hi") {
+                  void f() {
+                    // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                    super.set(null);
+                  }
+                  Object g() { return super.get(); }
+                };
+              }
+              void userDefinedBox() {
+                new Box<@Nullable Object>(null) {
+                  void callSet() { super.set(null); }
+                  Object callGet() {
+                    // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                    return super.get();
+                  }
+                  void insideLambda() {
+                    Runnable r = () -> super.set(null);
+                    // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                    Supplier<Object> s = () -> super.get();
+                  }
+                  Consumer<@Nullable Object> methodRefParam() { return super::set; }
+                  void methodRefReturn() {
+                    // BUG: Diagnostic contains: dereferenced expression 'from(super::get)' is @Nullable
+                    from(super::get).hashCode();
+                  }
+                };
+                new Box<Object>("hi") {
+                  void callSet() {
+                    // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                    super.set(null);
+                  }
+                  Object callGet() { return super.get(); }
+                  Consumer<@Nullable Object> methodRefParam() {
+                    // BUG: Diagnostic contains: parameter value of referenced method is @NonNull
+                    return super::set;
+                  }
+                  void methodRefReturn() { from(super::get).hashCode(); }
+                };
+                new ArrayBox<@Nullable Object>(new @Nullable Object[1]) {
+                  void arrayWrite() { super.array[0] = null; }
+                };
+                new ArrayBox<Object>(new Object[1]) {
+                  void arrayWrite() {
+                    // BUG: Diagnostic contains: Writing @Nullable expression into array with @NonNull contents
+                    super.array[0] = null;
+                  }
+                };
+              }
+              void nestedTypeArg(List<@Nullable String> init) {
+                new Box<List<@Nullable String>>(init) {
+                  void setMismatch() {
+                    // BUG: Diagnostic contains: incompatible nullability in type argument
+                    super.set(new ArrayList<String>());
+                  }
+                  void setMatch() { super.set(new ArrayList<@Nullable String>()); }
+                  List<String> getMismatch() {
+                    // BUG: Diagnostic contains: incompatible nullability in type argument
+                    return super.get();
+                  }
+                  List<@Nullable String> getMatch() { return super.get(); }
+                  void methodRefNestedReturn() {
+                    // BUG: Diagnostic contains: referenced method returns List<@Nullable String>
+                    takeListSupplier(super::get);
+                  }
+                };
+              }
+              void overridesDistinguishThisAndSuper() {
+                new Box<@Nullable Object>(null) {
+                  @Override Object get() { return "non-null"; }
+                  Object viaThis() { return this.get(); }
+                  Object viaSuper() {
+                    // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                    return super.get();
+                  }
+                };
+                new Box<Object>("hi") {
+                  @Override void set(@Nullable Object value) {}
+                  void viaThis() { this.set(null); }
+                  void viaSuper() {
+                    // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                    super.set(null);
+                  }
+                };
+              }
+              void nestedAnonymousClasses() {
+                new Box<@Nullable Object>(null) {
+                  void outer() {
+                    new Box<String>("hi") {
+                      void inner() {
+                        // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                        super.set(null);
+                      }
+                      String innerGet() { return super.get(); }
+                    };
+                    // BUG: Diagnostic contains: passing @Nullable parameter 'super.get()'
+                    new Box<Object>(super.get()) {};
+                  }
+                };
+                new Box<String>("hi") {
+                  void outer() {
+                    new Box<@Nullable Object>(null) {
+                      void inner() { super.set(null); }
+                      Object innerGet() {
+                        // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                        return super.get();
+                      }
+                    };
+                  }
+                };
+              }
+              void diamondAnonymousClass() {
+                Box<@Nullable Object> nullableBox =
+                    new Box<>(null) {
+                      private void callSet() { super.set(null); }
+                      private Object callGet() {
+                        // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                        return super.get();
+                      }
+                    };
+                Box<Object> nonNullBox =
+                    new Box<>("hi") {
+                      private void callSet() {
+                        // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                        super.set(null);
+                      }
+                      private Object callGet() { return super.get(); }
+                    };
+              }
+              void qualifiedAnonymousInnerClass(
+                  Outer<@Nullable String> nullableOuter, Outer<String> nonNullOuter) {
+                nullableOuter.new Inner(null) {
+                  void callSet() { super.set(null); }
+                  String callGet() {
+                    // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                    return super.get();
+                  }
+                };
+                nonNullOuter.new Inner("hi") {
+                  void callSet() {
+                    // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                    super.set(null);
+                  }
+                  String callGet() { return super.get(); }
+                };
+              }
+              @SuppressWarnings({"rawtypes", "unchecked"})
+              void rawAnonymousClasses() {
+                new Box(null) {
+                  void callSet() { super.set(null); }
+                };
+                new MyInterface() {
+                  void callSet() { MyInterface.super.set(null); }
+                };
+              }
+              @SuppressWarnings("serial")
+              void mapAnonymousSubclass(String key) {
+                new HashMap<String, @Nullable Object>() {
+                  void check() {
+                    if (super.containsKey(key)) {
+                      // BUG: Diagnostic contains: dereferenced expression 'super.get(key)' is @Nullable
+                      super.get(key).hashCode();
+                    }
+                    // BUG: Diagnostic contains: dereferenced expression 'super.getOrDefault(key, "fallback")' is @Nullable
+                    super.getOrDefault(key, "fallback").hashCode();
+                  }
+                };
+                new HashMap<String, Object>() {
+                  void check() {
+                    if (super.containsKey(key)) {
+                      super.get(key).hashCode();
+                    }
+                    super.getOrDefault(key, "fallback").hashCode();
+                  }
+                };
+              }
+              void anonymousInterface() {
+                new MyInterface<@Nullable Object>() {
+                  void callSuperObject() { super.toString(); }
+                  void callSet() { MyInterface.super.set(null); }
+                  Object callGet() {
+                    // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                    return MyInterface.super.get();
+                  }
+                  Consumer<@Nullable Object> methodRefParam() { return MyInterface.super::set; }
+                  void methodRefReturn() {
+                    // BUG: Diagnostic contains: dereferenced expression 'from(MyInterface.super::get)' is @Nullable
+                    from(MyInterface.super::get).hashCode();
+                  }
+                };
+                new MyInterface<Object>() {
+                  void callSet() {
+                    // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                    MyInterface.super.set(null);
+                  }
+                  Object callGet() { return MyInterface.super.get(); }
+                  Consumer<@Nullable Object> methodRefParam() {
+                    // BUG: Diagnostic contains: parameter value of referenced method is @NonNull
+                    return MyInterface.super::set;
+                  }
+                  void methodRefReturn() { from(MyInterface.super::get).hashCode(); }
+                };
+              }
+              static class NullableOuter extends Box<@Nullable Object> {
+                NullableOuter() { super(null); }
+                void enclosingVsAnonymousSuper() {
+                  new Box<String>("hi") {
+                    void callOuterSuper() { NullableOuter.super.set(null); }
+                    Object getOuterSuper() {
+                      // BUG: Diagnostic contains: returning @Nullable expression from method with @NonNull return type
+                      return NullableOuter.super.get();
+                    }
+                    void callAnonSuper() {
+                      // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                      super.set(null);
+                    }
+                  };
+                }
+              }
+              static class NonNullOuter extends Box<String> {
+                NonNullOuter() { super("hi"); }
+                void enclosingVsAnonymousSuper() {
+                  new Box<@Nullable Object>(null) {
+                    void callOuterSuper() {
+                      // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                      NonNullOuter.super.set(null);
+                    }
+                    String getOuterSuper() { return NonNullOuter.super.get(); }
+                    void callAnonSuper() { super.set(null); }
+                  };
+                }
+              }
+              @SuppressWarnings({"rawtypes", "unchecked"})
+              static class RawOuter extends Box {
+                RawOuter() { super(null); }
+                class Inner {
+                  void callOuterSuper() { RawOuter.super.set(null); }
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
