@@ -799,12 +799,27 @@ public final class OracleRunner {
     GrowthSelection growth =
         all.growth() == null ? null : GrowthSelection.of(args.filter(), args.configs());
     if (seeds.isEmpty() && (growth == null || growth.families().isEmpty())) {
-      boolean familiesAlone = args.sources().equals(List.of(BOUND_GRAPHS));
+      String seedName = "seed name, such as GenericsTests.java#testFoo";
+      String familyName =
+          "family name, such as 'back-edge none assignment'; "
+              + BOUND_GRAPHS
+              + " runs only under "
+              + String.join(", ", GROWTH_CONFIGS);
+      String selected;
+      String filtered;
+      if (growth == null) {
+        selected = "seed";
+        filtered = seedName;
+      } else if (args.sources().equals(List.of(BOUND_GRAPHS))) {
+        selected = "growth family";
+        filtered = familyName;
+      } else {
+        selected = "seed or growth family";
+        filtered = seedName + ", or of the " + familyName;
+      }
       throw new IllegalArgumentException(
           "No "
-              + (growth == null
-                  ? "seed"
-                  : familiesAlone ? "growth family" : "seed or growth family")
+              + selected
               + " of --seeds "
               + String.join(",", args.sources())
               + " matches --filter '"
@@ -812,14 +827,7 @@ public final class OracleRunner {
               + "' and --configs "
               + String.join(",", args.configs())
               + "; the filter is a substring of the "
-              + (familiesAlone ? "" : "seed name, such as GenericsTests.java#testFoo")
-              + (growth != null && !familiesAlone ? ", or of the " : "")
-              + (growth != null
-                  ? "family name, such as 'back-edge none assignment'; "
-                      + BOUND_GRAPHS
-                      + " runs only under "
-                      + String.join(", ", GROWTH_CONFIGS)
-                  : ""));
+              + filtered);
     }
     return new Selection(
         args.describe(),
@@ -1672,8 +1680,9 @@ public final class OracleRunner {
               + "\nOnly in `right`:\n\n"
               + bullets(d.onlyRight()));
     }
-    for (GrowthOracle.Finding finding : growthFindings()) {
-      Path dir = out.resolve(growthDirectory(finding));
+    ImmutableList<GrowthOracle.Finding> findings = growthFindings();
+    for (GrowthOracle.Finding finding : findings) {
+      Path dir = out.resolve(growthDirectory(findings, finding));
       writeSources(dir.resolve("src"), List.of(finding.source()));
       StringBuilder table = new StringBuilder("| Depth | Time |\n| --- | --- |\n");
       for (GrowthOracle.Measurement m : finding.measurements()) {
@@ -1734,8 +1743,14 @@ public final class OracleRunner {
     return lines.toString();
   }
 
-  private String growthDirectory(GrowthOracle.Finding finding) {
-    return "growth-" + (growthFindings().indexOf(finding) + 1);
+  /**
+   * Returns the directory of {@code finding}, numbered by its position in {@code findings}.
+   *
+   * @param findings every growth finding, in the order of {@link #growthFindings}
+   */
+  private static String growthDirectory(
+      ImmutableList<GrowthOracle.Finding> findings, GrowthOracle.Finding finding) {
+    return "growth-" + (findings.indexOf(finding) + 1);
   }
 
   /** Returns {@code elapsed} in seconds with two decimals, such as {@code 1.90 s}. */
@@ -1803,15 +1818,15 @@ public final class OracleRunner {
         .append(groups.size() - newGroups)
         .append(" |\n");
     GrowthSelection families = selection.growth();
+    ImmutableList<GrowthOracle.Finding> findings = growthFindings();
+    List<GrowthOracle.Finding> newGrowth = newGrowth().toList();
     if (families != null) {
-      long newGrowth = newGrowth().count();
-      long knownGrowth = growthFindings().size() - newGrowth;
       boolean noneChecked = unmeasured(families).size() == families.families().size();
       s.append("| Growth findings | ")
           .append(
-              noneChecked && newGrowth + knownGrowth == 0
+              noneChecked && findings.isEmpty()
                   ? "not checked | not checked"
-                  : newGrowth + " | " + knownGrowth)
+                  : newGrowth.size() + " | " + (findings.size() - newGrowth.size()))
           .append(" |\n");
     }
     s.append('\n').append(compilations()).append('\n');
@@ -1842,19 +1857,19 @@ public final class OracleRunner {
     }
     if (families != null) {
       s.append("\n### New growth findings\n\n");
-      if (newGrowth().findAny().isEmpty()) {
+      if (newGrowth.isEmpty()) {
         s.append(noGrowthFindings(families));
       } else {
         s.append(slowRule()).append("\n\n");
       }
-      newGrowth()
-          .forEach(f ->
-              s.append("- ")
-                  .append(code(f.family().name()))
-                  .append(slowRun(f))
-                  .append(" (")
-                  .append(growthDirectory(f))
-                  .append(")\n"));
+      for (GrowthOracle.Finding finding : newGrowth) {
+        s.append("- ")
+            .append(code(finding.family().name()))
+            .append(slowRun(finding))
+            .append(" (")
+            .append(growthDirectory(findings, finding))
+            .append(")\n");
+      }
     }
     s.append("\n### New divergence groups\n\n");
     int shown = 0;
@@ -1908,14 +1923,14 @@ public final class OracleRunner {
 
     if (selection.growth() != null) {
       r.append("\n## New growth findings\n\n");
-      growthList(r, selection.growth(), newGrowth().toList());
+      ImmutableList<GrowthOracle.Finding> findings = growthFindings();
+      growthList(r, selection.growth(), findings, newGrowth().toList());
       r.append("\n## Known growth findings\n\n");
       growthList(
           r,
           selection.growth(),
-          growthFindings().stream()
-              .filter(f -> known.growth(f.family().name()).isPresent())
-              .toList());
+          findings,
+          findings.stream().filter(f -> known.growth(f.family().name()).isPresent()).toList());
     }
 
     r.append("\n## New divergence groups\n\n");
@@ -2102,9 +2117,16 @@ public final class OracleRunner {
         : "None; " + checkedFamilies(selection, unmeasured) + " were checked.\n";
   }
 
-  /** Appends one item per growth finding, linked to its directory. */
+  /**
+   * Appends one item per growth finding of {@code list}, linked to its directory.
+   *
+   * @param findings every growth finding, in the order of {@link #growthFindings}
+   */
   private void growthList(
-      StringBuilder r, GrowthSelection selection, List<GrowthOracle.Finding> list) {
+      StringBuilder r,
+      GrowthSelection selection,
+      ImmutableList<GrowthOracle.Finding> findings,
+      List<GrowthOracle.Finding> list) {
     if (list.isEmpty()) {
       r.append(noGrowthFindings(selection));
     }
@@ -2112,7 +2134,7 @@ public final class OracleRunner {
       r.append("- [")
           .append(code(finding.family().name()))
           .append("](")
-          .append(growthDirectory(finding))
+          .append(growthDirectory(findings, finding))
           .append("/README.md)")
           .append(slowRun(finding))
           .append(known.growth(finding.family().name()).map(v -> ", " + v).orElse(""))
