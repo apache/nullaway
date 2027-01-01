@@ -76,9 +76,17 @@ The build applies [cribro](https://github.com/cribro-dev/cribro) in `settings.gr
 Crash, metamorphic, and growth oracles
 --------------------------------------
 
-`./gradlew :nullaway:runOracles` runs NullAway over the sources in its own tests and over variants of them. It reports a crash, and a divergence: two programs that Java gives the same meaning, such as one with an expression in parentheses and one without, that get different warnings. With `--seeds tests,bound-graphs`, it also compiles families of generated programs whose type bounds nest deeper and deeper, and reports a growth finding for a family whose time grows too fast. The `NullAway oracles` workflow runs it with these seeds after each merge to master. The report is in `nullaway/build/oracles/report.md`, next to one directory per finding with the sources that reproduce it.
+`./gradlew :nullaway:runOracles` runs NullAway over the sources in its own tests and over variants of them. It reports a crash, and a divergence: two programs that Java gives the same meaning, such as one with an expression in parentheses and one without, that get different warnings. With `--seeds tests,bound-graphs`, it also compiles families of generated programs, in which each level of interfaces has the level before it as its type bounds, at increasing numbers of levels, and reports a growth finding for a family on which the time of a NullAway run grows too fast. The `NullAway oracles` workflow runs it with these seeds after each merge to master. The report is in `nullaway/build/oracles/report.md`, next to one directory per finding with the sources that reproduce it.
 
-The run fails on a crash signature or a growth finding that `nullaway/src/oracles/known-findings.tsv` does not list, when one NullAway run takes longer than five minutes, when it checked no seed (or, with `--seeds bound-graphs` alone, no family), and when the harness throws on a seed or a family. A new divergence does not fail it, but needs the same triage. To run one seed again, name it and, if you like, the configuration and the relation from the report:
+The run fails, and the report gives the reason, when
+
+* it finds a crash signature or a growth finding that `nullaway/src/oracles/known-findings.tsv` does not list;
+* it selects seeds and checks none;
+* it selects growth families alone and checks none;
+* one NullAway run takes longer than five minutes;
+* the harness throws on a seed or a growth family.
+
+A new divergence does not fail it, but needs the same triage. To run one seed again, name it and, if you like, the configuration and the relation from the report:
 
 ```bash
 ./gradlew :nullaway:runOracles --args="--filter GenericsTests.java#someTest --configs jspecify --relations cast"

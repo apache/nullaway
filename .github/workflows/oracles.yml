@@ -50,8 +50,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       # Fails on a crash signature or a growth finding that nullaway/src/oracles/known-findings.tsv
-      # does not list, when one NullAway run takes longer than five minutes, when no seed was checked,
-      # and when the harness itself throws on a seed or a growth family; the summary gives the reason.
+      # does not list, and for the other reasons the Javadoc of OracleRunner lists; the summary gives
+      # the reason.
       # Divergences are reported in the summary and the artifact and never fail the job.
       - name: Run the oracles
         run: ./gradlew :nullaway:runOracles --args="--mutants 3 --max-minutes 40 --seeds tests,bound-graphs"

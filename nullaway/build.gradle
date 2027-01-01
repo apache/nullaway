@@ -322,12 +322,11 @@ tasks.named('check').configure {
 
 // Runs the oracles and writes the report under build/oracles.  Pass arguments with --args, for example
 // ./gradlew :nullaway:runOracles --args="--limit 200 --configs jspecify"
-// The task fails when the run finds a crash signature that src/oracles/known-findings.tsv does not list, when one
-// NullAway run takes longer than five minutes, when no seed was checked, and when the harness throws on a seed.
+// The task fails for the reasons the Javadoc of OracleRunner lists; the summary of the run gives the one that applied.
 // The javac of the JDK it runs on decides which sources are valid, and the known findings were recorded on JDK 21;
 // -PoraclesJdk=<version> picks another one, 21 or later, since the Error Prone on the classpath needs JDK 21.
 tasks.register('runOracles', JavaExec) {
-    description = "Runs NullAway's crash, metamorphic, and growth oracles over sources taken from its tests and generated programs"
+    description = "Runs NullAway's crash and metamorphic oracles over sources taken from its tests, and its growth oracle with --seeds bound-graphs"
     group = LifecycleBasePlugin.VERIFICATION_GROUP
     def oraclesJdk = providers.gradleProperty("oraclesJdk").getOrElse("21") as int
     javaLauncher = javaToolchains.launcherFor {
