@@ -525,8 +525,8 @@ public class NullAwayGuavaParametricNullnessTests {
   }
 
   /**
-   * In JSpecify mode, the type arguments of a Guava functional interface decide the nullness of its
-   * parameters and return, and the non-null models of the standard mode do not apply.
+   * In JSpecify mode, the non-null models of standard mode do not apply. A type argument decides
+   * the nullness of each parameter and return that Guava declares as a type variable.
    */
   @Test
   public void jspecifyGuavaFunctionalInterfacesFollowTypeArguments() {
@@ -542,10 +542,10 @@ public class NullAwayGuavaParametricNullnessTests {
             import org.jspecify.annotations.*;
             @NullMarked
             class Test {
-              static void functionPassesNullToNullableArgument(Function<@Nullable String, String> f) {
+              static void functionPassesNullToNullableParameter(Function<@Nullable String, String> f) {
                 f.apply(null);
               }
-              static void functionPassesNullToNonNullArgument(Function<String, String> f) {
+              static void functionPassesNullToNonNullParameter(Function<String, String> f) {
                 // BUG: Diagnostic contains: passing @Nullable parameter
                 f.apply(null);
               }
@@ -560,27 +560,27 @@ public class NullAwayGuavaParametricNullnessTests {
                 // BUG: Diagnostic contains: dereferenced expression 'f.apply("a")' is @Nullable
                 return f.apply("a").intValue();
               }
-              static boolean predicatePassesNullToNullableArgument(Predicate<@Nullable String> p) {
+              static boolean predicatePassesNullToNullableParameter(Predicate<@Nullable String> p) {
                 return p.apply(null);
               }
-              static boolean predicatePassesNullToNonNullArgument(Predicate<String> p) {
+              static boolean predicatePassesNullToNonNullParameter(Predicate<String> p) {
                 // BUG: Diagnostic contains: passing @Nullable parameter
                 return p.apply(null);
               }
-              static void asyncFunctionPassesNullToNullableArgument(
+              static void asyncFunctionPassesNullToNullableParameter(
                   AsyncFunction<@Nullable String, String> f) throws Exception {
                 f.apply(null);
               }
-              static void asyncFunctionPassesNullToNonNullArgument(AsyncFunction<String, String> f)
+              static void asyncFunctionPassesNullToNonNullParameter(AsyncFunction<String, String> f)
                   throws Exception {
                 // BUG: Diagnostic contains: passing @Nullable parameter
                 f.apply(null);
               }
-              static void entryTransformerPassesNullToNullableArguments(
+              static void entryTransformerPassesNullToNullableParameters(
                   Maps.EntryTransformer<@Nullable String, @Nullable String, String> t) {
                 t.transformEntry(null, null);
               }
-              static void entryTransformerPassesNullToNonNullArgument(
+              static void entryTransformerPassesNullToNonNullParameter(
                   Maps.EntryTransformer<String, String, String> t) {
                 // BUG: Diagnostic contains: passing @Nullable parameter
                 t.transformEntry(null, "b");
