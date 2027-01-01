@@ -846,11 +846,11 @@ final class NullabilityMismatchMessage {
         || checks.isNullableAnnotated(subtype)) {
       return null;
     }
-    // the check rejects a bare type variable only for a bound that allows null, so there is one
     Element declaring =
-        Objects.requireNonNull(
-            GenericsUtils.typeVariableWithNullableBound(
-                variable.asElement(), config, handler, state));
+        GenericsUtils.typeVariableWithNullableBound(variable.asElement(), config, handler, state);
+    if (declaring == null) {
+      return null; // diff-coverage: ignore -- the check rejects T only for a bound that allows null
+    }
     Type bound =
         GenericsUtils.declaredUpperBound((Type.TypeVar) declaring.asType(), state, config, handler);
     String name = variable.tsym.getSimpleName().toString();

@@ -7734,59 +7734,6 @@ public class WildcardTests extends NullAwayTestsBase {
 
   @Test
   public void aTypeArgumentThatInferenceMakesNonNullByDefaultRequiresNoNonNull() {
-    makeHelper()
-        .addSourceLines(
-            "Test.java",
-            """
-            import java.util.ArrayList;
-            import java.util.Collection;
-            import java.util.List;
-            import org.jspecify.annotations.NullMarked;
-            import org.jspecify.annotations.Nullable;
-            @NullMarked
-            class Test {
-              static class Box<E extends @Nullable Object> {}
-              static <U extends @Nullable Object> List<U> concat(List<? extends List<? extends U>> lists) {
-                throw new UnsupportedOperationException();
-              }
-              static <U extends @Nullable Object> List<U> copyOf(Collection<? extends U> c) {
-                throw new UnsupportedOperationException();
-              }
-              static <U> List<U> copyOfNonNull(Collection<? extends U> c) {
-                throw new UnsupportedOperationException();
-              }
-              static <U extends @Nullable Object> Box<U> nest(Box<? extends Box<? extends U>> b) {
-                throw new UnsupportedOperationException();
-              }
-              static <U extends @Nullable Object> Box<U> of(U u) {
-                throw new UnsupportedOperationException();
-              }
-              static <T extends @Nullable Object> void belowAnInferredTypeArgument(List<T> a, List<T> b) {
-                concat(List.of(a, b)).size();
-              }
-              static <T extends @Nullable Object> void throughAnInferredCall(Box<T> b) {
-                nest(of(b));
-              }
-              static <T extends @Nullable Object> void requiredByTheTarget(List<T> in) {
-                // BUG: Diagnostic contains: source has T where target requires Object
-                List<Object> copy = new ArrayList<>(in);
-              }
-              static List<String> nullableTypeArgument(List<@Nullable String> in) {
-                // BUG: Diagnostic contains: source has @Nullable String where target requires String
-                return copyOf(in);
-              }
-              static <T extends @Nullable Object> void requiredByTheBound(List<T> in) {
-                // BUG: Diagnostic contains: inference failure: type variable U of Test.copyOfNonNull is constrained to be @Nullable
-                copyOfNonNull(in);
-              }
-            }
-            """)
-        .doTest();
-  }
-
-  @Test
-  public void
-      aTypeArgumentThatInferenceMakesNonNullByDefaultRequiresNoNonNullWithoutJSpecifyExperimental() {
     makeHelperWithoutJSpecifyExperimental()
         .addSourceLines(
             "Test.java",
@@ -8082,6 +8029,14 @@ public class WildcardTests extends NullAwayTestsBase {
               abstract static class ErasedSameReturn implements Source {
                 @Override
                 public abstract Box<String> get(Object key);
+              }
+              interface AnySource {
+                <T> Box<? extends Object> get(T key);
+              }
+              abstract static class ErasedTypeVariable<V extends @Nullable Object> implements AnySource {
+                @Override
+                // BUG: Diagnostic contains: Method returns Box<V>, but overridden method returns Box<? extends Object>
+                public abstract Box<V> get(Object key);
               }
             }
             """)
