@@ -533,6 +533,10 @@ public final class OracleRunner {
       ImmutableSet<String> known =
           ImmutableSet.<String>builder().addAll(relationNames).add("none").build();
       ImmutableList<String> relations = names(args, "--relations", relationNames, known);
+      if (relations.contains("none") && relations.size() > 1) {
+        throw new IllegalArgumentException(
+            "--relations takes 'none' only alone, got '" + args.get("--relations") + "'");
+      }
       return new Arguments(
           names(args, "--configs", CONFIGS.keySet(), CONFIGS.keySet()),
           RELATIONS.stream()

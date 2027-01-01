@@ -389,6 +389,7 @@ public class OracleRunnerRunTest {
     messages.add(rejection("--configs", "legacy,legacy"));
     messages.add(rejection("--configs", "legacy,modern"));
     messages.add(rejection("--relations", "casts"));
+    messages.add(rejection("--relations", "none,cast"));
     messages.add(rejection("--mutators", "annotation,syntax"));
     messages.add(rejection("--seeds", "tests,tests"));
     assertThat(messages.stream().map(m -> m.replaceAll("; known: .*", "")))
@@ -398,6 +399,7 @@ public class OracleRunnerRunTest {
             "--configs names 'legacy' twice",
             "--configs does not take 'modern'",
             "--relations does not take 'casts'",
+            "--relations takes 'none' only alone, got 'none,cast'",
             "--mutators does not take 'syntax'",
             "--seeds names 'tests' twice")
         .inOrder();
