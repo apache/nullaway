@@ -85,13 +85,13 @@ public class OracleRunnerReportTest {
 
   @Before
   public void closeTheRelease() {
-    BlockingChecker.release = new CountDownLatch(1);
-    BlockingChecker.blocked = new CountDownLatch(1);
+    BlockingChecker.release.set(new CountDownLatch(1));
+    BlockingChecker.blocked.set(new CountDownLatch(1));
   }
 
   @After
   public void releaseBlockedRuns() {
-    BlockingChecker.release.countDown();
+    BlockingChecker.release.get().countDown();
   }
 
   /** Throws from {@link Relation#variants}, standing in for a defect of a relation. */
@@ -164,7 +164,7 @@ public class OracleRunnerReportTest {
     AtomicInteger remaining = new AtomicInteger(count);
     return compilation -> {
       if (remaining.getAndDecrement() > 0) {
-        BlockingChecker.blocked.await();
+        BlockingChecker.blocked.get().await();
         throw new TimeoutException();
       }
       compilation.get();
@@ -215,7 +215,7 @@ public class OracleRunnerReportTest {
 
   @Test
   public void aTimeoutAfterACheckedSeedFailsTheRun() throws Exception {
-    BlockingChecker.release.countDown();
+    BlockingChecker.release.get().countDown();
     AtomicInteger finishing = new AtomicInteger(1);
     OracleRunner runner =
         new OracleRunner(

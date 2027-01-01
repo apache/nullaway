@@ -201,7 +201,8 @@ public class OracleRunnerRunTest {
   @Test
   public void aRunThatTimesOutWritesItsReportAndFails() throws Exception {
     writeTests(WITH_METHOD);
-    BlockingChecker.release = new CountDownLatch(1);
+    BlockingChecker.release.set(new CountDownLatch(1));
+    BlockingChecker.blocked.set(new CountDownLatch(1));
     try {
       boolean passed =
           OracleRunner.run(
@@ -212,7 +213,7 @@ public class OracleRunnerRunTest {
               Clock.systemUTC());
       assertThat(passed).isFalse();
     } finally {
-      BlockingChecker.release.countDown();
+      BlockingChecker.release.get().countDown();
     }
     assertThat(read("summary.md")).contains(" took longer than 0 s on SomeTest.java#withMethod;");
     assertThat(read("report.md"))
