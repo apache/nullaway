@@ -261,6 +261,10 @@ final class NestedTypeVarSubstitutionRepairVisitor
   }
 
   private Type repairType(Type genericMethodType, Type actualArgType, Type callSiteType) {
+    // javac infers List<T> for a target of ? extends List<T> or ? super List<T>
+    if (actualArgType instanceof Type.WildcardType wildcard) {
+      actualArgType = wildcard.type;
+    }
     return genericMethodType.accept(this, new RepairContext(actualArgType, callSiteType));
   }
 
@@ -290,7 +294,7 @@ final class NestedTypeVarSubstitutionRepairVisitor
   public Type visitClassType(Type.ClassType genericClassType, RepairContext context) {
     if (!(context.actualArgType() instanceof Type.ClassType)
         || !(context.callSiteType() instanceof Type.ClassType callSiteClassType)) {
-      return context.callSiteType();
+      return keepInferredType(genericClassType, context.callSiteType());
     }
     // the actual type can be a subtype of the javac-inferred call-site type, so convert to the
     // supertype
@@ -302,14 +306,14 @@ final class NestedTypeVarSubstitutionRepairVisitor
                 (Symbol.ClassSymbol) callSiteClassType.tsym,
                 config);
     if (actualClassType == null) {
-      return context.callSiteType();
+      return keepInferredType(genericClassType, context.callSiteType());
     }
     List<Type> genericTypeArgs = genericClassType.getTypeArguments();
     List<Type> actualTypeArgs = actualClassType.getTypeArguments();
     List<Type> callSiteTypeArgs = callSiteClassType.getTypeArguments();
     if (genericTypeArgs.size() != actualTypeArgs.size()
         || genericTypeArgs.size() != callSiteTypeArgs.size()) {
-      return context.callSiteType();
+      return keepInferredType(genericClassType, context.callSiteType());
     }
     boolean changed = false;
     ListBuffer<Type> updatedTypeArgs = new ListBuffer<>();
@@ -352,7 +356,7 @@ final class NestedTypeVarSubstitutionRepairVisitor
   public Type visitArrayType(Type.ArrayType genericArrayType, RepairContext context) {
     if (!(context.actualArgType() instanceof Type.ArrayType actualArrayType)
         || !(context.callSiteType() instanceof Type.ArrayType callSiteArrayType)) {
-      return context.callSiteType();
+      return keepInferredType(genericArrayType, context.callSiteType());
     }
     Type callSiteElemType = callSiteArrayType.getComponentType();
     Type repairedElemType =
@@ -372,11 +376,20 @@ final class NestedTypeVarSubstitutionRepairVisitor
    */
   @Override
   public Type visitWildcardType(Type.WildcardType genericWildcard, RepairContext context) {
+    return keepInferredType(genericWildcard, context.callSiteType());
+  }
+
+  /**
+   * Returns {@code callSiteType} without a repair, and records whether it can lack nested
+   * annotations for a type variable of the method that {@code genericType} mentions.
+   */
+  private Type keepInferredType(Type genericType, Type callSiteType) {
+    Type inferredType =
+        callSiteType instanceof Type.WildcardType wildcard ? wildcard.type : callSiteType;
     lacksNestedAnnotations |=
-        genericWildcard.containsAny(methodSymbol.type.getTypeArguments())
-            && context.callSiteType() instanceof Type.WildcardType callSiteWildcard
-            && hasNestedTypes(callSiteWildcard.type);
-    return context.callSiteType();
+        genericType.containsAny(methodSymbol.type.getTypeArguments())
+            && hasNestedTypes(inferredType);
+    return callSiteType;
   }
 
   @Override
@@ -426,10 +439,6 @@ final class NestedTypeVarSubstitutionRepairVisitor
    * callSiteType} is {@code Foo @Nullable []}, we return {@code @Nullable Foo @Nullable []}.
    */
   private Type repairNestedTypeVarSubstitutionFromActual(Type actualArgType, Type callSiteType) {
-    // javac infers List<T> for a target of ? extends List<T> or ? super List<T>
-    if (actualArgType instanceof Type.WildcardType wildcard) {
-      actualArgType = wildcard.type;
-    }
     // only handle cases where base types are identical for now; javac also reports a capture as the
     // same type as its bound
     if (callSiteType instanceof Type.CapturedType

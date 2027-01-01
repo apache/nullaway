@@ -4477,6 +4477,94 @@ public class WildcardTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @Test
+  public void aTypeVariableNestedBelowAWildcardOfTheTargetTakesTheAnnotationsOfTheTarget() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.Collection;
+            import java.util.List;
+            import java.util.function.Function;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<E> {
+                class Inner {}
+              }
+              static <V> List<List<V>> lists() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<V[]> arrays() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<Box<V>> boxes() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<Box<V>.Inner> innerClasses() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<List<List<V>>> listsOfLists() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<List<V[]>> listsOfArrays() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<List<V>[]> arraysOfLists() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<List<V>> wrap(V v) {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<V[]> wrapInArray(V v) {
+                throw new UnsupportedOperationException();
+              }
+              void extendsList(Supplier<List<? extends List<List<@Nullable T>>>> s) {}
+              void superList(Supplier<List<? super List<List<@Nullable T>>>> s) {}
+              void extendsArray(Supplier<List<? extends List<@Nullable T>[]>> s) {}
+              void extendsBox(Supplier<List<? extends Box<List<@Nullable T>>>> s) {}
+              void extendsInner(Supplier<List<? extends Box<List<@Nullable T>>.Inner>> s) {}
+              void extendsListOfLists(Supplier<List<? extends List<List<List<@Nullable T>>>>> s) {}
+              void nestedWildcards(Supplier<List<? extends List<? extends List<List<@Nullable T>>>>> s) {}
+              void extendsListOfArrays(Supplier<List<? extends List<List<@Nullable T>[]>>> s) {}
+              void extendsArrayOfLists(Supplier<List<? extends List<List<@Nullable T>>[]>> s) {}
+              void extendsSupertype(Supplier<List<? extends Collection<List<@Nullable T>>>> s) {}
+              void superSubtype(Supplier<List<? super ArrayList<List<@Nullable T>>>> s) {}
+              void extendsObject(Supplier<List<? extends Object>> s) {}
+              void wrapping(Function<List<@Nullable T>, List<? extends List<List<@Nullable T>>>> f) {}
+              void dropping(Function<List<@Nullable T>, List<? extends List<List<T>>>> f) {}
+              void droppingInSuper(Function<List<@Nullable T>, List<? super List<List<T>>>> f) {}
+              void droppingInArray(Function<List<@Nullable T>, List<? extends List<T>[]>> f) {}
+              void references() {
+                extendsList(Test::lists);
+                superList(Test::lists);
+                extendsArray(Test::arrays);
+                extendsBox(Test::boxes);
+                extendsInner(Test::innerClasses);
+                extendsListOfLists(Test::listsOfLists);
+                nestedWildcards(Test::lists);
+                nestedWildcards(Test::listsOfLists);
+                extendsListOfArrays(Test::listsOfArrays);
+                extendsArrayOfLists(Test::arraysOfLists);
+                extendsSupertype(Test::lists);
+                superSubtype(Test::lists);
+                extendsObject(Test::arrays);
+                wrapping(Test::wrap);
+                // BUG: Diagnostic contains: referenced method returns List<List<List<@Nullable T>>>, but functional interface method returns List<? extends List<List<T>>>
+                dropping(Test::wrap);
+                // BUG: Diagnostic contains: referenced method returns List<List<List<@Nullable T>>>, but functional interface method returns List<? super List<List<T>>>
+                droppingInSuper(Test::wrap);
+                // BUG: Diagnostic contains: referenced method returns List<List<@Nullable T> []>, but functional interface method returns List<? extends List<T> []>
+                droppingInArray(Test::wrapInArray);
+              }
+            }
+            """)
+        .doTest();
+  }
+
   /**
    * The reports on {@code identity} show that the setup reports a mismatch where javac infers the
    * class of the argument.
@@ -4533,6 +4621,8 @@ public class WildcardTests extends NullAwayTestsBase {
                   BiFunction<ArrayList<@Nullable T>, LinkedList<@Nullable T>, List<@Nullable T>> f) {}
               void leastUpperBoundOfArguments(
                   BiConsumer<ArrayList<@Nullable T>, LinkedList<@Nullable T>> f) {}
+              void leastUpperBoundWithoutATypeVariable(
+                  BiFunction<ArrayList<@Nullable String>, LinkedList<String>, List<? extends @Nullable String>> f) {}
               void supertype(BiFunction<ArrayList<@Nullable T>, List<@Nullable T>, List<@Nullable T>> f) {}
               void arrays(
                   BiFunction<ArrayList<@Nullable T>[], List<@Nullable T>[], List<@Nullable T>[]> f) {}
@@ -4552,6 +4642,7 @@ public class WildcardTests extends NullAwayTestsBase {
               void references() {
                 leastUpperBound(Test::second);
                 leastUpperBoundOfArguments(Test::second);
+                leastUpperBoundWithoutATypeVariable(Test::second);
                 supertype(Test::second);
                 arrays(Test::second);
                 capture(Test::head);
