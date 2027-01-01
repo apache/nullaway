@@ -17,28 +17,41 @@
 
 package com.uber.nullaway.oracles;
 
+import com.google.common.base.Ticker;
 import com.google.errorprone.BugPattern;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
 import com.sun.source.tree.ClassTree;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Sleeps for 4.5 s on an interface named {@code A3}, which a {@link BoundGraphGenerator} program
- * declares from depth 3, standing in for a NullAway run whose time grows with the depth. The sleep
- * is over twice {@link GrowthOracle#SLOW_RUN}, so the oracle does not repeat the run.
+ * Stands in for a NullAway run whose time grows with the depth of a {@link BoundGraphGenerator}
+ * program. By {@link #TICKER}, which advances only here, a run takes 0.1 s, and 4.5 s more on a
+ * program that declares an interface {@code A3}, as one does from depth 3. That is over twice
+ * {@link GrowthOracle#SLOW_RUN}, so the oracle does not repeat the run.
  */
-@BugPattern(summary = "Sleeps on A3", severity = BugPattern.SeverityLevel.WARNING)
+@BugPattern(summary = "Is slow on A3", severity = BugPattern.SeverityLevel.WARNING)
 public class SlowFromDepthThreeChecker extends BugChecker implements BugChecker.ClassTreeMatcher {
+
+  private static final AtomicLong NANOS = new AtomicLong();
+
+  /** The time by which the runs of this checker are slow; it does not depend on the machine. */
+  static final Ticker TICKER =
+      new Ticker() {
+        @Override
+        public long read() {
+          return NANOS.get();
+        }
+      };
 
   @Override
   public Description matchClass(ClassTree tree, VisitorState state) {
-    if (tree.getSimpleName().contentEquals("A3")) {
-      try {
-        Thread.sleep(4500);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-      }
+    if (tree.getSimpleName().contentEquals("Test")) {
+      NANOS.addAndGet(Duration.ofMillis(100).toNanos());
+    } else if (tree.getSimpleName().contentEquals("A3")) {
+      NANOS.addAndGet(Duration.ofMillis(4500).toNanos());
     }
     return Description.NO_MATCH;
   }

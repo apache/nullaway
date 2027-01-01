@@ -75,7 +75,8 @@ public class OracleRunnerGrowthTest {
   }
 
   /**
-   * Runs the oracles with {@code checker} in place of NullAway.
+   * Runs the oracles with {@code checker} in place of NullAway. Only {@link
+   * SlowFromDepthThreeChecker} takes time, however long a compilation takes on this machine.
    *
    * @param sources the value of {@code --seeds}
    * @param filter the value of {@code --filter}
@@ -109,7 +110,8 @@ public class OracleRunnerGrowthTest {
       "--max-minutes",
       "1"
     };
-    return OracleRunner.run(argv, module(), new Compiler(checker), runTimeout, clock);
+    return OracleRunner.run(
+        argv, module(), new Compiler(checker), runTimeout, clock, SlowFromDepthThreeChecker.TICKER);
   }
 
   @Test
@@ -128,7 +130,7 @@ public class OracleRunnerGrowthTest {
     assertThat(read("summary.md"))
         .containsMatch(
             "### New growth findings\n\n- `back-edge none assignment` under `jspecify-experimental`:"
-                + " depth 3 took ");
+                + " depth 3 took 4\\.60 s");
     assertThat(read("growth-1/src/com/uber/gen/Test.java")).isEqualTo(FAMILY.source(3).text());
     String line = read("new-findings.tsv");
     assertThat(line).isEqualTo("growth\tback-edge\tnone\tassignment\tTODO\n");
@@ -297,7 +299,8 @@ public class OracleRunnerGrowthTest {
                 throw new IllegalStateException("thrown by the harness");
               }
               compilation.get();
-            });
+            },
+            SlowFromDepthThreeChecker.TICKER);
     ImmutableList<BoundGraphGenerator.Family> families =
         BoundGraphGenerator.families().subList(0, 2);
     runner.checkGrowth(families, List.of("jspecify-nullmarked"), Instant.MAX, Clock.systemUTC());

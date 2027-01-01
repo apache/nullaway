@@ -20,6 +20,7 @@ package com.uber.nullaway.oracles;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.base.Throwables;
+import com.google.common.base.Ticker;
 import com.google.common.collect.HashMultiset;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -285,6 +286,9 @@ public final class OracleRunner {
 
   private final Wait wait;
 
+  /** The source of the time a NullAway run takes. */
+  private final Ticker ticker;
+
   /** Which compilation took longer than the timeout and ended the run, or null. */
   private @Nullable String timedOut;
 
@@ -407,12 +411,12 @@ public final class OracleRunner {
    * #MUTATORS}.
    */
   OracleRunner(KnownFindings known, Compiler compiler, Duration runTimeout, List<String> mutators) {
-    this(
-        known,
-        compiler,
-        runTimeout,
-        mutators,
-        compilation -> compilation.get(runTimeout.toMillis(), TimeUnit.MILLISECONDS));
+    this(known, compiler, runTimeout, mutators, atMost(runTimeout));
+  }
+
+  /** Returns a wait that lets a compilation take up to {@code timeout}. */
+  private static Wait atMost(Duration timeout) {
+    return compilation -> compilation.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
   }
 
   /**
@@ -426,6 +430,22 @@ public final class OracleRunner {
       Duration runTimeout,
       List<String> mutators,
       Wait wait) {
+    this(known, compiler, runTimeout, mutators, wait, Ticker.systemTicker());
+  }
+
+  /**
+   * Creates a runner that waits for each compilation with {@code wait} and takes the time of a
+   * NullAway run from {@code ticker}.
+   *
+   * @param runTimeout the time {@code wait} allows, for the messages about a timeout
+   */
+  OracleRunner(
+      KnownFindings known,
+      Compiler compiler,
+      Duration runTimeout,
+      List<String> mutators,
+      Wait wait,
+      Ticker ticker) {
     for (String mutator : mutators) {
       if (!MUTATORS.contains(mutator)) {
         throw new IllegalArgumentException("Unknown mutator '" + mutator + "'; known: " + MUTATORS);
@@ -436,6 +456,7 @@ public final class OracleRunner {
     this.runTimeout = runTimeout;
     this.mutators = ImmutableList.copyOf(mutators);
     this.wait = wait;
+    this.ticker = ticker;
     this.runs =
         Executors.newSingleThreadExecutor(r -> {
           Thread thread = new Thread(r, "nullaway-oracles-run");
@@ -455,6 +476,13 @@ public final class OracleRunner {
     }
   }
 
+  /** Like the overload with a {@link Ticker}, with the time of each NullAway run as it is. */
+  static boolean run(
+      String[] argv, Path module, Compiler compiler, Duration runTimeout, Clock clock)
+      throws IOException {
+    return run(argv, module, compiler, runTimeout, clock, Ticker.systemTicker());
+  }
+
   /**
    * Runs the oracles and writes the report.
    *
@@ -462,17 +490,28 @@ public final class OracleRunner {
    * @param module the directory the class comment calls the working directory
    * @param runTimeout the longest one NullAway run may take
    * @param clock the clock the time budget is measured with
+   * @param ticker the source of the time a NullAway run takes, which the growth oracle judges
    * @return whether the run passed
    * @throws IllegalArgumentException if an argument is invalid, or if the arguments select neither
    *     a seed nor a family
    */
   static boolean run(
-      String[] argv, Path module, Compiler compiler, Duration runTimeout, Clock clock)
+      String[] argv,
+      Path module,
+      Compiler compiler,
+      Duration runTimeout,
+      Clock clock,
+      Ticker ticker)
       throws IOException {
     Arguments args = Arguments.parse(argv);
     OracleRunner runner =
         new OracleRunner(
-            KnownFindings.read(module.resolve(KNOWN)), compiler, runTimeout, args.mutators());
+            KnownFindings.read(module.resolve(KNOWN)),
+            compiler,
+            runTimeout,
+            args.mutators(),
+            atMost(runTimeout),
+            ticker);
     Selection selection = select(args, module);
     runner.growthAlone = selection.seeds().isEmpty();
     System.out.println(
@@ -1041,11 +1080,14 @@ public final class OracleRunner {
    * The outcome of one NullAway run and its wall-clock time.
    *
    * @param outcome how the run ended
-   * @param elapsed the time from submitting the run to its outcome
+   * @param elapsed the time from submitting the run to its outcome, by {@link #ticker}
    */
   private record TimedOutcome(Outcome outcome, Duration elapsed) {}
 
-  /** Like {@link #run}, and also returns the time the run took. */
+  /**
+   * Like {@link #run(String, String, String, List, ImmutableList, Path, ImmutableList)}, and also
+   * returns the time the run took.
+   */
   private TimedOutcome timedRun(
       String kind,
       String origin,
@@ -1054,14 +1096,14 @@ public final class OracleRunner {
       ImmutableList<Source> sources,
       @Nullable Path classes,
       ImmutableList<Source> reproduction) {
-    long started = System.nanoTime();
+    long started = ticker.read();
     Future<Outcome> run = runs.submit(() -> compiler.runNullAway(sources, options, classes));
     Outcome outcome;
     try {
       wait.await(run);
       outcome = run.get();
     } catch (TimeoutException e) {
-      millis.merge(kind, (System.nanoTime() - started) / 1_000_000, Long::sum);
+      millis.merge(kind, (ticker.read() - started) / 1_000_000, Long::sum);
       count(kind + ": TIMEOUT");
       String trace = timeoutTrace();
       String slow = "a NullAway run";
@@ -1082,7 +1124,7 @@ public final class OracleRunner {
       Thread.currentThread().interrupt();
       throw new IllegalStateException(e);
     }
-    long nanos = System.nanoTime() - started;
+    long nanos = ticker.read() - started;
     millis.merge(kind, nanos / 1_000_000, Long::sum);
     count(kind + ": " + outcome.status());
     if (outcome.status() == Status.CRASH) {
