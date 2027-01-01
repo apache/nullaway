@@ -71,11 +71,10 @@ public abstract class NullAwayTestsBase {
   }
 
   /**
-   * Creates a new {@link ReversingCompilationTestHelper} with a list of javac arguments. As of
-   * Error Prone 2.5.1, {@link com.google.errorprone.CompilationTestHelper#setArgs(List)} can only
-   * be invoked once per object, and {@link ReversingCompilationTestHelper} replays every call into
-   * one. So, this method must be used to create a test helper when a different set of javac
-   * arguments is required than those used for {@link #defaultCompilationHelper}.
+   * Creates a new {@link ReversingCompilationTestHelper} with a list of javac arguments. {@link
+   * ReversingCompilationTestHelper#setArgs(List)} can only be invoked once per object. So, this
+   * method must be used to create a test helper when a different set of javac arguments is required
+   * than those used for {@link #defaultCompilationHelper}.
    *
    * <p>The helper runs {@link JSpecifyUnrecognizedAnnotationLocation} alongside NullAway, so a test
    * whose source annotates a location JSpecify does not recognize fails. A source that does so on

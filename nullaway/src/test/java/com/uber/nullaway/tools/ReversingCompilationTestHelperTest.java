@@ -24,6 +24,8 @@ import static org.junit.Assert.assertThrows;
 
 import com.google.errorprone.scanner.ScannerSupplier;
 import com.uber.nullaway.NullAway;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 import org.junit.After;
@@ -116,6 +118,31 @@ public class ReversingCompilationTestHelperTest {
             () -> helper.doTest(() -> checkState(runs.incrementAndGet() == 1, "second run")));
     assertThat(error).hasMessageThat().contains("fails with them reversed");
     assertThat(error).hasCauseThat().hasMessageThat().isEqualTo("second run");
+  }
+
+  @Test
+  public void aListChangedAfterSetArgsDoesNotChangeTheArguments() {
+    List<String> args = new ArrayList<>(List.of("-XepOpt:NullAway:AnnotatedPackages=test"));
+    ReversingCompilationTestHelper helper =
+        ReversingCompilationTestHelper.newInstance(NullAway.class, getClass()).setArgs(args);
+    args.clear();
+    helper
+        .addSourceLines(
+            "A.java",
+            """
+            package test;
+            class A {
+              // BUG: Diagnostic contains: assigning @Nullable expression
+              Object o = null;
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aSecondSetArgsIsRefused() {
+    ReversingCompilationTestHelper helper = newHelper();
+    assertThrows(IllegalStateException.class, () -> helper.setArgs("-Xlint"));
   }
 
   @Test

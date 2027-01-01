@@ -20,6 +20,7 @@ package com.uber.nullaway.tools;
 import static com.google.common.base.Preconditions.checkState;
 import static java.util.Arrays.asList;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
 import com.google.errorprone.CompilationTestHelper;
@@ -65,6 +66,8 @@ public final class ReversingCompilationTestHelper {
   /** Calls other than {@code addSourceLines}, in the order the test made them. */
   private final List<UnaryOperator<CompilationTestHelper>> settings = new ArrayList<>();
 
+  private boolean argsSet;
+
   private boolean run;
 
   private ReversingCompilationTestHelper(Supplier<CompilationTestHelper> factory) {
@@ -93,7 +96,10 @@ public final class ReversingCompilationTestHelper {
 
   /** See {@link CompilationTestHelper#setArgs(List)}. */
   public ReversingCompilationTestHelper setArgs(List<String> args) {
-    settings.add(helper -> helper.setArgs(args));
+    checkState(!argsSet, "setArgs should only be called once");
+    argsSet = true;
+    ImmutableList<String> copy = ImmutableList.copyOf(args);
+    settings.add(helper -> helper.setArgs(copy));
     return this;
   }
 
