@@ -3492,21 +3492,23 @@ public final class GenericsChecks {
             .isSymbolUnannotated(overriddenMethod, config, handler)) {
       return;
     }
-    // JLS 8.4.4 compares the signatures of methods with the same type parameters only; where the
-    // nullness of a bound differs, the bound mismatch is the error to report
-    if (checkMethodTypeVariableUpperBoundNullnessForOverriding(
-        tree, overridingMethod, overriddenMethod, overriddenMethodType, state)) {
-      ComparisonContext context =
-          new ComparisonContext(
-              ImmutableSet.of(),
-              () ->
-                  writtenTypes.areSupertypeClausesWritten(
-                      overridingMethod.owner.type, overriddenMethod.owner.type, state));
-      checkTypeParameterNullnessForOverridingMethodReturnType(
-          tree, overriddenMethodType, state, context);
-      checkTypeParameterNullnessForOverridingMethodParameterType(
-          tree, overriddenMethodType, state, context);
-    }
+    boolean boundsAgree =
+        checkMethodTypeVariableUpperBoundNullnessForOverriding(
+            tree, overridingMethod, overriddenMethod, overriddenMethodType, state);
+    // JLS 8.4.2 gives two methods the same signature only if they have the same type parameters.
+    // Where the nullness of a bound differs, that mismatch is reported, and the types that mention
+    // the type variable are compared by their annotations rather than by the bound.
+    ComparisonContext context =
+        new ComparisonContext(
+            ImmutableSet.of(),
+            () ->
+                boundsAgree
+                    && writtenTypes.areSupertypeClausesWritten(
+                        overridingMethod.owner.type, overriddenMethod.owner.type, state));
+    checkTypeParameterNullnessForOverridingMethodReturnType(
+        tree, overriddenMethodType, state, context);
+    checkTypeParameterNullnessForOverridingMethodParameterType(
+        tree, overriddenMethodType, state, context);
   }
 
   /**
@@ -3627,8 +3629,8 @@ public final class GenericsChecks {
     }
     com.sun.tools.javac.util.List<Type> overriddenTypeVars = forAll.tvars;
     List<Symbol.TypeVariableSymbol> overridingTypeParams = overridingMethod.getTypeParameters();
-    // If counts differ, javac would not treat this as a valid override; leave that to the
-    // compiler.
+    // The counts differ where the overriding method has the erasure of the overridden signature
+    // (JLS 8.4.2); it has no bounds to compare.
     if (overridingTypeParams.size() != overriddenTypeVars.size()) {
       return true;
     }

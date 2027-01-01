@@ -7317,4 +7317,87 @@ public class WildcardTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void anOverrideIsComparedByAnnotationWhereTheBoundOfItsTypeVariableDiffers() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              interface Source {
+                <T extends @Nullable Object> Box<String> returned(Box<T> b);
+                <T extends @Nullable Object> void parameter(Box<T> b, Box<String> s);
+                <T extends @Nullable Object> Box<? extends @NonNull T> mentionsTheVariable();
+                <T extends @Nullable Object> Box<T> annotatesTheVariable();
+              }
+              abstract static class SameBound implements Source {
+                @Override
+                // BUG: Diagnostic contains: Method returns Box<@Nullable String>, but overridden method returns Box<String>
+                public abstract <U extends @Nullable Object> Box<@Nullable String> returned(Box<U> b);
+              }
+              abstract static class OtherBound implements Source {
+                @Override
+                // BUG: Diagnostic contains: Method type variable U has a non-null upper bound
+                public abstract <U>
+                    Box<@Nullable String>
+                    // BUG: Diagnostic contains: Method returns Box<@Nullable String>, but overridden method returns Box<String>
+                    returned(Box<U> b);
+                @Override
+                // BUG: Diagnostic contains: Method type variable U has a non-null upper bound
+                public abstract <U>
+                    void
+                    parameter(
+                        Box<U> b,
+                        // BUG: Diagnostic contains: Parameter has type Box<@Nullable String>, but overridden method has parameter type Box<String>
+                        Box<@Nullable String> s);
+                @Override
+                // BUG: Diagnostic contains: Method type variable U has a non-null upper bound
+                public abstract <U>
+                    Box<U>
+                    mentionsTheVariable();
+                @Override
+                // BUG: Diagnostic contains: Method type variable U has a non-null upper bound
+                public abstract <U>
+                    Box<@Nullable U>
+                    // BUG: Diagnostic contains: Method returns Box<@Nullable U>, but overridden method returns Box<T>
+                    annotatesTheVariable();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void anOverrideWithTheErasedSignatureOfAGenericMethodIsCompared() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              interface Source {
+                <T> Box<String> get(T key);
+              }
+              abstract static class Erased implements Source {
+                @Override
+                // BUG: Diagnostic contains: Method returns Box<@Nullable String>, but overridden method returns Box<String>
+                public abstract Box<@Nullable String> get(Object key);
+              }
+              abstract static class ErasedSameReturn implements Source {
+                @Override
+                public abstract Box<String> get(Object key);
+              }
+            }
+            """)
+        .doTest();
+  }
 }
