@@ -24,6 +24,7 @@ import static com.google.errorprone.matchers.Description.NO_MATCH;
 
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.BugPattern;
+import com.google.errorprone.CompilationTestHelper;
 import com.google.errorprone.ErrorProneFlags;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
@@ -38,7 +39,6 @@ import com.sun.tools.javac.util.Name;
 import com.uber.nullaway.Config;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.librarymodel.NestedTypePathUpdater;
-import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -57,7 +57,7 @@ public class TypeSubstitutionUtilsTests {
 
   @Test
   public void replaceUnboundedWildcardUpperBoundDoesNotMutateFormalTypeVariable() {
-    ReversingCompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
+    CompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """
@@ -70,7 +70,7 @@ public class TypeSubstitutionUtilsTests {
 
   @Test
   public void replaceCapturedTypeWildcardReturnsDetachedCapture() {
-    ReversingCompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
+    CompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """
@@ -83,7 +83,7 @@ public class TypeSubstitutionUtilsTests {
 
   @Test
   public void annotateCapturedWildcardPreservesBoundsAndDoesNotMutateOriginalTypes() {
-    ReversingCompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
+    CompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """
@@ -96,7 +96,7 @@ public class TypeSubstitutionUtilsTests {
 
   @Test
   public void cloneTypeWithMetadataReturnsDetachedMutableTypes() {
-    ReversingCompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
+    CompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """
@@ -110,7 +110,7 @@ public class TypeSubstitutionUtilsTests {
 
   @Test
   public void restoreWildcardAnnotationsFromImplicitUpperBound() {
-    ReversingCompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
+    CompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """
@@ -123,7 +123,7 @@ public class TypeSubstitutionUtilsTests {
 
   @Test
   public void restoreWildcardAnnotationsWithoutFormalLeavesWildcardUnchanged() {
-    ReversingCompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
+    CompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """
@@ -136,7 +136,7 @@ public class TypeSubstitutionUtilsTests {
 
   @Test
   public void restoreClassArgumentsUsesAnnotatedSupertypeOnlyWhenAvailable() {
-    ReversingCompilationTestHelper.newInstance(ClassTypeRestorationChecker.class, getClass())
+    CompilationTestHelper.newInstance(ClassTypeRestorationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """

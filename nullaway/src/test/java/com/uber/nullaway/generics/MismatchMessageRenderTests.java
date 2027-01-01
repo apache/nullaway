@@ -20,8 +20,8 @@ package com.uber.nullaway.generics;
 import static com.google.common.truth.Truth.assertWithMessage;
 
 import com.google.common.base.Verify;
+import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.NullAway;
-import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
@@ -88,7 +88,7 @@ public class MismatchMessageRenderTests {
             + " https://github.com/uber/NullAway/issues.";
     NullabilityMismatchMessage.buildListener = failure;
     try {
-      ReversingCompilationTestHelper.newInstance(NullAway.class, getClass())
+      CompilationTestHelper.newInstance(NullAway.class, getClass())
           .setArgs(
               JSpecifyJavacConfig.withJSpecifyModeArgs(
                   List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
@@ -154,7 +154,7 @@ public class MismatchMessageRenderTests {
     List<String> labels = new ArrayList<>();
     NullabilityMismatchMessage.markedTypeListener = labels::add;
     try {
-      ReversingCompilationTestHelper.newInstance(NullAway.class, getClass())
+      CompilationTestHelper.newInstance(NullAway.class, getClass())
           .setArgs(
               JSpecifyJavacConfig.withJSpecifyModeArgs(
                   List.of("-XepOpt:NullAway:OnlyNullMarked=true")))

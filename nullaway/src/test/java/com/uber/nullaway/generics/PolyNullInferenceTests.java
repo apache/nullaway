@@ -24,6 +24,7 @@ import static com.google.errorprone.matchers.Description.NO_MATCH;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.errorprone.BugPattern;
+import com.google.errorprone.CompilationTestHelper;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
@@ -34,7 +35,6 @@ import com.uber.nullaway.LibraryModels.PolyNullLocation;
 import com.uber.nullaway.LibraryModels.PolyNullLocation.Return;
 import com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry;
 import com.uber.nullaway.libmodel.NestedAnnotationInfo.TypePathEntry.Kind;
-import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
@@ -45,7 +45,7 @@ public class PolyNullInferenceTests {
 
   @Test
   public void returnOnlyAnnotationUpdateIsRetained() {
-    ReversingCompilationTestHelper.newInstance(ReturnOnlyAnnotationChecker.class, getClass())
+    CompilationTestHelper.newInstance(ReturnOnlyAnnotationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """

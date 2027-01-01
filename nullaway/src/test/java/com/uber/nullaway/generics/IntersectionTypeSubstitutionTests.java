@@ -21,6 +21,7 @@ import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
 
 import com.google.errorprone.BugPattern;
+import com.google.errorprone.CompilationTestHelper;
 import com.google.errorprone.ErrorProneFlags;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
@@ -34,7 +35,6 @@ import com.sun.tools.javac.util.List;
 import com.uber.nullaway.Config;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.handlers.Handler;
-import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -138,7 +138,7 @@ public class IntersectionTypeSubstitutionTests {
 
   /** Compiles one rule with expected diagnostics beside every checked fixture field. */
   private void compile(String source) {
-    ReversingCompilationTestHelper.newInstance(IntersectionRestorationChecker.class, getClass())
+    CompilationTestHelper.newInstance(IntersectionRestorationChecker.class, getClass())
         .addSourceLines(
             "Test.java",
             """

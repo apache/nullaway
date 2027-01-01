@@ -21,6 +21,7 @@ import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
 
 import com.google.errorprone.BugPattern;
+import com.google.errorprone.CompilationTestHelper;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
@@ -30,7 +31,6 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.handlers.Handler;
-import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.List;
 import org.junit.Test;
 
@@ -50,7 +50,7 @@ public class MethodReferenceResolutionTests {
 
   /** Verifies that each unsupported adaptation is resolved without consulting the hint hook. */
   private void checkUnsupportedHints(List<String> args) {
-    ReversingCompilationTestHelper.newInstance(HintExclusionChecker.class, getClass())
+    CompilationTestHelper.newInstance(HintExclusionChecker.class, getClass())
         .setArgs(args)
         .addSourceLines(
             "Test.java",
