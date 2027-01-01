@@ -724,4 +724,167 @@ public class RelationsTest {
             class None { void g(Object o) {} void f() { g((B) (C.make())); } }
             """);
   }
+
+  @Test
+  public void aLambdaIsRewrittenOnlyWhenItsInterfaceIsOutsideEveryGenericClass() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                """
+                class A {
+                  interface F { void run(); }
+                  interface G<T> { void run(); }
+                  interface S<T> { G<T> get(); }
+                  static class B<T> { B(G<T> g) {} }
+                  static <T> void two(G<T> g, T t) {}
+                  static <T> void nest(S<T> s, T t) {}
+                  void f(boolean c) {
+                    two((() -> {}), null);
+                    two(c ? () -> {} : () -> {}, null);
+                    nest(() -> () -> {}, null);
+                    new B<String>(() -> {});
+                    G<String> g = () -> {};
+                    F f = () -> {};
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              interface F { void run(); }
+              interface G<T> { void run(); }
+              interface S<T> { G<T> get(); }
+              static class B<T> { B(G<T> g) {} }
+              static <T> void two(G<T> g, T t) {}
+              static <T> void nest(S<T> s, T t) {}
+              void f(boolean c) {
+                two((() -> {}), null);
+                two(c ? () -> {} : () -> {}, null);
+                nest(() -> () -> {}, null);
+                new B<String>(() -> {});
+                G<String> g = () -> {};
+                F f = new A.F() { @Override public void run() {} };
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void aLambdaWhoseMethodMentionsATypeVariableStaysALambda() {
+    assertThat(
+            variants(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                new Source(
+                    "A.java",
+                    """
+                    class A {
+                      static class O<T> { class I {} }
+                      interface Base<T, X extends Exception> {
+                        default void other() {}
+                        O<T>.I get(O<T>.I i) throws X;
+                      }
+                      interface Enclosing extends Base<String, RuntimeException> {}
+                      interface Throws<X extends Exception> { void run() throws X; }
+                      interface Thrown extends Throws<RuntimeException> {}
+                      Enclosing f = i -> i;
+                      Thrown t = () -> {};
+                    }
+                    """)))
+        .isEmpty();
+  }
+
+  @Test
+  public void theDeclarationAnnotationsOfAnInterfaceMethodAreCopiedInFrontOfItsMembers() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                """
+                class A {
+                  static class O<T> { class I {} }
+                  interface F { @javax.annotation.Nullable java.util.List<@org.jspecify.annotations.Nullable String> get(); }
+                  interface G { @javax.annotation.CheckForNull Object get(); }
+                  interface H { void get(@javax.annotation.Nullable O<String>.I i); }
+                  interface J { @org.jspecify.annotations.Nullable Object get(); }
+                  F f = () -> null;
+                  G g = () -> null;
+                  H h = i -> {};
+                  J j = () -> null;
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static class O<T> { class I {} }
+              interface F { @javax.annotation.Nullable java.util.List<@org.jspecify.annotations.Nullable String> get(); }
+              interface G { @javax.annotation.CheckForNull Object get(); }
+              interface H { void get(@javax.annotation.Nullable O<String>.I i); }
+              interface J { @org.jspecify.annotations.Nullable Object get(); }
+              F f = new A.F() { @Override @javax.annotation.Nullable public java.util.List<java.lang.@org.jspecify.annotations.Nullable String> get() { return null; } };
+              G g = new A.G() { @Override @javax.annotation.CheckForNull public java.lang.Object get() { return null; } };
+              H h = new A.H() { @Override public void get(@javax.annotation.Nullable A.O<java.lang.String>.I i) {} };
+              J j = new A.J() { @Override public java.lang.@org.jspecify.annotations.Nullable Object get() { return null; } };
+            }
+            """);
+  }
+
+  @Test
+  public void aLambdaWhoseMethodHasAnAnnotationThatCannotBeCopiedStaysALambda() {
+    assertThat(
+            variants(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                new Source(
+                    "A.java",
+                    """
+                    import java.lang.annotation.*;
+                    class A {
+                      @Target({ElementType.METHOD, ElementType.TYPE_USE}) @interface Both {}
+                      interface F { @SuppressWarnings("x") void get(); }
+                      interface G { @Both Object get(); }
+                      F f = () -> {};
+                      G g = () -> null;
+                    }
+                    """)))
+        .isEmpty();
+  }
+
+  @Test
+  public void aLambdaWhoseMethodHasAWildcardInItsSignatureIsRewritten() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                "class A { interface F { String apply(Class<?> c); } F f = c -> c.getName(); }"))
+        .isEqualTo(
+            "class A { interface F { String apply(Class<?> c); } F f = new A.F() { @Override public"
+                + " java.lang.String apply(java.lang.Class<?> c) { return c.getName(); } }; }");
+  }
+
+  @Test
+  public void aLambdaIsRewrittenOnlyWhenItsExplicitParametersAreOnItsFirstLine() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                """
+                class A {
+                  interface F { void apply(Object o); }
+                  F later = (
+                      Object o) -> {};
+                  F first = (Object o) ->
+                      {};
+                  F implicit = (
+                      o) -> {};
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              interface F { void apply(Object o); }
+              F later = (
+                  Object o) -> {};
+              F first = new A.F() { @Override public void apply(Object o)\s
+            {} };
+              F implicit = new A.F() { @Override public void apply(java.lang.Object o)\s
+            {} };
+            }
+            """);
+  }
 }
