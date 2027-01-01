@@ -469,6 +469,22 @@ public class DualModeCompilationTestHelperTest {
   }
 
   @Test
+  public void bytecodeModeSkipsASnippetWithAModuleInADirectory() {
+    assertSkipped(
+        "does not split a snippet with a module-info.java",
+        snippetStartingWith(TestMode.BYTECODE, "src/module-info.java", "module com.uber {}")
+            .addSourceLines("src/com/uber/Test.java", "package com.uber; class Test {}"));
+  }
+
+  @Test
+  public void bytecodeModeSplitsASnippetWhoseFileNameOnlyEndsInModuleInfo() {
+    runExpectingNoSkip(
+        snippetStartingWith(
+                TestMode.BYTECODE, "not-module-info.java", "package com.uber; class Dep {}")
+            .addSourceLines("Test.java", "package com.uber; class Test { Dep d = new Dep(); }"));
+  }
+
+  @Test
   public void aBytecodeModeFailureNamesTheFilesOnEachSide() {
     DualModeCompilationTestHelper helper =
         snippetStartingWith(

@@ -314,7 +314,9 @@ public final class DualModeCompilationTestHelper {
       throw new AssumptionViolatedException(
           "bytecode mode needs at least two source files, and this snippet has " + sources.size());
     }
-    if (sources.stream().anyMatch(source -> source.path().endsWith("module-info.java"))) {
+    if (sources.stream()
+        .map(source -> Path.of(source.path()).getFileName().toString())
+        .anyMatch("module-info.java"::equals)) {
       throw new AssumptionViolatedException(
           "bytecode mode does not split a snippet with a module-info.java, since class files read"
               + " from the classpath belong to no named module");
