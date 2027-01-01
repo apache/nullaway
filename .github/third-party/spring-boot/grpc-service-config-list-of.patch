@@ -1,0 +1,13 @@
+diff --git a/module/spring-boot-grpc-client/src/main/java/org/springframework/boot/grpc/client/autoconfigure/ServiceConfig.java b/module/spring-boot-grpc-client/src/main/java/org/springframework/boot/grpc/client/autoconfigure/ServiceConfig.java
+index 231cbe75..363dbeeb 100644
+--- a/module/spring-boot-grpc-client/src/main/java/org/springframework/boot/grpc/client/autoconfigure/ServiceConfig.java
++++ b/module/spring-boot-grpc-client/src/main/java/org/springframework/boot/grpc/client/autoconfigure/ServiceConfig.java
+@@ -71,7 +71,7 @@ public record ServiceConfig(@Nullable List<LoadBalancingConfig> loadbalancing, @
+ 		map.from(this::healthcheck).as(HealthCheckConfig::grpcJavaConfig).to(config.in(HEALTH_CHECK_CONFIG_KEY));
+ 	}
+ 
+-	static <T> Adapter<List<T>, @Nullable List<Map<String, Object>>> listOf(Function<T, Map<String, Object>> adapter) {
++	static <T> Adapter<List<T>, List<Map<String, Object>>> listOf(Function<T, Map<String, Object>> adapter) {
+ 		return (list) -> (!CollectionUtils.isEmpty(list)) ? list.stream().map(adapter).toList() : null;
+ 	}
+ 
