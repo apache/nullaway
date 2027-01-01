@@ -525,7 +525,11 @@ public class OracleRunnerGrowthTest {
                 "jspecify-nullmarked",
                 OracleRunner.RUN_TIMEOUT,
                 clock(() -> HourLongChecker.now)))
-        .isTrue();
+        .isFalse();
+    assertThat(read("summary.md"))
+        .contains(
+            "**The run fails:** it checked no growth family (`back-edge none nested`: the time"
+                + " budget ran out before its check, and 8 more in report.md).");
     assertThat(read("summary.md"))
         .contains(
             "1 of 1 seeds checked, 0 of 9 growth families checked under jspecify-nullmarked,"

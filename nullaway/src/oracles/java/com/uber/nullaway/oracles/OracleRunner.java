@@ -101,7 +101,7 @@ import org.jspecify.annotations.Nullable;
  * <ul>
  *   <li>it saw a new crash signature or a new growth finding;
  *   <li>the arguments select a seed, and it checked none;
- *   <li>the arguments select growth families alone, and it checked none;
+ *   <li>the arguments select a growth family, and it checked none;
  *   <li>a NullAway run took longer than {@link #RUN_TIMEOUT};
  *   <li>the harness threw on a seed or a family, in a relation or a mutator included.
  * </ul>
@@ -1561,7 +1561,6 @@ public final class OracleRunner {
     }
     GrowthSelection families = selection.growth();
     if (families != null
-        && selection.seeds().isEmpty()
         && !families.families().isEmpty()
         && unmeasured(families).size() == families.families().size()
         && newGrowth().findAny().isEmpty()) {

@@ -82,7 +82,7 @@ The run fails, and the report gives the reason, when
 
 * it finds a crash signature or a growth finding that `nullaway/src/oracles/known-findings.tsv` does not list;
 * it selects seeds and checks none;
-* it selects growth families alone and checks none;
+* it selects growth families and checks none;
 * one NullAway run takes longer than five minutes;
 * the harness throws on a seed or a growth family.
 
