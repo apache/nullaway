@@ -40,6 +40,7 @@ import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
+import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.tree.JCTree;
@@ -170,8 +171,9 @@ class WrittenTypes {
 
   /**
    * Returns whether the type arguments that the receiver has in the class that declares {@code
-   * member} are written: the type of the receiver is, and so are the supertype clauses between the
-   * two classes. A static member has no receiver, so the result for it is {@code true}.
+   * member} are written: the type of the receiver is, no type argument takes its bound from another
+   * one, and so are the supertype clauses between the two classes. A static member has no receiver,
+   * so the result for it is {@code true}.
    *
    * @param receiver the receiver expression, or {@code null} for a member named without one
    */
@@ -185,7 +187,27 @@ class WrittenTypes {
             ? implicitReceiverType(member, state)
             : castToNonNull(ASTHelpers.getType(receiver));
     return (receiver == null || isWritten(receiver, state))
+        && !hasImplicitDependentBound(receiverType)
         && areSupertypeClausesWritten(receiverType, member.owner, state);
+  }
+
+  /**
+   * Returns whether {@code type} has a {@code ?} or a {@code ? super S} as the argument of a type
+   * parameter whose bound names another one, as {@code Dependent<@NonNull T, ?>} has for {@code
+   * Dependent<A, B extends A>}. javac can drop the annotations of the other arguments from the
+   * bound of its capture.
+   */
+  private static boolean hasImplicitDependentBound(Type type) {
+    List<Type> parameters = type.tsym.type.getTypeArguments();
+    for (int i = 0; i < type.getTypeArguments().size(); i++) {
+      Type.WildcardType wildcard = GenericsUtils.asWildcard(type.getTypeArguments().get(i));
+      if (wildcard != null
+          && wildcard.kind != BoundKind.EXTENDS
+          && parameters.get(i).getUpperBound().containsAny(type.tsym.type.getTypeArguments())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Returns the type of the innermost enclosing class that has {@code member} as a member. */
