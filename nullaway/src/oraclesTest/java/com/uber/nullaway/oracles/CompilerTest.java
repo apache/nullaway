@@ -91,6 +91,15 @@ public class CompilerTest {
     }
   }
 
+  /** Throws an error that javac prints with the line ends of Windows, whatever the platform. */
+  @BugPattern(summary = "Prints CRLF", severity = BugPattern.SeverityLevel.WARNING)
+  public static class CrlfChecker extends BugChecker implements BugChecker.MethodTreeMatcher {
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      throw new InternalError("first line\r\nsecond line");
+    }
+  }
+
   /** Throws from its constructor. */
   @BugPattern(summary = "Cannot be created", severity = BugPattern.SeverityLevel.WARNING)
   public static class UninstantiableChecker extends BugChecker
@@ -170,6 +179,13 @@ public class CompilerTest {
     Compiler.Outcome outcome =
         new Compiler(PrintingChecker.class).runNullAway(List.of(dereference("")), List.of(), null);
     assertThat(outcome.detail()).startsWith("java.lang.InternalError: thrown by PrintingChecker\n");
+  }
+
+  @Test
+  public void theLinesOfTheDetailEndInALineFeedOnEveryPlatform() {
+    Compiler.Outcome outcome =
+        new Compiler(CrlfChecker.class).runNullAway(List.of(dereference("")), List.of(), null);
+    assertThat(outcome.detail()).startsWith("java.lang.InternalError: first line\nsecond line\n");
   }
 
   @Test
