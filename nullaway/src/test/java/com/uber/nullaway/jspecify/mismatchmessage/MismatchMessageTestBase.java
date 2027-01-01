@@ -381,15 +381,15 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
 
   /**
    * Whether {@code printed}, a printed type, is an intersection: it holds {@code &} outside the
-   * angle brackets of every type argument list.
+   * angle brackets of every type argument list and the parentheses around an array's element type.
    */
   private static boolean isIntersection(String printed) {
     int depth = 0;
     for (int i = 0; i < printed.length(); i++) {
       char c = printed.charAt(i);
-      if (c == '<') {
+      if (c == '<' || c == '(') {
         depth++;
-      } else if (c == '>') {
+      } else if (c == '>' || c == ')') {
         depth--;
       } else if (c == '&' && depth == 0) {
         return true;

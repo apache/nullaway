@@ -513,6 +513,14 @@ public class PathTests extends MismatchMessageTestBase {
                 target: I1 [] []
                               ^^
             """,
+            "INTERSECTION_IN_TARGET",
+            """
+            incompatible nullability in array component type: source has C1 @Nullable [] where target requires (I1 & I2) []
+                source: C1 [] @Nullable []
+                              ^^^^^^^^^^^^
+                target: (I1 & I2) [] []
+                                     ^^
+            """,
             "VARIABLE_WITH_INTERSECTION_BOUND",
             """
             incompatible nullability in array component type: source has T @Nullable [] where target requires I1 []
@@ -569,6 +577,11 @@ public class PathTests extends MismatchMessageTestBase {
         void intersection(C1 first, C2 second) {
           // BUG: Diagnostic matches: INTERSECTION
           I1[][] target = arraysOf(first, second);
+        }
+        static <T> void take(T first, T second, T[][] target) {}
+        void intersectionInTarget(C1 first, C2 second, C1[] @Nullable [] source) {
+          // BUG: Diagnostic matches: INTERSECTION_IN_TARGET
+          take(first, second, source);
         }
         <T extends I1 & I2> void variableWithIntersectionBound(T[] @Nullable [] source) {
           // BUG: Diagnostic matches: VARIABLE_WITH_INTERSECTION_BOUND
