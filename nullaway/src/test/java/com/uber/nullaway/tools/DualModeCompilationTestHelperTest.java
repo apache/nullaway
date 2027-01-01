@@ -259,14 +259,6 @@ public class DualModeCompilationTestHelperTest {
                 """));
   }
 
-  /** The spellings javac accepts for the classpath option, each with the value {@code custom}. */
-  private static final List<List<String>> CLASSPATH_SPELLINGS =
-      List.of(
-          List.of("-classpath", "custom"),
-          List.of("-cp", "custom"),
-          List.of("--class-path", "custom"),
-          List.of("--class-path=custom"));
-
   /**
    * Returns the value of the single classpath option in a javac command line.
    *
@@ -283,29 +275,51 @@ public class DualModeCompilationTestHelperTest {
         values.add(options.get(++i));
       }
     }
-    assertEquals(
-        "javac takes the last classpath option, so exactly one may be passed", 1, values.size());
+    assertEquals("classpath options passed to javac: " + values, 1, values.size());
     return values.get(0);
   }
 
-  @Test
-  public void aDeclaredClasspathReachesBothCompilations() {
+  /**
+   * Checks the classpath of both compilations of bytecode mode.
+   *
+   * @param expected the classpath the declared arguments select
+   * @param declared the arguments the test declares beside the annotated-packages flag
+   */
+  private void assertDeclaredClasspath(String expected, String... declared) {
     Path classes = Paths.get("classes");
-    for (List<String> spelling : CLASSPATH_SPELLINGS) {
-      List<String> args = new ArrayList<>(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"));
-      args.addAll(spelling);
-      DualModeCompilationTestHelper helper =
-          DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
-              .setArgs(args);
-      assertEquals(
-          "sources becoming class files are compiled against what the test declared: " + spelling,
-          "custom",
-          onlyClasspath(helper.javacOptions(classes)));
-      assertEquals(
-          "analyzed sources see the class files ahead of what the test declared: " + spelling,
-          classes + File.pathSeparator + "custom",
-          onlyClasspath(helper.argsWithClasspath(classes)));
-    }
+    List<String> args = new ArrayList<>(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"));
+    args.addAll(List.of(declared));
+    DualModeCompilationTestHelper helper =
+        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
+            .setArgs(args);
+    assertEquals(
+        "classpath of the sources that become class files",
+        expected,
+        onlyClasspath(helper.javacOptions(classes)));
+    assertEquals(
+        "classpath of the analyzed sources",
+        classes + File.pathSeparator + expected,
+        onlyClasspath(helper.argsWithClasspath(classes)));
+  }
+
+  @Test
+  public void aClasspathDeclaredAsDashClasspathReachesBothCompilations() {
+    assertDeclaredClasspath("custom", "-classpath", "custom");
+  }
+
+  @Test
+  public void aClasspathDeclaredAsDashCpReachesBothCompilations() {
+    assertDeclaredClasspath("custom", "-cp", "custom");
+  }
+
+  @Test
+  public void aClasspathDeclaredAsDashDashClassPathReachesBothCompilations() {
+    assertDeclaredClasspath("custom", "--class-path", "custom");
+  }
+
+  @Test
+  public void aClasspathDeclaredWithAnEqualsSignReachesBothCompilations() {
+    assertDeclaredClasspath("custom", "--class-path=custom");
   }
 
   @Test
@@ -326,7 +340,7 @@ public class DualModeCompilationTestHelperTest {
    * class files, given the arguments a test declares beside the annotated-packages flag.
    *
    * @param declared the arguments the test declares
-   * @return the arguments starting with {@code -proc}, in order
+   * @return the arguments starting with {@code -proc} or {@code --proc}, in order
    */
   private List<String> dependencyProcessingOptionsDeclaring(String... declared) {
     List<String> args = new ArrayList<>(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"));
@@ -335,14 +349,35 @@ public class DualModeCompilationTestHelperTest {
         DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
             .setArgs(args)
             .javacOptions(Paths.get("classes"));
-    return options.stream().filter(option -> option.startsWith("-proc")).toList();
+    return options.stream()
+        .filter(option -> option.startsWith("-proc") || option.startsWith("--proc"))
+        .toList();
   }
 
   @Test
-  public void aProcessorPathAloneLeavesAnnotationProcessingOff() {
+  public void annotationProcessingIsOffByDefault() {
+    assertEquals(List.of("-proc:none"), dependencyProcessingOptionsDeclaring());
+  }
+
+  @Test
+  public void aProcessorPathKeepsAnnotationProcessingOn() {
     assertEquals(
-        List.of("-processorpath", "-proc:none"),
+        List.of("-processorpath"),
         dependencyProcessingOptionsDeclaring("-processorpath", "processors"));
+  }
+
+  @Test
+  public void aProcessorPathDeclaredWithTwoDashesKeepsAnnotationProcessingOn() {
+    assertEquals(
+        List.of("--processor-path"),
+        dependencyProcessingOptionsDeclaring("--processor-path", "processors"));
+  }
+
+  @Test
+  public void aProcessorPathDeclaredWithAnEqualsSignKeepsAnnotationProcessingOn() {
+    assertEquals(
+        List.of("--processor-path=processors"),
+        dependencyProcessingOptionsDeclaring("--processor-path=processors"));
   }
 
   @Test
@@ -429,5 +464,55 @@ public class DualModeCompilationTestHelperTest {
                 TestMode.BYTECODE, "/com/uber/Dep.java", "package com.uber; public class Dep {}")
             .addSourceLines(
                 "/com/uber/Test.java", "package com.uber; class Test { Dep d = new Dep(); }"));
+  }
+
+  @Test
+  public void aWarningInADependencyDoesNotStopItFromCompiling() {
+    runExpectingNoSkip(
+        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
+            .setArgs(
+                List.of(
+                    "-XepOpt:NullAway:AnnotatedPackages=com.uber", "-Xlint:rawtypes", "-Werror"))
+            .addSourceLines(
+                "Dep.java", "package com.uber; public class Dep { public java.util.List raw; }")
+            .addSourceLines(
+                "Test.java", "package com.uber; class Test { Object f(Dep d) { return d; } }"));
+  }
+
+  @Test
+  public void bytecodeModeKeepsTheParameterNamesOfADependency() {
+    runExpectingNoSkip(
+        snippetStartingWith(
+                TestMode.BYTECODE,
+                "Consumer.java",
+                """
+                package com.uber;
+                import javax.annotation.Nullable;
+                public interface Consumer { void accept(@Nullable Object o); }
+                """)
+            .addSourceLines(
+                "Dep.java",
+                "package com.uber; public class Dep { public void take(Object named) {} }")
+            .addSourceLines(
+                "Test.java",
+                """
+                package com.uber;
+                class Test {
+                  Consumer f(Dep d) {
+                    // BUG: Diagnostic contains: parameter named of referenced method is @NonNull
+                    return d::take;
+                  }
+                }
+                """));
+  }
+
+  @Test
+  public void theLastOfTwoClasspathOptionsReachesBothCompilations() {
+    assertDeclaredClasspath("second", "-classpath", "first", "-cp", "second");
+  }
+
+  @Test
+  public void aClasspathOptionAfterTheEqualsSpellingWins() {
+    assertDeclaredClasspath("second", "--class-path=first", "-classpath", "second");
   }
 }

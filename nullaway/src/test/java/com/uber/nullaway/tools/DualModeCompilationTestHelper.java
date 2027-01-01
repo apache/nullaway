@@ -83,6 +83,13 @@ public final class DualModeCompilationTestHelper {
 
   private static final String CLASS_PATH_PREFIX = "--class-path=";
 
+  private static final List<String> PROCESSING_OPTIONS =
+      List.of(
+          "-processor", "-processorpath", "--processor-path", "--processor-module-path", "-Xprint");
+
+  private static final List<String> PROCESSING_OPTION_PREFIXES =
+      List.of("--processor-path=", "--processor-module-path=", "-proc:");
+
   private final ScannerSupplier checkers;
   private final Class<?> resourceClass;
   private final TestMode testMode;
@@ -418,9 +425,10 @@ public final class DualModeCompilationTestHelper {
   /**
    * Returns the javac arguments for the sources that become class files. Error Prone arguments are
    * dropped, since no check runs on those sources, and the classpath is stated once so that these
-   * sources see what the test declared rather than what javac happened to read last. Annotation
-   * processing is off unless the test chose a {@code -proc:} mode or a {@code -processor}; a
-   * processor path alone selects no processor and so does not turn it on.
+   * sources see what the test declared rather than what javac happened to read last. {@code
+   * -Werror} is dropped as well, so that a warning in one of these sources does not change the
+   * split. Annotation processing is off unless the test declares an option that selects it, the
+   * rule {@link CompilationTestHelper} applies to the analyzed sources as of Error Prone 2.54.0.
    *
    * @param classes the directory the class files are written to
    * @return the javac arguments
@@ -438,10 +446,20 @@ public final class DualModeCompilationTestHelper {
                 declaredClasspath()));
     List<String> declared = javacArgs();
     options.addAll(declared);
-    if (declared.stream().noneMatch(arg -> arg.startsWith("-proc:") || arg.equals("-processor"))) {
+    if (declared.stream().noneMatch(DualModeCompilationTestHelper::selectsAnnotationProcessing)) {
       options.add("-proc:none");
     }
     return options;
+  }
+
+  /**
+   * Returns whether Error Prone's {@link CompilationTestHelper} leaves annotation processing as
+   * declared when the javac arguments contain this one, rather than adding {@code -proc:none}.
+   * Releases before 2.54.0 do so for {@code -processor} and {@code -processorpath} only.
+   */
+  private static boolean selectsAnnotationProcessing(String arg) {
+    return PROCESSING_OPTIONS.contains(arg)
+        || PROCESSING_OPTION_PREFIXES.stream().anyMatch(arg::startsWith);
   }
 
   /** Returns the arguments the test declared, without the Error Prone and output-directory ones. */
@@ -450,7 +468,7 @@ public final class DualModeCompilationTestHelper {
     List<String> withoutClasspath = argsWithoutClasspath();
     for (int i = 0; i < withoutClasspath.size(); i++) {
       String arg = withoutClasspath.get(i);
-      if (arg.startsWith("-Xep")) {
+      if (arg.startsWith("-Xep") || arg.equals("-Werror")) {
         continue;
       }
       if (arg.equals("-d")) {
