@@ -145,6 +145,16 @@ public class OracleRunnerGrowthTest {
         argv, module(), new Compiler(checker), runTimeout, clock, SlowFromDepthThreeChecker.TICKER);
   }
 
+  /** Returns a ticker that reads the one element of {@code nanos}. */
+  private static Ticker ticker(long[] nanos) {
+    return new Ticker() {
+      @Override
+      public long read() {
+        return nanos[0];
+      }
+    };
+  }
+
   private static Clock clock(Supplier<Instant> now) {
     return new Clock() {
       @Override
@@ -213,9 +223,29 @@ public class OracleRunnerGrowthTest {
             "**The run fails:** it saw a growth finding that src/oracles/known-findings.tsv does"
                 + " not list.");
     assertThat(read("summary.md"))
-        .containsMatch(
-            "### New growth findings\n\n- `back-edge none assignment` under `jspecify-experimental`:"
-                + " depth 3 took 4\\.60 s");
+        .contains(
+            """
+            ### New growth findings
+
+            A run is slow if it takes at least 2.00 s, or at least 0.50 s and at least 4 times as \
+            long as the run one level before it, or 3 times as long as one two levels before it.
+
+            - `back-edge none assignment` under `jspecify-experimental`: depth 3 took 4.60 s, \
+            after 0.10 s at depth 2 (growth-1)
+            """);
+    assertThat(read("growth-1/README.md"))
+        .endsWith(
+            """
+            The run at depth 3 was slow; `src` holds its program.
+
+            A run is slow if it takes at least 2.00 s, or at least 0.50 s and at least 4 times as \
+            long as the run one level before it, or 3 times as long as one two levels before it.
+
+            | Depth | Time |
+            | --- | --- |
+            | 2 | 0.10 s |
+            | 3 | 4.60 s |
+            """);
     assertThat(read("growth-1/src/com/uber/gen/Test.java")).isEqualTo(FAMILY.source(3).text());
     String line = read("new-findings.tsv");
     assertThat(line).isEqualTo("growth\tback-edge\tnone\tassignment\tTODO\n");
@@ -238,6 +268,9 @@ public class OracleRunnerGrowthTest {
         .contains("`back-edge none assignment` under `jspecify-nullmarked`");
     assertThat(read("summary.md"))
         .contains("`back-edge none assignment` under `jspecify-experimental`");
+    assertThat(read("summary.md")).contains("| Growth findings | 2 | 0 |");
+    assertThat(read("growth-1/README.md")).contains("Configuration: `jspecify-experimental`");
+    assertThat(read("growth-2/README.md")).contains("Configuration: `jspecify-nullmarked`");
     assertThat(read("new-findings.tsv")).isEqualTo("growth\tback-edge\tnone\tassignment\tTODO\n");
   }
 
@@ -251,17 +284,34 @@ public class OracleRunnerGrowthTest {
               compilation.get();
               nanos[0] += Duration.ofMillis(nanos[0] == 0 ? 10_000 : 100).toNanos();
             },
-            new Ticker() {
-              @Override
-              public long read() {
-                return nanos[0];
-              }
-            });
+            ticker(nanos));
     String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
     assertThat(summary).contains("2 of 2 growth families checked");
     assertThat(summary).contains("### New growth findings\n\nNone.\n");
     assertThat(read("report.md"))
         .contains("- bound-graphs warm-up: OK: 1\n- bound-graphs: OK: 48\n");
+  }
+
+  @Test
+  public void aFamilyThatIsSlowAtTheFirstDepthIsNotSaidToGrow() throws Exception {
+    long[] nanos = {0};
+    OracleRunner runner =
+        newRunner(
+            SilentChecker.class,
+            compilation -> {
+              compilation.get();
+              nanos[0] += Duration.ofMillis(2100).toNanos();
+            },
+            ticker(nanos));
+    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
+    assertThat(summary)
+        .contains(
+            "- `back-edge none assignment` under `jspecify-experimental`: depth 2, the first, took"
+                + " 2.10 s (growth-2)\n");
+    assertThat(read("growth-2/README.md"))
+        .contains(
+            "The run at depth 2, the first, was already slow, so how the time grows is not known;"
+                + " `src` holds its program.\n");
   }
 
   @Test
@@ -276,7 +326,10 @@ public class OracleRunnerGrowthTest {
         .isTrue();
     assertThat(read("summary.md")).contains("### New growth findings\n\nNone.");
     assertThat(read("report.md"))
-        .containsMatch("## Known growth findings\n\n- `back-edge none assignment` .*, #1\n");
+        .contains(
+            "## Known growth findings\n\n- [`back-edge none assignment`](growth-1/README.md) under"
+                + " `jspecify-experimental`: depth 3 took 4.60 s, after 0.10 s at depth 2, #1\n");
+    assertThat(read("summary.md")).contains("| Growth findings | 0 | 1 |");
     assertThat(read("new-findings.tsv")).isEmpty();
   }
 

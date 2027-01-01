@@ -85,11 +85,12 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>A crash is deduplicated by its {@link CrashSignature}, and the reproduction kept is the
  * smallest seen. A divergence is grouped by relation, seed, side, and message template, the key
- * {@link KnownFindings} matches. A growth finding is keyed by its family. Each crash signature,
- * divergence group, and growth finding is new unless {@value #KNOWN} lists it. The run writes
- * {@code report.md}, a shorter {@code summary.md}, the new findings as {@code new-findings.tsv}
- * lines to triage into {@value #KNOWN}, and one directory per finding with the sources that
- * reproduce it under {@value #OUT}.
+ * {@link KnownFindings} matches. A growth finding is reported per configuration and family, and
+ * {@link KnownFindings} matches it by its family alone. Each crash signature, divergence group, and
+ * growth finding is new unless {@value #KNOWN} lists it. The run writes {@code report.md}, a
+ * shorter {@code summary.md}, the new findings as {@code new-findings.tsv} lines to triage into
+ * {@value #KNOWN}, and one directory per finding with the sources that reproduce it under {@value
+ * #OUT}.
  *
  * <p>A seed counts as checked if it compiles under at least one of its configurations. A growth
  * family counts as checked if, under each of its configurations, either a run was slow or every
@@ -120,10 +121,10 @@ import org.jspecify.annotations.Nullable;
  * per seed and configuration>} (default 3), {@code --mutators <comma-separated names: annotation,
  * type>} (default {@code annotation}), {@code --seeds <comma-separated sources>} (default {@code
  * tests}), {@code --generator-seeds <comma-separated longs>} (default 1), {@code --limit <seeds>},
- * {@code --filter <substring of the seed name>}, {@code --max-minutes <wall-clock budget>} (default
- * 60), and {@code --random-seed <long>} (default 1), which picks the mutants. An argument that is
- * malformed, out of range, or repeated, and arguments that select neither a seed nor a family, end
- * the run before it checks anything. {@code --limit} does not apply to families.
+ * {@code --filter <substring of the seed or family name>}, {@code --max-minutes <wall-clock
+ * budget>} (default 60), and {@code --random-seed <long>} (default 1), which picks the mutants. An
+ * argument that is malformed, out of range, or repeated, and arguments that select neither a seed
+ * nor a family, end the run before it checks anything. {@code --limit} does not apply to families.
  *
  * <p>A seed source is {@code tests}, the {@code addSourceLines} chains of the NullAway tests;
  * {@code generated}, the programs of {@link CombinationGenerator#generate(long)}, one covering
@@ -131,7 +132,7 @@ import org.jspecify.annotations.Nullable;
  * samples:<dir>}, a directory laid out as the JSpecify samples are; {@code files:<dir>}, every Java
  * file under a directory as one seed, such as the javac tests; {@code files-marked:<dir>}, the same
  * with a null-marked variant of each file; or {@code bound-graphs}, the families the growth oracle
- * checks after every other seed, whose names {@code --filter} matches as well.
+ * checks after all seeds.
  */
 public final class OracleRunner {
 
@@ -162,7 +163,9 @@ public final class OracleRunner {
   /**
    * The configurations the growth oracle compiles each family under, where {@code --configs}
    * selects them: JSpecify mode on code that {@code @NullMarked} marks, without and with the
-   * experimental checks. {@code legacy} does not check generics.
+   * experimental checks. {@code legacy} does not check generics, and {@code jspecify} sets {@code
+   * AnnotatedPackages=com.uber}, which marks the interfaces {@link BoundGraphGenerator} leaves
+   * unmarked.
    */
   static final ImmutableList<String> GROWTH_CONFIGS =
       ImmutableList.of("jspecify-nullmarked", "jspecify-experimental");
@@ -186,8 +189,8 @@ public final class OracleRunner {
 
   /**
    * The longest one NullAway run may take. It is well under the time the workflow leaves between
-   * the run's {@code --max-minutes} budget and the job timeout, so a run that hangs as the last one
-   * still leaves time to write the report.
+   * the run's {@code --max-minutes} budget and the job timeout, so a run that hangs at the end of
+   * the budget still leaves time to write the report.
    */
   static final Duration RUN_TIMEOUT = Duration.ofMinutes(5);
 
@@ -1223,6 +1226,14 @@ public final class OracleRunner {
         System.err.println("Checking " + family.name() + " failed:");
         e.printStackTrace();
       }
+      if (growth.size() % 25 == 0) {
+        System.out.println(
+            growth.size()
+                + "/"
+                + selection.families().size()
+                + " growth families, growth findings: "
+                + growthFindings().size());
+      }
     }
   }
 
@@ -1648,7 +1659,7 @@ public final class OracleRunner {
     for (GrowthOracle.Finding finding : growthFindings()) {
       Path dir = out.resolve(growthDirectory(finding));
       writeSources(dir.resolve("src"), List.of(finding.source()));
-      StringBuilder table = new StringBuilder("| Depth | Seconds |\n| --- | --- |\n");
+      StringBuilder table = new StringBuilder("| Depth | Time |\n| --- | --- |\n");
       for (GrowthOracle.Measurement m : finding.measurements()) {
         table
             .append("| ")
@@ -1669,7 +1680,12 @@ public final class OracleRunner {
               + CONFIGS.get(finding.config())
               + "\n\nThe run at depth "
               + finding.slow().depth()
-              + " was slow; `src` holds its program.\n\n"
+              + (finding.measurements().size() > 1
+                  ? " was slow"
+                  : ", the first, was already slow, so how the time grows is not known")
+              + "; `src` holds its program.\n\n"
+              + slowRule()
+              + "\n\n"
               + table);
     }
     String summary = summary(done, selection, elapsed);
@@ -1711,29 +1727,39 @@ public final class OracleRunner {
     return String.format(Locale.ROOT, "%.2f s", elapsed.toMillis() / 1000.0);
   }
 
+  /** Returns when a run is slow, as a sentence, with the limits of {@link GrowthOracle}. */
+  private static String slowRule() {
+    return "A run is slow if it takes at least "
+        + seconds(GrowthOracle.SLOW_RUN)
+        + ", or at least "
+        + seconds(GrowthOracle.JUMP_FLOOR)
+        + " and at least "
+        + GrowthOracle.JUMP_RATIO
+        + " times as long as the run one level before it, or "
+        + GrowthOracle.WIDE_STEP_JUMP_RATIO
+        + " times as long as one two levels before it.";
+  }
+
   /**
-   * Returns a line for one growth finding: the family, the configuration, the slow depth, and the
-   * depth before it.
+   * Returns where and when the run of a growth finding was slow: the configuration, the slow depth,
+   * and the depth before it, if any.
    */
-  private String growthLine(GrowthOracle.Finding finding) {
+  private static String slowRun(GrowthOracle.Finding finding) {
     ImmutableList<GrowthOracle.Measurement> m = finding.measurements();
     GrowthOracle.Measurement slow = finding.slow();
-    return code(finding.family().name())
-        + " under `"
+    return " under `"
         + finding.config()
         + "`: depth "
         + slow.depth()
+        + (m.size() > 1 ? "" : ", the first,")
         + " took "
         + seconds(slow.elapsed())
         + (m.size() > 1
-            ? ", depth "
-                + m.get(m.size() - 2).depth()
-                + " took "
+            ? ", after "
                 + seconds(m.get(m.size() - 2).elapsed())
-            : "")
-        + " ("
-        + growthDirectory(finding)
-        + ")";
+                + " at depth "
+                + m.get(m.size() - 2).depth()
+            : "");
   }
 
   private String crashDirectory(Crash crash) {
@@ -1802,8 +1828,17 @@ public final class OracleRunner {
       s.append("\n### New growth findings\n\n");
       if (newGrowth().findAny().isEmpty()) {
         s.append(noGrowthFindings(families));
+      } else {
+        s.append(slowRule()).append("\n\n");
       }
-      newGrowth().forEach(f -> s.append("- ").append(growthLine(f)).append('\n'));
+      newGrowth()
+          .forEach(f ->
+              s.append("- ")
+                  .append(code(f.family().name()))
+                  .append(slowRun(f))
+                  .append(" (")
+                  .append(growthDirectory(f))
+                  .append(")\n"));
     }
     s.append("\n### New divergence groups\n\n");
     int shown = 0;
@@ -2051,14 +2086,19 @@ public final class OracleRunner {
         : "None; " + checkedFamilies(selection, unmeasured) + " were checked.\n";
   }
 
+  /** Appends one item per growth finding, linked to its directory. */
   private void growthList(
       StringBuilder r, GrowthSelection selection, List<GrowthOracle.Finding> list) {
     if (list.isEmpty()) {
       r.append(noGrowthFindings(selection));
     }
     for (GrowthOracle.Finding finding : list) {
-      r.append("- ")
-          .append(growthLine(finding))
+      r.append("- [")
+          .append(code(finding.family().name()))
+          .append("](")
+          .append(growthDirectory(finding))
+          .append("/README.md)")
+          .append(slowRun(finding))
           .append(known.growth(finding.family().name()).map(v -> ", " + v).orElse(""))
           .append('\n');
     }
