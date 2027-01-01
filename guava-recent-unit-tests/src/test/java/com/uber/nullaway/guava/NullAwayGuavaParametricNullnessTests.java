@@ -489,7 +489,7 @@ public class NullAwayGuavaParametricNullnessTests {
 
   /**
    * A library model makes {@code Maps.EntryTransformer.transformEntry} take and return non-null, as
-   * for Guava's {@code Function}. Guava 32 and later mark both parameters and the return
+   * for Guava's {@code Function}. Guava marks both parameters (since 31) and the return (since 32)
    * {@code @ParametricNullness}, which NullAway reads as {@code @Nullable} outside JSpecify mode.
    */
   @Test
