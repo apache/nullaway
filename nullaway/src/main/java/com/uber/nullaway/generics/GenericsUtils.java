@@ -521,6 +521,25 @@ public class GenericsUtils {
   }
 
   /**
+   * Returns the nullness that inference gives to a type variable that no constraint fixed: {@link
+   * ConstraintSolver.InferredNullability#NONNULL} where code excludes null from its bound, and
+   * {@link ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT} otherwise.
+   *
+   * <p>A class that only a library model marks as {@code @NullMarked} excludes null from no bound
+   * of a method's type variable: its code has no annotations, and a model may leave out a nullable
+   * bound, such as that of {@code V} in {@link java.util.function.Function#andThen}.
+   */
+  static ConstraintSolver.InferredNullability unconstrainedNullability(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    return upperBoundIsNullable(typeVarElement, config, handler, state)
+            || (((Symbol) typeVarElement).owner instanceof Symbol.MethodSymbol method
+                && handler.onOverrideNullMarkedClasses(
+                    castToNonNull(ASTHelpers.outermostClass(method)).toString()))
+        ? ConstraintSolver.InferredNullability.NONNULL_BY_DEFAULT
+        : ConstraintSolver.InferredNullability.NONNULL;
+  }
+
+  /**
    * Returns true if the upper bound of the given type variable should be treated as nullable.
    *
    * <p>A bound is nullable when the enclosing method or class comes from unannotated code, when a

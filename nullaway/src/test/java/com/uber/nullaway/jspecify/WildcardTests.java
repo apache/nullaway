@@ -7268,6 +7268,39 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void aMethodTypeVariableThatOnlyALibraryModelMarksRequiresNoNonNull() {
+    makeHelperWithoutJSpecifyExperimental()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface Fn<A extends @Nullable Object, B extends @Nullable Object> {
+                <C> Fn<A, C> andThen(Fn<? super B, ? extends C> after);
+              }
+              static <A extends @Nullable Object, B extends @Nullable Object, C extends @Nullable Object>
+                  void modeledAsNullMarked(Function<A, B> f, Function<B, C> g) {
+                f.andThen(g);
+              }
+              static <A extends @Nullable Object, B extends @Nullable Object, C extends @Nullable Object>
+                  void nullMarkedInTheCode(Fn<A, B> f, Fn<B, C> g) {
+                // BUG: Diagnostic contains: source has C where target requires @NonNull C
+                f.andThen(g);
+              }
+              static <A extends @Nullable Object, B extends @Nullable Object>
+                  void nullableTypeArgument(Function<A, B> f, Function<B, @Nullable String> g) {
+                // BUG: Diagnostic contains: source has @Nullable String where target requires String
+                f.andThen(g);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void aDiamondLeavesAConstructorTypeVariableUninferredWithoutJSpecifyExperimental() {
     makeHelperWithoutJSpecifyExperimental()
         .addSourceLines(

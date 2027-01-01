@@ -1520,9 +1520,7 @@ public final class GenericsChecks {
       for (Symbol.TypeVariableSymbol typeVar : getCallTypeParameters(callTree)) {
         solution.putIfAbsent(
             new ConstraintSolver.InferenceVariable(typeVar, callTree),
-            GenericsUtils.upperBoundIsNullable(typeVar, config, handler, state)
-                ? ConstraintSolver.InferredNullability.NONNULL_BY_DEFAULT
-                : ConstraintSolver.InferredNullability.NONNULL);
+            GenericsUtils.unconstrainedNullability(typeVar, config, handler, state));
       }
 
       InferenceSuccess successResult =

@@ -176,14 +176,14 @@ public interface ConstraintSolver {
   /** The nullness the solver found for an inference variable. */
   enum InferredNullability {
     /**
-     * A constraint fixed the variable to be non-null, or no constraint fixed it and its own bound
-     * excludes null.
+     * A constraint fixed the variable to be non-null, or no constraint fixed it and code excludes
+     * null from its own bound.
      */
     NONNULL,
     /**
-     * No constraint fixed the variable, its own bound admits null, and no unannotated type variable
-     * that is not under inference and whose bound admits null flowed into it, so non-null is the
-     * least solution. The solver tracks such a flow only where {@link
+     * No constraint fixed the variable, no code excludes null from its own bound, and no
+     * unannotated type variable that is not under inference and whose bound admits null flowed into
+     * it, so non-null is the least solution. The solver tracks such a flow only where {@link
      * com.uber.nullaway.Config#isNullableBoundInferenceEnabled} holds; otherwise every such
      * variable that no constraint fixed is {@code NONNULL_BY_DEFAULT}. Nothing requires the
      * variable to exclude null, so a type compared against it is rejected only where it is

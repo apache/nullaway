@@ -522,9 +522,8 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
             // decides its nullness
             case UNKNOWN -> {
               if (!st.parametric) {
-                yield st.nullableAllowed
-                    ? InferredNullability.NONNULL_BY_DEFAULT
-                    : InferredNullability.NONNULL;
+                yield GenericsUtils.unconstrainedNullability(
+                    inferenceVar.typeVariable(), config, handler, state);
               }
               yield st.parametricNullable
                       && GenericsUtils.boundIsExplicitlyNullable(
