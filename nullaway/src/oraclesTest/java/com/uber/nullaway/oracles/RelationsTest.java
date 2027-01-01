@@ -887,4 +887,107 @@ public class RelationsTest {
             }
             """);
   }
+
+  @Test
+  public void splitDeclarationSplitsAtTheEqualsSignOfTheDeclarationAndNotOneInAComment() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.SPLIT_DECLARATION,
+                """
+                class A {
+                  void f(String p, int k) {
+                    Object block /* a=b */ = /* a=b */ null;
+                    Object line =
+                        // a=b
+                        null;
+                    String beforeSemicolon = p /* trailing; */;
+                    String array[] = new String[1];
+                    switch (k) { case 1: String inCase = p; default: }
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              void f(String p, int k) {
+                Object block /* a=b */ ; block = /* a=b */ null;
+                Object line ; line =
+                    // a=b
+                    null;
+                String beforeSemicolon ; beforeSemicolon = p /* trailing; */;
+                String array[] ; array = new String[1];
+                switch (k) { case 1: String inCase ; inCase = p; default: }
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void splitDeclarationLeavesAFinalVariableThatMayBeAConstant() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.SPLIT_DECLARATION,
+                """
+                class A {
+                  void f() {
+                    final boolean primitive = true;
+                    final String string = "";
+                    final Object object = "";
+                    boolean notFinal = true;
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              void f() {
+                final boolean primitive = true;
+                final String string = "";
+                final Object object ; object = "";
+                boolean notFinal ; notFinal = true;
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void splitDeclarationLeavesADeclarationWhoseEqualsSignIsOnALaterLineThanItsName() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.SPLIT_DECLARATION,
+                """
+                class A {
+                  void f() {
+                    Object later
+                        = null;
+                    Object afterComment // a
+                        = null;
+                    Object
+                        same = null;
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              void f() {
+                Object later
+                    = null;
+                Object afterComment // a
+                    = null;
+                Object
+                    same ; same = null;
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void nullCheckSwapLeavesAComparisonOfNullWithNull() {
+    assertThat(
+            variants(
+                SyntacticRelations.NULL_CHECK_SWAP,
+                new Source("A.java", "class A { boolean f() { return null == null; } }")))
+        .isEmpty();
+  }
 }
