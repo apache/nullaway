@@ -221,4 +221,107 @@ public class SeedExtractorTest {
         .containsExactly("SomeTest.java#test", "SomeTest.java#test[2]")
         .inOrder();
   }
+
+  @Test
+  public void aNameThatMayHoldAnotherTextIsNotRead() throws Exception {
+    SeedExtractor.Extraction extraction =
+        extract(
+            """
+            void literal() { String a = "class A {}"; String b = "class B {}"; }
+            String c = "class C {}", d = "class D {}", e = "class E {}";
+            void local() { String a = make(); helper.addSourceLines("A.java", a).doTest(); }
+            void parameter(String b) { helper.addSourceLines("A.java", b).doTest(); }
+            void appended() { c += "class F {}"; helper.addSourceLines("A.java", c).doTest(); }
+            void assigned() { d = make(); helper.addSourceLines("A.java", d).doTest(); }
+            void field() { this.e = make(); helper.addSourceLines("A.java", e).doTest(); }
+            """);
+    assertThat(extraction.seeds()).isEmpty();
+    assertThat(extraction.skipped())
+        .containsExactly(
+            "SomeTest.java#local",
+            "SomeTest.java#parameter",
+            "SomeTest.java#appended",
+            "SomeTest.java#assigned",
+            "SomeTest.java#field");
+  }
+
+  @Test
+  public void aHelperMethodIsFoundThroughThisItsClassAndVarargs() throws Exception {
+    assertThat(
+            extract(
+                    """
+                    CompilationTestHelper util(String... flags) {
+                      return create(flags).addSourceLines("U.java", "class U {}");
+                    }
+                    void throughThis() { this.util().addSourceLines("A.java").doTest(); }
+                    void throughClass() { SomeTest.util("a", "b").addSourceLines("A.java").doTest(); }
+                    """)
+                .seeds())
+        .containsExactly(
+            seed(
+                "SomeTest.java#throughThis",
+                new Source("U.java", "class U {}"),
+                new Source("A.java", "")),
+            seed(
+                "SomeTest.java#throughClass",
+                new Source("U.java", "class U {}"),
+                new Source("A.java", "")));
+  }
+
+  @Test
+  public void aChainOfAnOverloadedHelperOrGivenToAVoidOneIsSkipped() throws Exception {
+    SeedExtractor.Extraction extraction =
+        extract(
+            """
+            CompilationTestHelper util(int i) { return h.addSourceLines("U.java", "class U {}"); }
+            CompilationTestHelper util(String s) { return h.addSourceLines("U.java", "class V {}"); }
+            void run(CompilationTestHelper h) { h.addSourceLines("U.java").doTest(); }
+            void overloaded() { util(1).addSourceLines("A.java").doTest(); }
+            void given() { run(make().addSourceLines("A.java")); }
+            """);
+    assertThat(extraction.seeds())
+        .containsExactly(seed("SomeTest.java#run", new Source("U.java", "")));
+    assertThat(extraction.skipped())
+        .containsExactly("SomeTest.java#overloaded", "SomeTest.java#given");
+  }
+
+  @Test
+  public void aStoredChainIsSkippedWithTheChainThatAddsToIt() throws Exception {
+    SeedExtractor.Extraction extraction =
+        extract(
+            """
+            void declared() {
+              CompilationTestHelper h = helper.addSourceLines("A.java");
+              h.addSourceLines("B.java").doTest();
+            }
+            void assigned() { h = helper.addSourceLines("A.java"); h.doTest(); }
+            """);
+    assertThat(extraction.seeds()).isEmpty();
+    assertThat(extraction.skipped())
+        .containsExactly(
+            "SomeTest.java#declared", "SomeTest.java#declared", "SomeTest.java#assigned");
+  }
+
+  @Test
+  public void aChainAfterOneThatIsNotCompiledIsSkipped() throws Exception {
+    SeedExtractor.Extraction extraction =
+        extract(
+            """
+            void test() {
+              h.addSourceLines("A.java");
+              h.addSourceLines("B.java").doTest();
+            }
+            """);
+    assertThat(extraction.seeds())
+        .containsExactly(seed("SomeTest.java#test", new Source("A.java", "")));
+    assertThat(extraction.skipped()).containsExactly("SomeTest.java#test");
+  }
+
+  @Test
+  public void aChainThatIsTheBodyOfALambdaIsASeed() throws Exception {
+    assertThat(
+            extract("void test() { assertThrows(() -> h.addSourceLines(\"A.java\").doTest()); }")
+                .seeds())
+        .containsExactly(seed("SomeTest.java#test", new Source("A.java", "")));
+  }
 }

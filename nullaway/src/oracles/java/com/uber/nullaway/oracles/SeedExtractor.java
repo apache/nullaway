@@ -23,10 +23,14 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.ListMultimap;
 import com.google.common.collect.SetMultimap;
+import com.sun.source.tree.AssignmentTree;
+import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.CompoundAssignmentTree;
 import com.sun.source.tree.ExpressionStatementTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -37,6 +41,8 @@ import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Flags;
+import com.sun.tools.javac.tree.JCTree;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,6 +51,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 import javax.lang.model.type.TypeKind;
@@ -53,10 +60,10 @@ import org.jspecify.annotations.Nullable;
 /**
  * Reads seeds out of the NullAway test sources.
  *
- * <p>Each expression statement whose call chain adds compilation units becomes one seed, holding
- * one {@link Source} per {@code addSourceLines} call. The first argument of the call names the
- * path, and the rest are joined with newlines into the text, as {@code CompilationTestHelper} joins
- * them; a call with the path alone adds an empty unit.
+ * <p>Each statement or lambda body whose call chain adds compilation units becomes one seed,
+ * holding one {@link Source} per {@code addSourceLines} call. The first argument of the call names
+ * the path, and the rest are joined with newlines into the text, as {@code CompilationTestHelper}
+ * joins them; a call with the path alone adds an empty unit.
  *
  * <p>A chain that starts with a call of a method the same file declares, such as {@code
  * helper().addSourceLines(..)}, also holds the units that method adds, ahead of its own. A method
@@ -64,9 +71,11 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>A chain is skipped, and listed in {@link Extraction#skipped}, if the units it adds cannot all
  * be read from the file. Each argument of {@code addSourceLines} must be a string literal, a text
- * block, or the name of a variable of the file initialized with one. A chain is also skipped if an
- * earlier statement of its method calls a {@code void} method of the file that adds units, since
- * both may add to one {@code CompilationTestHelper}.
+ * block, or a name that every declaration in the file initializes with the same one and that no
+ * statement assigns. A chain is also skipped if its result is stored in a variable, or if an
+ * earlier statement of its method may have added units to the same {@code CompilationTestHelper}:
+ * one that stores such a chain, that adds units without a call of {@code doTest}, or that calls a
+ * {@code void} method of the file that adds units.
  *
  * <p>A seed is named after its test file and test method, such as {@code
  * NullAwayCoreTests.java#testFoo}, and the second and later chains in one method get {@code [2]},
@@ -83,7 +92,7 @@ final class SeedExtractor {
    * The seeds of a test source tree.
    *
    * @param seeds the seeds, in path order
-   * @param skipped the test file and test method of each chain whose units could not all be read
+   * @param skipped the test file and test method of each chain that is skipped
    */
   record Extraction(ImmutableList<Seed> seeds, ImmutableList<String> skipped) {}
 
@@ -113,8 +122,16 @@ final class SeedExtractor {
   private static final class Declarations extends TreeScanner<Void, Void> {
     final ListMultimap<String, MethodTree> methods = ArrayListMultimap.create();
 
-    /** The values of the initializers of the variables with a given name. */
-    final SetMultimap<String, String> strings = HashMultimap.create();
+    /** The values that the variables of a given name get, empty for one that is no literal. */
+    final SetMultimap<String, Optional<String>> strings = HashMultimap.create();
+
+    final Set<String> classes = new HashSet<>();
+
+    @Override
+    public Void visitClass(ClassTree tree, Void unused) {
+      classes.add(tree.getSimpleName().toString());
+      return super.visitClass(tree, null);
+    }
 
     @Override
     public Void visitMethod(MethodTree tree, Void unused) {
@@ -124,12 +141,36 @@ final class SeedExtractor {
 
     @Override
     public Void visitVariable(VariableTree tree, Void unused) {
-      if (tree.getInitializer() instanceof LiteralTree literal
-          && literal.getValue() instanceof String s) {
-        strings.put(tree.getName().toString(), s);
-      }
+      strings.put(tree.getName().toString(), literal(tree.getInitializer()));
       return super.visitVariable(tree, null);
     }
+
+    @Override
+    public Void visitAssignment(AssignmentTree tree, Void unused) {
+      assigned(tree.getVariable());
+      return super.visitAssignment(tree, null);
+    }
+
+    @Override
+    public Void visitCompoundAssignment(CompoundAssignmentTree tree, Void unused) {
+      assigned(tree.getVariable());
+      return super.visitCompoundAssignment(tree, null);
+    }
+
+    private void assigned(ExpressionTree variable) {
+      if (variable instanceof IdentifierTree name) {
+        strings.put(name.getName().toString(), Optional.empty());
+      } else if (variable instanceof MemberSelectTree select) {
+        strings.put(select.getIdentifier().toString(), Optional.empty());
+      }
+    }
+  }
+
+  /** Returns the value of {@code expression} if it is a string literal or a text block. */
+  private static Optional<String> literal(@Nullable ExpressionTree expression) {
+    return expression instanceof LiteralTree literal && literal.getValue() instanceof String s
+        ? Optional.of(s)
+        : Optional.empty();
   }
 
   /** Collects one seed per chain whose units can be read. */
@@ -141,8 +182,14 @@ final class SeedExtractor {
     private final Map<String, Integer> chainsPerMethod = new HashMap<>();
     private String methodName = "<init>";
 
-    /** Whether an earlier statement of the current method called a void method that adds units. */
+    /**
+     * Whether an earlier statement of the current method may have left units in a {@code
+     * CompilationTestHelper} that a later chain adds to.
+     */
     private boolean unitsAddedApart;
+
+    /** Whether the current method returns a value, so that its callers read its chains. */
+    private boolean returnsValue;
 
     ChainScanner(
         String fileName,
@@ -159,33 +206,76 @@ final class SeedExtractor {
     public Void visitMethod(MethodTree tree, Void unused) {
       String enclosing = methodName;
       boolean enclosingApart = unitsAddedApart;
+      boolean enclosingReturns = returnsValue;
       methodName = tree.getName().toString();
       unitsAddedApart = false;
+      returnsValue = tree.getReturnType() != null && !isVoid(tree);
       try {
         return super.visitMethod(tree, null);
       } finally {
         methodName = enclosing;
         unitsAddedApart = enclosingApart;
+        returnsValue = enclosingReturns;
       }
     }
 
     @Override
     public Void visitExpressionStatement(ExpressionStatementTree tree, Void unused) {
+      chain(tree.getExpression());
+      return super.visitExpressionStatement(tree, null);
+    }
+
+    @Override
+    public Void visitLambdaExpression(LambdaExpressionTree tree, Void unused) {
+      if (tree.getBody() instanceof ExpressionTree body) {
+        chain(body);
+      }
+      return super.visitLambdaExpression(tree, null);
+    }
+
+    @Override
+    public Void visitVariable(VariableTree tree, Void unused) {
+      stored(tree.getInitializer());
+      return super.visitVariable(tree, null);
+    }
+
+    @Override
+    public Void visitAssignment(AssignmentTree tree, Void unused) {
+      stored(tree.getExpression());
+      return super.visitAssignment(tree, null);
+    }
+
+    /** Adds the seed of the chain {@code expression}, or lists it, if it adds units. */
+    private void chain(ExpressionTree expression) {
       String name = fileName + "#" + methodName;
-      ImmutableList<Source> sources = sourcesOf(tree.getExpression(), new HashSet<>());
+      ImmutableList<Source> sources = sourcesOf(expression, new HashSet<>());
       if (sources == null || (unitsAddedApart && !sources.isEmpty())) {
         skipped.add(name);
       } else if (!sources.isEmpty()) {
         int ordinal = chainsPerMethod.merge(name, 1, Integer::sum);
         seeds.add(new Seed(ordinal == 1 ? name : name + "[" + ordinal + "]", sources));
       }
-      if (tree.getExpression() instanceof MethodInvocationTree call
-          && call.getMethodSelect() instanceof IdentifierTree method) {
-        unitsAddedApart |=
-            declarations.methods.get(method.getName().toString()).stream()
-                .anyMatch(m -> isVoid(m) && callsAddingIn(m) > 0);
+      if (expression instanceof MethodInvocationTree call) {
+        boolean compiled =
+            call.getMethodSelect() instanceof MemberSelectTree select
+                && select.getIdentifier().contentEquals("doTest");
+        unitsAddedApart |= !compiled && (sources == null || !sources.isEmpty());
+        unitsAddedApart |= addingMethods(call).stream().anyMatch(ChainScanner::isVoid);
       }
-      return super.visitExpressionStatement(tree, null);
+    }
+
+    /** Lists the chain {@code value}, which a variable gets, if it adds units. */
+    private void stored(@Nullable ExpressionTree value) {
+      if (value == null) {
+        return;
+      }
+      ImmutableList<Source> sources = sourcesOf(value, new HashSet<>());
+      if (sources == null || !sources.isEmpty()) {
+        unitsAddedApart = true;
+        if (!returnsValue) {
+          skipped.add(fileName + "#" + methodName);
+        }
+      }
     }
 
     private static boolean isVoid(MethodTree method) {
@@ -205,8 +295,8 @@ final class SeedExtractor {
       if (!(expression instanceof MethodInvocationTree call)) {
         return ImmutableList.of();
       }
-      if (call.getMethodSelect() instanceof IdentifierTree method) {
-        return addedBy(method.getName().toString(), call.getArguments(), entered);
+      if (methodOfThisFile(call) != null) {
+        return addedBy(call, entered);
       }
       if (!(call.getMethodSelect() instanceof MemberSelectTree select)) {
         return ImmutableList.of();
@@ -222,40 +312,73 @@ final class SeedExtractor {
     }
 
     /**
-     * Returns the units added by a call of the method {@code name} of this file: those of its
-     * arguments, one of which may be the chain so far, and then those of the chain it returns.
+     * Returns the units added by {@code call} of a method of this file: those of its arguments, one
+     * of which may be the chain so far, and then those of the chain the method returns. Returns
+     * null if they cannot all be read.
      */
     private @Nullable ImmutableList<Source> addedBy(
-        String name, List<? extends ExpressionTree> arguments, Set<MethodTree> entered) {
+        MethodInvocationTree call, Set<MethodTree> entered) {
       ImmutableList.Builder<Source> result = ImmutableList.builder();
-      for (ExpressionTree argument : arguments) {
+      for (ExpressionTree argument : call.getArguments()) {
         ImmutableList<Source> added = sourcesOf(argument, entered);
         if (added == null) {
           return null;
         }
         result.addAll(added);
       }
-      for (MethodTree method : declarations.methods.get(name)) {
+      ImmutableList<Source> given = result.build();
+      ImmutableList<MethodTree> adding = addingMethods(call);
+      if (adding.stream().allMatch(ChainScanner::isVoid)) {
         // The chains of a void method are statements of its own.
-        if (method.getParameters().size() != arguments.size()
-            || isVoid(method)
-            || callsAddingIn(method) == 0) {
-          continue;
-        }
-        List<? extends StatementTree> body = method.getBody().getStatements();
-        if (!(Iterables.getLast(body) instanceof ReturnTree last)
-            || callsAddingIn(last) != callsAddingIn(method)
-            || !entered.add(method)) {
-          return null;
-        }
-        ImmutableList<Source> returned = sourcesOf(last.getExpression(), entered);
-        entered.remove(method);
-        if (returned == null) {
-          return null;
-        }
-        result.addAll(returned);
+        return adding.isEmpty() || given.isEmpty() ? given : null;
       }
-      return result.build();
+      MethodTree method = adding.get(0);
+      List<? extends StatementTree> body = method.getBody().getStatements();
+      if (adding.size() > 1
+          || !(Iterables.getLast(body) instanceof ReturnTree last)
+          || callsAddingIn(last) != callsAddingIn(method)
+          || !entered.add(method)) {
+        return null;
+      }
+      ImmutableList<Source> returned = sourcesOf(last.getExpression(), entered);
+      entered.remove(method);
+      return returned == null ? null : result.addAll(returned).build();
+    }
+
+    /**
+     * Returns the methods of this file that {@code call} may call, by name and number of arguments,
+     * and that may add units.
+     */
+    private ImmutableList<MethodTree> addingMethods(MethodInvocationTree call) {
+      int arguments = call.getArguments().size();
+      return declarations.methods.get(methodOfThisFile(call)).stream()
+          .filter(method -> {
+            List<? extends VariableTree> parameters = method.getParameters();
+            return parameters.size() == arguments
+                || (!parameters.isEmpty()
+                    && arguments >= parameters.size() - 1
+                    && (((JCTree.JCVariableDecl) Iterables.getLast(parameters)).mods.flags
+                            & Flags.VARARGS)
+                        != 0);
+          })
+          .filter(method -> callsAddingIn(method) > 0)
+          .collect(ImmutableList.toImmutableList());
+    }
+
+    /**
+     * Returns the name that {@code call} calls unqualified, or through {@code this} or a class of
+     * this file, else null.
+     */
+    private @Nullable String methodOfThisFile(MethodInvocationTree call) {
+      if (call.getMethodSelect() instanceof IdentifierTree method) {
+        return method.getName().toString();
+      }
+      return call.getMethodSelect() instanceof MemberSelectTree select
+              && select.getExpression() instanceof IdentifierTree qualifier
+              && (qualifier.getName().contentEquals("this")
+                  || declarations.classes.contains(qualifier.getName().toString()))
+          ? select.getIdentifier().toString()
+          : null;
     }
 
     /**
@@ -267,10 +390,11 @@ final class SeedExtractor {
       new TreeScanner<Void, Void>() {
         @Override
         public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
-          if (call.getMethodSelect() instanceof MemberSelectTree select
-              ? select.getIdentifier().contentEquals(ADD_SOURCE_LINES)
-              : call.getMethodSelect() instanceof IdentifierTree method
-                  && declarations.methods.containsKey(method.getName().toString())) {
+          String method = methodOfThisFile(call);
+          if (method != null
+              ? declarations.methods.containsKey(method)
+              : call.getMethodSelect() instanceof MemberSelectTree select
+                  && select.getIdentifier().contentEquals(ADD_SOURCE_LINES)) {
             calls[0]++;
           }
           return super.visitMethodInvocation(call, null);
@@ -283,15 +407,15 @@ final class SeedExtractor {
     private @Nullable Source sourceOf(List<? extends ExpressionTree> arguments) {
       List<String> strings = new ArrayList<>();
       for (ExpressionTree argument : arguments) {
-        if (argument instanceof LiteralTree literal && literal.getValue() instanceof String s) {
-          strings.add(s);
-        } else if (argument instanceof IdentifierTree name
-            && declarations.strings.get(name.getName().toString()).size() == 1) {
-          strings.add(
-              Iterables.getOnlyElement(declarations.strings.get(name.getName().toString())));
-        } else {
+        Optional<String> value = literal(argument);
+        if (argument instanceof IdentifierTree name) {
+          Set<Optional<String>> values = declarations.strings.get(name.getName().toString());
+          value = values.size() == 1 ? Iterables.getOnlyElement(values) : Optional.empty();
+        }
+        if (value.isEmpty()) {
           return null;
         }
+        strings.add(value.get());
       }
       return strings.isEmpty()
           ? null
