@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import static com.uber.nullaway.generics.JSpecifyJavacConfig.withJSpecifyModeArgs;
@@ -453,6 +470,57 @@ public class ContractsTests extends NullAwayTestsBase {
               String[] testNullableTypeArgumentOwn(String[] w) {
                 // BUG: Diagnostic contains: referenced method returns @Nullable
                 return mapOwnNullable(w, Test::strictContract);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void contractMethodReferenceReturnNullnessCurrentBehaviorJSpecify() {
+    // Pins behavior that predates conditional library method-reference models. The BUG markers
+    // below record known false positives until contract and library-model handling are unified:
+    // https://github.com/uber/NullAway/issues/1986
+    makeTestHelperWithArgs(
+            withJSpecifyModeArgs(Arrays.asList("-XepOpt:NullAway:AnnotatedPackages=com.uber")))
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.function.BiFunction;
+            import java.util.function.Function;
+            import java.util.stream.Stream;
+            import org.jetbrains.annotations.Contract;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              @Contract("!null -> !null")
+              static @Nullable String id(@Nullable String s) { return s; }
+              @Contract("!null -> !null")
+              @Nullable String self(@Nullable String s) { return s; }
+
+              Function<String, String> staticReference() {
+                return Test::id;
+              }
+              Function<String, String> boundReference() {
+                return this::self;
+              }
+              BiFunction<Test, String, String> unboundReference() {
+                // Known false positive: ContractHandler skips unbound references (issue #1986).
+                // BUG: Diagnostic contains: referenced method returns @Nullable, but functional interface method java.util.function.BiFunction.apply(Test,String) returns @NonNull
+                return Test::self;
+              }
+              BiFunction<Test, String, String> unboundAsLambda() {
+                return (receiver, s) -> receiver.self(s);
+              }
+              Stream<String> streamMethodReference(Stream<String> input) {
+                // Known false positive: contracts do not refine generic return inference (#1986).
+                // BUG: Diagnostic contains: inference failure: type variable R constrained to be both @NonNull and @Nullable
+                return input.map(Test::id);
+              }
+              Stream<String> streamLambda(Stream<String> input) {
+                return input.map(s -> id(s));
               }
             }
             """)
@@ -1469,6 +1537,29 @@ public class ContractsTests extends NullAwayTestsBase {
                   return o.toString();
                 }
                 return "";
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void delimiterOnlyContractReportsDiagnostic() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jetbrains.annotations.Contract;
+            class Test {
+              @Contract("->")
+              // BUG: Diagnostic contains: unparseable clause: ->
+              Object delimiterOnly() {
+                return new Object();
+              }
+              @Contract("-> !null")
+              Object validZeroArgumentContract() {
+                return new Object();
               }
             }
             """)

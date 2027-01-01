@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.uber.nullaway.NullAwayTestsBase;
@@ -9,6 +26,694 @@ import org.junit.Ignore;
 import org.junit.Test;
 
 public class GenericMethodTests extends NullAwayTestsBase {
+
+  // Exercises GenericsUtils.upperBoundIsNullable's method-model lookup and propagation of inferred
+  // nullable results through a generic call. This is an integration control, not a distinguishing
+  // test for typeWithAnnot's intersection branch.
+  @Test
+  public void modeledNullableIntersectionBound() {
+    makeHelper()
+        .addSourceLines(
+            "ModeledIntersectionBounds.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class ModeledIntersectionBounds {
+              interface A { void a(); }
+              interface B { void b(); }
+              static class Both implements A, B {
+                public void a() {}
+                public void b() {}
+              }
+              // The test library model permits nullable instantiations of T.
+              static <T extends A & B> T identity(T value) { return value; }
+              void test(Both value, @Nullable Both nullableValue) {
+                var result = identity(value);
+                result.a();
+                result.b();
+                // BUG: Diagnostic contains: dereferenced expression
+                identity(nullableValue).a();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void nullCheckedIntersectionInstantiationIsNonNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface I {}
+              interface J {}
+              static final class A implements I, J {}
+              static final class B implements I, J {}
+              static <E extends @Nullable Object> E first(E a, E b) { return a; }
+              static <E extends @Nullable Object> E id(E value) { return value; }
+
+              static void rejectsNullableIntersection(@Nullable A a, B b) {
+                var value = first(a, b);
+                // BUG: Diagnostic contains: dereferenced expression
+                id(value).hashCode();
+              }
+
+              static void acceptsNullCheckedIntersection(@Nullable A a, B b) {
+                var value = first(a, b);
+                if (value != null) {
+                  id(value).hashCode();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void sourceWrittenAllNullableIntersectionBounds() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.*;
+            @NullMarked
+            class Test {
+              interface A { void a(); }
+              interface B { void b(); }
+              static class Both implements A, B {
+                public void a() {}
+                public void b() {}
+              }
+              static class Box1<T extends @Nullable A & @Nullable B> {
+                T value;
+                Box1(T value) { this.value = value; }
+              }
+              static <T extends @Nullable A & @Nullable B> T id1(T value) { return value; }
+              static void acceptsNullableAB(@Nullable Both value) {
+                Box1<@Nullable Both> box = new Box1<@Nullable Both>(value);
+                Test.<@Nullable Both>id1(value);
+                // BUG: Diagnostic contains: dereferenced expression
+                Test.<@Nullable Both>id1(value).a();
+                var result = id1(value);
+                // BUG: Diagnostic contains: dereferenced expression
+                result.a();
+                id1(new Both()).a();
+              }
+
+              static class Box2<T extends @Nullable B & @Nullable A> {
+                T value;
+                Box2(T value) { this.value = value; }
+              }
+              static <T extends @Nullable B & @Nullable A> T id2(T value) { return value; }
+              static void acceptsNullableBA(@Nullable Both value) {
+                Box2<@Nullable Both> box = new Box2<@Nullable Both>(value);
+                Test.<@Nullable Both>id2(value);
+                // BUG: Diagnostic contains: dereferenced expression
+                Test.<@Nullable Both>id2(value).a();
+                var result = id2(value);
+                // BUG: Diagnostic contains: dereferenced expression
+                result.a();
+                id2(new Both()).a();
+              }
+
+              static class Box3<T extends @Nullable Object & @Nullable A & @Nullable B> {
+                T value;
+                Box3(T value) { this.value = value; }
+              }
+              static <T extends @Nullable Object & @Nullable A & @Nullable B> T id3(T value) { return value; }
+              static void acceptsNullableObjectAB(@Nullable Both value) {
+                Box3<@Nullable Both> box = new Box3<@Nullable Both>(value);
+                Test.<@Nullable Both>id3(value);
+                // BUG: Diagnostic contains: dereferenced expression
+                Test.<@Nullable Both>id3(value).a();
+                var result = id3(value);
+                // BUG: Diagnostic contains: dereferenced expression
+                result.a();
+                id3(new Both()).a();
+              }
+
+              static class Box4<T extends @Nullable Object & @Nullable B & @Nullable A> {
+                T value;
+                Box4(T value) { this.value = value; }
+              }
+              static <T extends @Nullable Object & @Nullable B & @Nullable A> T id4(T value) { return value; }
+              static void acceptsNullableObjectBA(@Nullable Both value) {
+                Box4<@Nullable Both> box = new Box4<@Nullable Both>(value);
+                Test.<@Nullable Both>id4(value);
+                // BUG: Diagnostic contains: dereferenced expression
+                Test.<@Nullable Both>id4(value).a();
+                var result = id4(value);
+                // BUG: Diagnostic contains: dereferenced expression
+                result.a();
+                id4(new Both()).a();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void sourceWrittenMixedNullnessIntersectionBounds() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.*;
+            @NullMarked
+            class Test {
+              interface A { void a(); }
+              interface B { void b(); }
+              static class Both implements A, B {
+                public void a() {}
+                public void b() {}
+              }
+              static class Box1<T extends A & @Nullable B> {}
+              static <T extends A & @Nullable B> T id1(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithDefaultNonNullAAndNullableB(Box1<@Nullable Both> box) {}
+              static void rejectsNullableWithDefaultNonNullAAndNullableB(@Nullable Both value) {
+                Box1<Both> box = new Box1<Both>();
+                id1(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id1(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id1(new Both());
+              }
+
+              static class Box2<T extends @Nullable A & B> {}
+              static <T extends @Nullable A & B> T id2(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithNullableAAndDefaultNonNullB(Box2<@Nullable Both> box) {}
+              static void rejectsNullableWithNullableAAndDefaultNonNullB(@Nullable Both value) {
+                Box2<Both> box = new Box2<Both>();
+                id2(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id2(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id2(new Both());
+              }
+
+              static class Box3<T extends B & @Nullable A> {}
+              static <T extends B & @Nullable A> T id3(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithDefaultNonNullBAndNullableA(Box3<@Nullable Both> box) {}
+              static void rejectsNullableWithDefaultNonNullBAndNullableA(@Nullable Both value) {
+                Box3<Both> box = new Box3<Both>();
+                id3(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id3(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id3(new Both());
+              }
+
+              static class Box4<T extends @Nullable B & A> {}
+              static <T extends @Nullable B & A> T id4(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithNullableBAndDefaultNonNullA(Box4<@Nullable Both> box) {}
+              static void rejectsNullableWithNullableBAndDefaultNonNullA(@Nullable Both value) {
+                Box4<Both> box = new Box4<Both>();
+                id4(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id4(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id4(new Both());
+              }
+
+              static class Box5<T extends @NonNull A & @Nullable B> {}
+              static <T extends @NonNull A & @Nullable B> T id5(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithExplicitNonNullAAndNullableB(Box5<@Nullable Both> box) {}
+              static void rejectsNullableWithExplicitNonNullAAndNullableB(@Nullable Both value) {
+                Box5<Both> box = new Box5<Both>();
+                id5(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id5(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id5(new Both());
+              }
+
+              static class Box6<T extends @Nullable A & @NonNull B> {}
+              static <T extends @Nullable A & @NonNull B> T id6(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithNullableAAndExplicitNonNullB(Box6<@Nullable Both> box) {}
+              static void rejectsNullableWithNullableAAndExplicitNonNullB(@Nullable Both value) {
+                Box6<Both> box = new Box6<Both>();
+                id6(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id6(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id6(new Both());
+              }
+
+              static class Box7<T extends @NonNull B & @Nullable A> {}
+              static <T extends @NonNull B & @Nullable A> T id7(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithExplicitNonNullBAndNullableA(Box7<@Nullable Both> box) {}
+              static void rejectsNullableWithExplicitNonNullBAndNullableA(@Nullable Both value) {
+                Box7<Both> box = new Box7<Both>();
+                id7(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id7(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id7(new Both());
+              }
+
+              static class Box8<T extends @Nullable B & @NonNull A> {}
+              static <T extends @Nullable B & @NonNull A> T id8(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithNullableBAndExplicitNonNullA(Box8<@Nullable Both> box) {}
+              static void rejectsNullableWithNullableBAndExplicitNonNullA(@Nullable Both value) {
+                Box8<Both> box = new Box8<Both>();
+                id8(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id8(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id8(new Both());
+              }
+
+              static class Box9<T extends Object & @Nullable A & @Nullable B> {}
+              static <T extends Object & @Nullable A & @Nullable B> T id9(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithDefaultNonNullObjectAB(Box9<@Nullable Both> box) {}
+              static void rejectsNullableWithDefaultNonNullObjectAB(@Nullable Both value) {
+                Box9<Both> box = new Box9<Both>();
+                id9(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id9(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id9(new Both());
+              }
+
+              static class Box10<T extends Object & @Nullable B & @Nullable A> {}
+              static <T extends Object & @Nullable B & @Nullable A> T id10(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithDefaultNonNullObjectBA(Box10<@Nullable Both> box) {}
+              static void rejectsNullableWithDefaultNonNullObjectBA(@Nullable Both value) {
+                Box10<Both> box = new Box10<Both>();
+                id10(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id10(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id10(new Both());
+              }
+
+              static class Box11<T extends @NonNull Object & @Nullable A & @Nullable B> {}
+              static <T extends @NonNull Object & @Nullable A & @Nullable B> T id11(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithExplicitNonNullObjectAB(Box11<@Nullable Both> box) {}
+              static void rejectsNullableWithExplicitNonNullObjectAB(@Nullable Both value) {
+                Box11<Both> box = new Box11<Both>();
+                id11(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id11(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id11(new Both());
+              }
+
+              static class Box12<T extends @NonNull Object & @Nullable B & @Nullable A> {}
+              static <T extends @NonNull Object & @Nullable B & @Nullable A> T id12(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithExplicitNonNullObjectBA(Box12<@Nullable Both> box) {}
+              static void rejectsNullableWithExplicitNonNullObjectBA(@Nullable Both value) {
+                Box12<Both> box = new Box12<Both>();
+                id12(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id12(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id12(new Both());
+              }
+
+              static class Box13<T extends @Nullable Object & A & @Nullable B> {}
+              static <T extends @Nullable Object & A & @Nullable B> T id13(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithNullableObjectAndDefaultNonNullA(Box13<@Nullable Both> box) {}
+              static void rejectsNullableWithNullableObjectAndDefaultNonNullA(@Nullable Both value) {
+                Box13<Both> box = new Box13<Both>();
+                id13(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id13(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id13(new Both());
+              }
+
+              static class Box14<T extends @Nullable Object & @Nullable A & B> {}
+              static <T extends @Nullable Object & @Nullable A & B> T id14(T value) {
+                value.a();
+                return value;
+              }
+              // BUG: Diagnostic contains: cannot be @Nullable
+              void rejectsNullableClassArgumentWithNullableObjectAndDefaultNonNullB(Box14<@Nullable Both> box) {}
+              static void rejectsNullableWithNullableObjectAndDefaultNonNullB(@Nullable Both value) {
+                Box14<Both> box = new Box14<Both>();
+                id14(new Both()).a();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'value'
+                id14(value);
+                // BUG: Diagnostic contains: Type argument cannot be @Nullable
+                Test.<@Nullable Both>id14(new Both());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void overrideSourceWrittenIntersectionBounds() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.*;
+            @NullMarked
+            class Test {
+              interface A { void a(); }
+              interface B { void b(); }
+              interface Parent1<X> {
+                <T extends @Nullable A & @Nullable B> void nullableAB(T value);
+                <T extends @NonNull A & @Nullable B> void nonNullAB(T value);
+                <T extends A & @Nullable B> void defaultNonNullAB(T value);
+              }
+              abstract static class Matching1 implements Parent1<String> {
+                @Override
+                public <T extends @Nullable A & @Nullable B> void nullableAB(T value) {
+                  if (value != null) {
+                    value.a();
+                  }
+                }
+                @Override
+                public <T extends @NonNull A & @Nullable B> void nonNullAB(T value) { value.a(); }
+                @Override
+                public <T extends A & @Nullable B> void defaultNonNullAB(T value) { value.a(); }
+              }
+              abstract static class Mismatching1 implements Parent1<String> {
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a non-null upper bound
+                public <T extends @NonNull A & @Nullable B> void nullableAB(T value) {}
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a @Nullable upper bound
+                public <T extends @Nullable A & @Nullable B> void nonNullAB(T value) {}
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a @Nullable upper bound
+                public <T extends @Nullable A & @Nullable B> void defaultNonNullAB(T value) {}
+              }
+
+              interface Parent2<X> {
+                <T extends @Nullable B & @Nullable A> void nullableBA(T value);
+                <T extends @NonNull B & @Nullable A> void nonNullBA(T value);
+                <T extends B & @Nullable A> void defaultNonNullBA(T value);
+              }
+              abstract static class Matching2 implements Parent2<String> {
+                @Override
+                public <T extends @Nullable B & @Nullable A> void nullableBA(T value) {
+                  if (value != null) {
+                    value.a();
+                  }
+                }
+                @Override
+                public <T extends @NonNull B & @Nullable A> void nonNullBA(T value) { value.a(); }
+                @Override
+                public <T extends B & @Nullable A> void defaultNonNullBA(T value) { value.a(); }
+              }
+              abstract static class Mismatching2 implements Parent2<String> {
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a non-null upper bound
+                public <T extends @NonNull B & @Nullable A> void nullableBA(T value) {}
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a @Nullable upper bound
+                public <T extends @Nullable B & @Nullable A> void nonNullBA(T value) {}
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a @Nullable upper bound
+                public <T extends @Nullable B & @Nullable A> void defaultNonNullBA(T value) {}
+              }
+
+              interface Parent3<X> {
+                <T extends @Nullable Object & @Nullable A & @Nullable B> void nullableObjectAB(T value);
+                <T extends @NonNull Object & @Nullable A & @Nullable B> void nonNullObjectAB(T value);
+                <T extends Object & @Nullable A & @Nullable B> void defaultNonNullObjectAB(T value);
+              }
+              abstract static class Matching3 implements Parent3<String> {
+                @Override
+                public <T extends @Nullable Object & @Nullable A & @Nullable B> void nullableObjectAB(T value) {
+                  if (value != null) {
+                    value.a();
+                  }
+                }
+                @Override
+                public <T extends @NonNull Object & @Nullable A & @Nullable B> void nonNullObjectAB(T value) { value.a(); }
+                @Override
+                public <T extends Object & @Nullable A & @Nullable B> void defaultNonNullObjectAB(T value) { value.a(); }
+              }
+              abstract static class Mismatching3 implements Parent3<String> {
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a non-null upper bound
+                public <T extends @NonNull Object & @Nullable A & @Nullable B> void nullableObjectAB(T value) {}
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a @Nullable upper bound
+                public <T extends @Nullable Object & @Nullable A & @Nullable B> void nonNullObjectAB(T value) {}
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a @Nullable upper bound
+                public <T extends @Nullable Object & @Nullable A & @Nullable B> void defaultNonNullObjectAB(T value) {}
+              }
+
+              interface Parent4<X> {
+                <T extends @Nullable Object & @Nullable B & @Nullable A> void nullableObjectBA(T value);
+                <T extends @NonNull Object & @Nullable B & @Nullable A> void nonNullObjectBA(T value);
+                <T extends Object & @Nullable B & @Nullable A> void defaultNonNullObjectBA(T value);
+              }
+              abstract static class Matching4 implements Parent4<String> {
+                @Override
+                public <T extends @Nullable Object & @Nullable B & @Nullable A> void nullableObjectBA(T value) {
+                  if (value != null) {
+                    value.a();
+                  }
+                }
+                @Override
+                public <T extends @NonNull Object & @Nullable B & @Nullable A> void nonNullObjectBA(T value) { value.a(); }
+                @Override
+                public <T extends Object & @Nullable B & @Nullable A> void defaultNonNullObjectBA(T value) { value.a(); }
+              }
+              abstract static class Mismatching4 implements Parent4<String> {
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a non-null upper bound
+                public <T extends @NonNull Object & @Nullable B & @Nullable A> void nullableObjectBA(T value) {}
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a @Nullable upper bound
+                public <T extends @Nullable Object & @Nullable B & @Nullable A> void nonNullObjectBA(T value) {}
+                @Override
+                // BUG: Diagnostic contains: Method type variable T has a @Nullable upper bound
+                public <T extends @Nullable Object & @Nullable B & @Nullable A> void defaultNonNullObjectBA(T value) {}
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void intersectionComponentAnnotationsThroughGenericMethodCall() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.*;
+            @NullMarked
+            class Test {
+              static class Base {}
+              interface A<X extends @Nullable Object> { X a(); }
+              interface B<X extends @Nullable Object> { X b(); }
+              static <T extends A<@Nullable String> & B<String>> T id1(T value) { return value; }
+              static <T extends A<@Nullable String> & B<String>> void preservesAnnotationsWithAB(T value) {
+                id1(value).b().length();
+                // BUG: Diagnostic contains: dereferenced expression
+                id1(value).a().length();
+                A<@Nullable String> nullableA = id1(value);
+                B<String> nonNullB = id1(value);
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of A: source has @Nullable String where target requires String
+                A<String> nonNullA = id1(value);
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of B: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                B<@Nullable String> nullableB = id1(value);
+              }
+
+              static <T extends B<String> & A<@Nullable String>> T id2(T value) { return value; }
+              static <T extends B<String> & A<@Nullable String>> void preservesAnnotationsWithBA(T value) {
+                id2(value).b().length();
+                // BUG: Diagnostic contains: dereferenced expression
+                id2(value).a().length();
+                A<@Nullable String> nullableA = id2(value);
+                B<String> nonNullB = id2(value);
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of A: source has @Nullable String where target requires String
+                A<String> nonNullA = id2(value);
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of B: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                B<@Nullable String> nullableB = id2(value);
+              }
+
+              static <T extends Base & A<@Nullable String> & B<String>> T id3(T value) { return value; }
+              static <T extends Base & A<@Nullable String> & B<String>> void preservesAnnotationsWithBaseAB(T value) {
+                id3(value).b().length();
+                // BUG: Diagnostic contains: dereferenced expression
+                id3(value).a().length();
+                A<@Nullable String> nullableA = id3(value);
+                B<String> nonNullB = id3(value);
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of A: source has @Nullable String where target requires String
+                A<String> nonNullA = id3(value);
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of B: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                B<@Nullable String> nullableB = id3(value);
+              }
+
+              static <T extends Base & B<String> & A<@Nullable String>> T id4(T value) { return value; }
+              static <T extends Base & B<String> & A<@Nullable String>> void preservesAnnotationsWithBaseBA(T value) {
+                id4(value).b().length();
+                // BUG: Diagnostic contains: dereferenced expression
+                id4(value).a().length();
+                A<@Nullable String> nullableA = id4(value);
+                B<String> nonNullB = id4(value);
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of A: source has @Nullable String where target requires String
+                A<String> nonNullA = id4(value);
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of B: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                B<@Nullable String> nullableB = id4(value);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void intersectionComponentAnnotationsThroughGenericClassCall() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.List;
+            import org.jspecify.annotations.*;
+            @NullMarked
+            class Test {
+              static class Base {}
+              interface A<X> { X a(); }
+              interface B<X> { X b(); }
+              static class Box1<T extends A<List<@Nullable String>> & B<List<String>>> {
+                final T value;
+                Box1(T value) { this.value = value; }
+                T get() { return value; }
+              }
+              static <T extends A<List<@Nullable String>> & B<List<String>>> void preservesAnnotationsWithAB(T value) {
+                Box1<T> box = new Box1<T>(value);
+                box.get().b().get(0).length();
+                // BUG: Diagnostic contains: dereferenced expression
+                box.get().a().get(0).length();
+                A<List<@Nullable String>> nullableA = box.get();
+                B<List<String>> nonNullB = box.get();
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
+                A<List<String>> nonNullA = box.get();
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                B<List<@Nullable String>> nullableB = box.get();
+              }
+
+              static class Box2<T extends B<List<String>> & A<List<@Nullable String>>> {
+                final T value;
+                Box2(T value) { this.value = value; }
+                T get() { return value; }
+              }
+              static <T extends B<List<String>> & A<List<@Nullable String>>> void preservesAnnotationsWithBA(T value) {
+                Box2<T> box = new Box2<T>(value);
+                box.get().b().get(0).length();
+                // BUG: Diagnostic contains: dereferenced expression
+                box.get().a().get(0).length();
+                A<List<@Nullable String>> nullableA = box.get();
+                B<List<String>> nonNullB = box.get();
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
+                A<List<String>> nonNullA = box.get();
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                B<List<@Nullable String>> nullableB = box.get();
+              }
+
+              static class Box3<T extends Base & A<List<@Nullable String>> & B<List<String>>> {
+                final T value;
+                Box3(T value) { this.value = value; }
+                T get() { return value; }
+              }
+              static <T extends Base & A<List<@Nullable String>> & B<List<String>>> void preservesAnnotationsWithBaseAB(T value) {
+                Box3<T> box = new Box3<T>(value);
+                box.get().b().get(0).length();
+                // BUG: Diagnostic contains: dereferenced expression
+                box.get().a().get(0).length();
+                A<List<@Nullable String>> nullableA = box.get();
+                B<List<String>> nonNullB = box.get();
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
+                A<List<String>> nonNullA = box.get();
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                B<List<@Nullable String>> nullableB = box.get();
+              }
+
+              static class Box4<T extends Base & B<List<String>> & A<List<@Nullable String>>> {
+                final T value;
+                Box4(T value) { this.value = value; }
+                T get() { return value; }
+              }
+              static <T extends Base & B<List<String>> & A<List<@Nullable String>>> void preservesAnnotationsWithBaseBA(T value) {
+                Box4<T> box = new Box4<T>(value);
+                box.get().b().get(0).length();
+                // BUG: Diagnostic contains: dereferenced expression
+                box.get().a().get(0).length();
+                A<List<@Nullable String>> nullableA = box.get();
+                B<List<String>> nonNullB = box.get();
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
+                A<List<String>> nonNullA = box.get();
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                B<List<@Nullable String>> nullableB = box.get();
+              }
+            }
+            """)
+        .doTest();
+  }
 
   @Test
   public void genericNonNullIdentityFunction() {
@@ -270,7 +975,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     Foo<@Nullable Object> f5 = Foo.makeNonNull(null);
                     // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                     Foo<Object> f6 = Foo.makeNonNull(null);
-                    // BUG: Diagnostic contains: incompatible types:
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                     Foo<@Nullable Object> f7 = Foo.makeNonNull(new Object());
                     Foo<Object> f8 = Foo.makeNonNull(new Object());
                   }
@@ -325,7 +1030,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     static void test(Foo<@Nullable Object> f1, Foo<Object> f2) {
                         // no error expected
                         Foo<@Nullable Object> result = Foo.create(null, f1);
-                        // BUG: Diagnostic contains: incompatible types: Foo<Object> cannot be converted to Foo<@Nullable Object>
+                        // BUG: Diagnostic contains: incompatible nullability in type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                         Foo<@Nullable Object> result2 = Foo.create(null, f2);
                     }
                 }
@@ -412,9 +1117,9 @@ public class GenericMethodTests extends NullAwayTestsBase {
               }
               static void test(Foo<Void, Void> f) {
                 Foo<Integer, ArrayList<String>> fooNonNull_1 = f.nonNullTest();
-                // BUG: Diagnostic contains: incompatible types:
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of ArrayList: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 Foo<Integer, ArrayList<@Nullable String>> fooNonNull_2 = f.nonNullTest();
-                // BUG: Diagnostic contains: incompatible types:
+                // BUG: Diagnostic contains: incompatible nullability in type argument for K of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Integer where target requires @Nullable Integer
                 Foo<@Nullable Integer, ArrayList<String>> fooNonNull_3 = f.nonNullTest();
                 Foo<Integer, ArrayList<String>> fooNull_1 = f.nullTest();
                 Foo<Integer, ArrayList<@Nullable String>> fooNull_2 = f.nullTest();
@@ -456,7 +1161,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     Foo<Foo<Object>[]> f3 = Foo.test1Null(null);
                     Foo<Foo<@Nullable Object>[]> f4 = Foo.test1Null(null);
                     Foo<Foo<Object>[]> f5 = Foo.test1Nonnull(new Object());
-                    // BUG: Diagnostic contains: incompatible types:
+                    // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                     Foo<Foo<@Nullable Object>[]> f6 = Foo.test1Nonnull(new Object());
                     // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                     Foo<Foo<Object>[]> f7 = Foo.test1Nonnull(null);
@@ -468,7 +1173,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     Foo<Object>[] f11 = Foo.test2Null(null);
                     Foo<@Nullable Object>[] f12 = Foo.test2Null(null);
                     Foo<Object>[] f13 = Foo.test2Nonnull(new Object());
-                    // BUG: Diagnostic contains: incompatible types:
+                    // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                     Foo<@Nullable Object>[] f14 = Foo.test2Nonnull(new Object());
                     // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                     Foo<Object>[] f15 = Foo.test2Nonnull(null);
@@ -492,7 +1197,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 static class Bar<T extends @Nullable Object> {}
                 abstract <U> Bar<U> make(Bar<U> other);
                 void test(Bar<Bar<String>> other) {
-                    // BUG: Diagnostic contains: incompatible types: Bar<Bar<String>> cannot be converted to Bar<Bar<@Nullable String>>
+                    // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Bar: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                     Bar<Bar<@Nullable String>> unused = make(other);
                 }
             }
@@ -559,6 +1264,58 @@ public class GenericMethodTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void explicitTypeArgumentsInstantiateAGenericConstructorAsTheyDoAGenericMethod() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static class Consumer {
+                <U extends @Nullable Object> Consumer(Box<U> input) {}
+              }
+              static <U extends @Nullable Object> void consume(Box<U> input) {}
+              void nullableTypeArgumentToConstructor(Box<@Nullable String> nullable) {
+                new <@Nullable String>Consumer(nullable);
+              }
+              void nullableTypeArgumentToMethod(Box<@Nullable String> nullable) {
+                Test.<@Nullable String>consume(nullable);
+              }
+              void nonNullTypeArgumentToConstructor(Box<@Nullable String> nullable) {
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: source has @Nullable String where target requires String
+                new <String>Consumer(nullable);
+              }
+              void nonNullTypeArgumentToMethod(Box<@Nullable String> nullable) {
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: source has @Nullable String where target requires String
+                Test.<String>consume(nullable);
+              }
+              void nullableTypeArgumentToConstructorWithANonNullBox(Box<String> nonNull) {
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
+                new <@Nullable String>Consumer(nonNull);
+              }
+              void inferredTypeArgumentToConstructor(Box<@Nullable String> nullable) {
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: source has @Nullable String where target requires U
+                new Consumer(nullable);
+              }
+              static <T extends @Nullable Object> Box<T> make() {
+                return new Box<>();
+              }
+              void nullableTypeArgumentToConstructorWithAGenericCall() {
+                new <@Nullable String>Consumer(make());
+              }
+              void nullableTypeArgumentToMethodWithAGenericCall() {
+                Test.<@Nullable String>consume(make());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void inferGenericConstructorTypeVariable() {
     makeHelper()
         .addSourceLines(
@@ -605,7 +1362,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     this.<String>foo(f);
                 }
                 void testPositive(Function<String, String> f) {
-                    // BUG: Diagnostic contains: incompatible types: Function<String, String> cannot be converted to
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Function and 1 other differing position: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                     this.<String>foo(f);
                 }
                 void testPositive2(Function<@Nullable String, @Nullable String> f) {
@@ -768,7 +1525,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     return Foo.makeNonNull(null);
                   }
                   static Foo<@Nullable Object> makeNonNullInvalid2() {
-                    // BUG: Diagnostic contains: incompatible types:
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                     return Foo.makeNonNull(new Object());
                   }
                   static Foo<Object> makeNonNullValid() {
@@ -810,7 +1567,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     handleFooNullable(Foo.makeNonNull(null));
                     // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                     handleFooNonNull(Foo.makeNonNull(null));
-                    // BUG: Diagnostic contains: incompatible types: Foo<Object>
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                     handleFooNullable(Foo.makeNonNull(new Object()));
                     handleFooNonNull(Foo.makeNonNull(new Object()));
                   }
@@ -827,7 +1584,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                     handleFooNullableVarargs(Foo.makeNonNull(null));
                     // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                     handleFooNonNullVarargs(Foo.makeNonNull(null));
-                    // BUG: Diagnostic contains: incompatible types: Foo<Object>
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Object where target requires @Nullable Object
                     handleFooNullableVarargs(Foo.makeNonNull(new Object()));
                     handleFooNonNullVarargs(Foo.makeNonNull(new Object()));
                   }
@@ -1240,7 +1997,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 }
                 Foo<String> foo1 = make(new String[] { "hello", "world" });
                 Foo<@Nullable String> foo2 = make(new @Nullable String[] { "hello", null, "world" });
-                // BUG: Diagnostic contains: incompatible types:
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable String where target requires String
                 Foo<String> foo3 = make(new @Nullable String[] { "hello", null, "world" });
                 Foo<@Nullable String> foo4 = make(new String[] { "hello", "world" });
             }
@@ -1342,7 +2099,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 String s2 = f(arr, "hi");
                 // legal
                 s2.hashCode();
-                // BUG: Diagnostic contains: incompatible types: @Nullable String []
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable String where target requires String
                 stringField = f(arr2, "hi");
               }
             }
@@ -1549,6 +2306,18 @@ public class GenericMethodTests extends NullAwayTestsBase {
   @Test
   public void capturedTypeAtNullUnmarkedBoundary() {
     makeHelper()
+        .expectErrorMessage(
+            "CAPTURE_FROM_UNMARKED",
+            message ->
+                message.contains(
+                    """
+                    incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable Object where target requires Object
+                        source: Foo<capture of ?>
+                                    ^^^^^^^^^^^^
+                        target: Foo<?>
+                                    ^ implicit upper bound: Object (from T of Foo)
+                        note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
+                    """))
         .addSourceLines(
             "Test.java",
             """
@@ -1574,7 +2343,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
 
               static Foo<?> getReturnType() {
                 var returnType = Api.convert(Api.wildcard());
-                // BUG: Diagnostic contains: incompatible types: Foo<capture of ?> cannot be converted to Foo<?> (target wildcard upper bound is Object; source wildcard upper bound is @Nullable Object; source wildcard is the type argument for type variable T of Box)
+                // BUG: Diagnostic matches: CAPTURE_FROM_UNMARKED
                 return returnType;
               }
             }
@@ -1585,6 +2354,18 @@ public class GenericMethodTests extends NullAwayTestsBase {
   @Test
   public void capturedTypeGetsDirectNullableAnnotationFromTypeVariableUse() {
     makeHelper()
+        .expectErrorMessage(
+            "CAPTURE_FROM_MARKED",
+            message ->
+                message.contains(
+                    """
+                    incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable Object where target requires Object
+                        source: Foo<@Nullable capture of ?>
+                                    ^^^^^^^^^^^^^^^^^^^^^^
+                        target: Foo<? extends Object>
+                                              ^^^^^^
+                        note: capture of ? is a captured wildcard whose upper bound is @Nullable Object.
+                    """))
         .addSourceLines(
             "Test.java",
             """
@@ -1602,7 +2383,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
               }
 
               static Foo<? extends Object> test(Holder<?> holder) {
-                // BUG: Diagnostic contains: incompatible types: Foo<@Nullable capture of ?> cannot be converted to Foo<? extends Object> (target wildcard upper bound is Object; source wildcard upper bound is @Nullable Object; source wildcard is the type argument for type variable T of Holder)
+                // BUG: Diagnostic matches: CAPTURE_FROM_MARKED
                 return holder.value;
               }
             }
@@ -1738,7 +2519,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
               class Box<T extends @Nullable Object> {}
               <U extends @Nullable Object> void swapBoxes(Box<U> box1, Box<U> box2) {}
               void testPositive(Box<String> box1, Box<@Nullable String> box2) {
-                // BUG: Diagnostic contains: incompatible types: Test.Box<@Nullable String> cannot be converted to Test.Box<String>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 swapBoxes(box1, box2);
               }
               void TestNegative(Box<@Nullable String> box1, Box<@Nullable String> box2) {
@@ -1833,7 +2614,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
               }
               // tests that our repair computes a consistent substitution for the type variables
               void test2() {
-                // BUG: Diagnostic contains: incompatible types: Supplier<OuterT> cannot be converted to Supplier<@Nullable OuterT>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Supplier: a non-wildcard type argument must have the same nullability in source and target; source has OuterT where target requires @Nullable OuterT
                 acceptTwoSup(sup, sup2);
               }
             }
@@ -1880,10 +2661,14 @@ public class GenericMethodTests extends NullAwayTestsBase {
         .doTest();
   }
 
-  @Ignore("https://github.com/uber/NullAway/issues/1493")
   @Test
-  public void issue1493() {
-    makeHelper()
+  public void issue1493RequireNonNullElseWithJdkModels() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                Arrays.asList(
+                    "-XepOpt:NullAway:AnnotatedPackages=com.uber",
+                    "-XepOpt:NullAway:WarnOnGenericInferenceFailure=true",
+                    "-XepOpt:NullAway:JSpecifyJDKModels=true")))
         .addSourceLines(
             "Test.java",
             """
@@ -1893,6 +2678,38 @@ public class GenericMethodTests extends NullAwayTestsBase {
             @NullMarked
             class Test {
               String nonNullElse(@Nullable String nullableString, String defaultValue) {
+                return Objects.requireNonNullElse(nullableString, defaultValue);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * Without the JSpecify JDK models, {@code Objects.requireNonNullElse} is unannotated: the
+   * {@code @Nullable} argument and the {@code @NonNull} return constrain its {@code T} both ways,
+   * so the inference failure (https://github.com/uber/NullAway/issues/1493) is still reported. The
+   * flags differ from those of {@link #issue1493RequireNonNullElseWithJdkModels()} only in {@code
+   * JSpecifyJDKModels}, so the pair shows that the models remove the warning.
+   */
+  @Test
+  public void issue1493RequireNonNullElseWithoutJdkModels() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                Arrays.asList(
+                    "-XepOpt:NullAway:AnnotatedPackages=com.uber",
+                    "-XepOpt:NullAway:WarnOnGenericInferenceFailure=true",
+                    "-XepOpt:NullAway:JSpecifyJDKModels=false")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Objects;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              String nonNullElse(@Nullable String nullableString, String defaultValue) {
+                // BUG: Diagnostic contains: inference failure: type variable T constrained to be both @NonNull and @Nullable
                 return Objects.requireNonNullElse(nullableString, defaultValue);
               }
             }
@@ -1929,7 +2746,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                   .or(new Foo<@Nullable String>());
 
               // a true positive case
-              // BUG: Diagnostic contains: incompatible types: Foo<@Nullable String> cannot be converted to Foo<String>
+              // BUG: Diagnostic contains: incompatible nullability in type argument for T of Foo: source has @Nullable String where target requires String
               static Foo<String> WRONG =
                 Foo.of(new Foo<@Nullable String>()).or(new Foo<@Nullable String>());
             }
@@ -1966,7 +2783,8 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 // an error here.
                 m(cache.policy().refreshes());
               }
-            }""")
+            }
+            """)
         .doTest();
   }
 
@@ -1984,10 +2802,11 @@ public class GenericMethodTests extends NullAwayTestsBase {
               static class Box<T extends @Nullable Object> {}
               static <T extends @Nullable Object> void accept(Box<@Nullable T> box) {}
               void test(Box<CompletableFuture<Object>> box) {
-                // BUG: Diagnostic contains: incompatible types: Box<CompletableFuture<Object>> cannot be converted to Box<@Nullable CompletableFuture<Object>>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: a non-wildcard type argument must have the same nullability in source and target; source has CompletableFuture<Object> where target requires @Nullable CompletableFuture<Object>
                 accept(box);
               }
-            }""")
+            }
+            """)
         .doTest();
   }
 
@@ -2486,6 +3305,153 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 String u = first(new Box<>(s), new Box<>(t));
                 // BUG: Diagnostic contains: dereferenced expression 'u' is @Nullable
                 u.hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void inferenceFromEnclosingTypeArguments() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            import java.util.function.Consumer;
+            @NullMarked
+            public class Test {
+              static class Outer<X extends @Nullable Object> {
+                class Inner {
+                  class Deepest {}
+                }
+                class SubInner extends Inner {}
+              }
+              static <T extends @Nullable Object> void takeInner(Outer<T>.Inner inner) {}
+              static <T> void takeNonNullInner(Outer<T>.Inner inner) {}
+              static <T extends @Nullable Object> T valueOf(Outer<T>.Inner inner) {
+                throw new UnsupportedOperationException();
+              }
+              static <T extends @Nullable Object> T deepestValueOf(Outer<T>.Inner.Deepest deepest) {
+                throw new UnsupportedOperationException();
+              }
+              static <T extends @Nullable Object> void takeConsumer(Consumer<Outer<T>.Inner> consumer) {}
+              static <T> void takeNonNullConsumer(Consumer<Outer<T>.Inner> consumer) {}
+              static void refNullable(Outer<@Nullable String>.Inner inner) {}
+              static void refNonNull(Outer<String>.Inner inner) {}
+              void argument(Outer<@Nullable String>.Inner nullableInner, Outer<String>.Inner nonNullInner) {
+                takeInner(nullableInner);
+                takeInner(nonNullInner);
+                // BUG: Diagnostic contains: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull
+                takeNonNullInner(nullableInner);
+                takeNonNullInner(nonNullInner);
+              }
+              void inferredReturn(Outer<@Nullable String>.Inner nullableInner, Outer<String>.Inner nonNullInner) {
+                // BUG: Diagnostic contains: dereferenced expression 'valueOf(nullableInner)' is @Nullable
+                valueOf(nullableInner).hashCode();
+                valueOf(nonNullInner).hashCode();
+              }
+              void subclass(Outer<@Nullable String>.SubInner nullableSub, Outer<String>.SubInner nonNullSub) {
+                // BUG: Diagnostic contains: dereferenced expression 'valueOf(nullableSub)' is @Nullable
+                valueOf(nullableSub).hashCode();
+                valueOf(nonNullSub).hashCode();
+              }
+              void twoLevels(
+                  Outer<@Nullable String>.Inner.Deepest nullableDeepest, Outer<String>.Inner.Deepest nonNullDeepest) {
+                // BUG: Diagnostic contains: dereferenced expression 'deepestValueOf(nullableDeepest)' is @Nullable
+                deepestValueOf(nullableDeepest).hashCode();
+                deepestValueOf(nonNullDeepest).hashCode();
+              }
+              void methodReference() {
+                takeConsumer(Test::refNullable);
+                takeConsumer(Test::refNonNull);
+                // BUG: Diagnostic contains: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull
+                takeNonNullConsumer(Test::refNullable);
+                takeNonNullConsumer(Test::refNonNull);
+              }
+              void anonymousSubclass() {
+                // BUG: Diagnostic contains: dereferenced expression 'valueOf(new Outer<@Nullable String>().new Inner() {})' is @Nullable
+                valueOf(new Outer<@Nullable String>().new Inner() {}).hashCode();
+                valueOf(new Outer<String>().new Inner() {}).hashCode();
+              }
+              void explicitlyTypedLambda() {
+                takeConsumer((Outer<@Nullable String>.Inner inner) -> {});
+                takeConsumer((Outer<String>.Inner inner) -> {});
+                // BUG: Diagnostic contains: type variable T is constrained to be @Nullable, but its upper bound requires it to be @NonNull
+                takeNonNullConsumer((Outer<@Nullable String>.Inner inner) -> {});
+                takeNonNullConsumer((Outer<String>.Inner inner) -> {});
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * Inference keeps only the top-level nullability of a type argument (issue #1585), so the
+   * qualifier's {@code @Nullable} type argument is lost from {@code X}, and the argument no longer
+   * matches the inferred parameter type. Both expected errors are false positives, kept until
+   * inference keeps nested nullness (issues #1585 and #2098).
+   */
+  @Test
+  public void qualifiedInnerCreationAsGenericArgumentLosesNestedNullness() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Outer<O extends @Nullable Object> {
+                class Inner {
+                  Inner(O o) {}
+                }
+                class GInner<G extends @Nullable Object> {
+                  GInner(O o) {}
+                }
+              }
+              static <X extends @Nullable Object> X id(X x) {
+                return x;
+              }
+              void nullableQualifier(Outer<@Nullable String> o) {
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for O of Outer: source has @Nullable String where target requires String
+                id(o.new Inner(""));
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for O of Outer: source has @Nullable String where target requires String
+                id(o.new GInner<String>(""));
+              }
+              void nonNullQualifier(Outer<String> o) {
+                id(o.new Inner(""));
+                id(o.new GInner<String>(""));
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void anonymousInnerClassOfGenericOuterAsArgument() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            public class Test<K, V> {
+              private abstract class Task<T> {
+                abstract @Nullable T execute();
+              }
+              private <T> @Nullable T doTask(Task<T> task) {
+                return task.execute();
+              }
+              @Nullable V get() {
+                return doTask(new Task<V>() {
+                  @Override
+                  @Nullable V execute() {
+                    return null;
+                  }
+                });
               }
             }
             """)

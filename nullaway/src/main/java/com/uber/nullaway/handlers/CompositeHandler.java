@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2017 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway.handlers;
@@ -41,6 +36,7 @@ import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.util.Context;
 import com.uber.nullaway.ErrorMessage;
+import com.uber.nullaway.LibraryModels.PolyNullLocation;
 import com.uber.nullaway.MethodParameterNullness;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.Nullness;
@@ -103,6 +99,27 @@ class CompositeHandler implements Handler {
     for (Handler h : handlers) {
       h.onMatchMethodReference(tree, methodAnalysisContext);
     }
+  }
+
+  @Override
+  public NullnessHint onMethodReferenceReturnNullnessHint(
+      Symbol.MethodSymbol referencedMethod,
+      Symbol.MethodSymbol functionalInterfaceMethod,
+      Type.MethodType functionalInterfaceMethodType,
+      boolean isUnbound,
+      VisitorState state) {
+    NullnessHint result = NullnessHint.UNKNOWN;
+    for (Handler h : handlers) {
+      result =
+          result.merge(
+              h.onMethodReferenceReturnNullnessHint(
+                  referencedMethod,
+                  functionalInterfaceMethod,
+                  functionalInterfaceMethodType,
+                  isUnbound,
+                  state));
+    }
+    return result;
   }
 
   @Override
@@ -374,6 +391,33 @@ class CompositeHandler implements Handler {
       currentType = h.onOverrideMethodType(methodSymbol, currentType, state, invocationTree);
     }
     return currentType;
+  }
+
+  @Override
+  public ImmutableSet<PolyNullLocation> onGetPolyNullLocations(
+      Symbol.MethodSymbol methodSymbol, VisitorState state) {
+    ImmutableSet<PolyNullLocation> result = ImmutableSet.of();
+    Handler previousOwner = null;
+    for (Handler h : handlers) {
+      ImmutableSet<PolyNullLocation> locations = h.onGetPolyNullLocations(methodSymbol, state);
+      if (locations.isEmpty()) {
+        continue;
+      }
+      PolyNullLocation.validateNoReceiverLocations(locations, String.valueOf(methodSymbol));
+      if (previousOwner != null) {
+        throw new IllegalArgumentException(
+            "Multiple handlers provide PolyNull locations for "
+                + methodSymbol
+                + ": "
+                + previousOwner.getClass().getName()
+                + " and "
+                + h.getClass().getName());
+      }
+      PolyNullLocation.validateHasNestedLocation(locations, String.valueOf(methodSymbol));
+      previousOwner = h;
+      result = locations;
+    }
+    return result;
   }
 
   @Override

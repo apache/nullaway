@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
@@ -127,7 +144,7 @@ public class JSpecifyJDKModelsTest extends NullAwayTestsBase {
               }
 
               static boolean callOwnExtendsObject(Collection<@Nullable String> collection) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has @Nullable String where target requires Object
                 return ownExtendsObject(collection);
               }
             }
@@ -235,6 +252,31 @@ public class JSpecifyJDKModelsTest extends NullAwayTestsBase {
   }
 
   @Test
+  public void supplierGetWithNullableTypeArgumentIsNullable() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static <R> void nullableTypeArgument(Supplier<@Nullable R> supplier) {
+                Object foo = supplier.get();
+                // BUG: Diagnostic contains: dereferenced expression 'foo' is @Nullable
+                foo.toString();
+              }
+              static <R> void nonNullTypeArgument(Supplier<R> supplier) {
+                Object foo = supplier.get();
+                foo.toString();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void biConsumerNullableUpperBound() {
     makeHelper()
         .addSourceLines(
@@ -333,7 +375,8 @@ public class JSpecifyJDKModelsTest extends NullAwayTestsBase {
                         s.hashCode();
                     });
                 }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -361,7 +404,8 @@ public class JSpecifyJDKModelsTest extends NullAwayTestsBase {
                         .filter(Objects::nonNull)
                         .toList();
                 }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -488,7 +532,7 @@ public class JSpecifyJDKModelsTest extends NullAwayTestsBase {
                 return list.toArray();
               }
               static Object[] invalidCall(List<String> list) {
-                // BUG: Diagnostic contains: incompatible types: @Nullable Object [] cannot be converted to Object []
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable Object where target requires Object
                 return list.toArray();
               }
               static class DelegatingList extends AbstractList<String> {
@@ -549,6 +593,81 @@ public class JSpecifyJDKModelsTest extends NullAwayTestsBase {
               // BUG: Diagnostic contains: Method type variable T has a non-null upper bound
               public <T> ServerSocket setOption(SocketOption<T> name, T value) throws IOException {
                 return this;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /** The models give {@code Map.of} and {@code List.of} non-null type parameters (issue #1236). */
+  @Test
+  public void collectionFactoriesRejectNullableArguments() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.Map;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static @Nullable String maybe() {
+                return null;
+              }
+              Map<String, String> nullableKey() {
+                // BUG: Diagnostic contains: passing @Nullable parameter 'maybe()'
+                return Map.of(maybe(), "v");
+              }
+              Map<String, String> nullableValue() {
+                // BUG: Diagnostic contains: passing @Nullable parameter 'maybe()'
+                return Map.of("k", maybe());
+              }
+              List<String> nullableElement() {
+                // BUG: Diagnostic contains: passing @Nullable parameter 'maybe()'
+                return List.of(maybe());
+              }
+              Map<String, String> nonNullKeyAndValue() {
+                return Map.of("k", "v");
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * The models make the parameter of {@code Object.equals} {@code @Nullable}, so an override must
+   * accept null too (issue #672).
+   */
+  @Test
+  public void equalsOverrideMustAcceptNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class NonNullParameter {
+              @Override
+              // BUG: Diagnostic contains: parameter o is @NonNull, but parameter in superclass method java.lang.Object.equals(java.lang.Object) is @Nullable
+              public boolean equals(Object o) {
+                return o == this;
+              }
+              @Override
+              public int hashCode() {
+                return 0;
+              }
+            }
+            @NullMarked
+            class NullableParameter {
+              @Override
+              public boolean equals(@Nullable Object o) {
+                return o == this;
+              }
+              @Override
+              public int hashCode() {
+                return 0;
               }
             }
             """)

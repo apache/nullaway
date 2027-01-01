@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.uber.nullaway.NullAwayTestsBase;
@@ -185,7 +202,7 @@ public class ConditionalExprTests extends NullAwayTestsBase {
                 var inferredFromInitializer = flag ? box(null) : box("fallback");
                 // TODO: we should infer Box<@Nullable Object> (or something like that) as the type
                 // of inferredFromInitializer, but currently we do not.  When we do, the next line
-                // should cause a NullAway warning.  Related to https://github.com/uber/NullAway/issues/1633
+                // should cause a NullAway warning.  See https://github.com/uber/NullAway/issues/2038
                 inferredFromInitializer.get().hashCode();
                 Box<@Nullable String> explicitNullableTarget =
                     flag ? box(null) : box("fallback");
@@ -274,6 +291,10 @@ public class ConditionalExprTests extends NullAwayTestsBase {
               }
               void test(boolean flag) {
                 var inferredFromInitializer = flag ? new Box<>(null) : new Box<>("fallback");
+                // TODO: we should infer Box<@Nullable Object> (or something like that) as the type
+                // of inferredFromInitializer, but currently we do not.  When we do, the next line
+                // should cause a NullAway warning.  See https://github.com/uber/NullAway/issues/2038
+                inferredFromInitializer.get().hashCode();
                 Box<@Nullable String> explicitNullableTarget =
                     flag ? new Box<>(null) : new Box<>("fallback");
                 Box<String> explicitNonNullTarget =
