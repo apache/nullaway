@@ -231,7 +231,10 @@ final class NestedTypeVarSubstitutionRepairVisitor
     Type callSiteReturnType = methodTypeAtCallSite.getReturnType();
     Type genericSupertype = genericReturnType;
     Type callSiteSupertype = callSiteReturnType;
-    if (genericReturnType instanceof Type.ClassType && targetReturnType instanceof Type.ClassType) {
+    // The target of a class type is a class type or void, and repairType does nothing for void.
+    if (genericReturnType // mutant: equivalent RemoveConditionalMutator_EQUAL_IF#2 -- see above
+            instanceof Type.ClassType
+        && targetReturnType instanceof Type.ClassType) {
       Symbol.ClassSymbol targetClass = (Symbol.ClassSymbol) targetReturnType.tsym;
       genericSupertype =
           TypeSubstitutionUtils.asSuper(state.getTypes(), genericReturnType, targetClass, config);

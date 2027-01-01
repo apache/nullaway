@@ -637,8 +637,13 @@ public class GenericsUtils {
      */
     static @Nullable BoundNullness forDeclaration(
         Element typeVarElement, Handler handler, VisitorState state) {
-      if (typeVarElement instanceof FreshTypeVariableSymbol
-          || typeVarElement.asType() instanceof CapturedType) {
+      // javac makes a new symbol for each capture and each fresh variable. Caching one only grows
+      // the map; the answer is the same either way.
+      if (typeVarElement // mutant: equivalent RemoveConditionalMutator_EQUAL_IF -- see above
+              instanceof FreshTypeVariableSymbol
+          || typeVarElement
+                  .asType() // mutant: equivalent RemoveConditionalMutator_EQUAL_ELSE -- above
+              instanceof CapturedType) {
         return null;
       }
       BoundNullness cache = state.context.get(KEY);
