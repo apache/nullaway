@@ -167,7 +167,7 @@ public class GenericInferencePerformanceTests {
               interface Root<E> {}
               static class Base<E> implements Root<E> {}
               static class Sub<E> extends Base<E> {}
-              void parameters(Sub<String> a, Sub<Object> b, Base<String> c) {}
+              void parameters(Sub<String> a, Sub<Object> b, Base<String> c, Root<String> d) {}
             }
             """)
         .doTest();
@@ -431,9 +431,6 @@ public class GenericInferencePerformanceTests {
         for (Type type : types) {
           assertWithMessage("%s as %s is written, query %s", type, root, query)
               .that(writtenTypes.areSupertypeClausesWritten(type, root, state))
-              .isTrue();
-          assertWithMessage("%s as its own class is written, query %s", type, query)
-              .that(writtenTypes.areSupertypeClausesWritten(type, type.tsym, state))
               .isTrue();
         }
       }

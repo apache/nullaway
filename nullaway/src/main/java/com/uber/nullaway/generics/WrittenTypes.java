@@ -280,7 +280,7 @@ class WrittenTypes {
                 ? castToNonNull(ASTHelpers.getType(methodCall.getMethodSelect()))
                 : ((JCTree.JCNewClass) call).constructorType,
             index);
-    // javac passes the enclosing instance of an anonymous class as the first argument
+    // javac passes the enclosing instance that an anonymous class names as the first argument
     if (method.getParameters().size() != called.getParameters().size()
         || countParts(instantiatedType) != countParts(declaredType)) {
       return false;

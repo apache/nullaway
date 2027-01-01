@@ -6382,6 +6382,11 @@ public class WildcardTests extends NullAwayTestsBase {
                     // BUG: Diagnostic contains: Conditional expression must have type Box<? extends Object>
                     : b);
               }
+              Box<? extends Object> conditionalInAReturn(boolean c, Box<T> b, Box<Object> o) {
+                return c ? o
+                    // BUG: Diagnostic contains: Conditional expression must have type Box<? extends Object>
+                    : b;
+              }
               void conditionalInAnArgument(boolean c, Box<T> b, Box<Object> o) {
                 take(c ? o
                     // BUG: Diagnostic contains: Conditional expression must have type Box<? extends Object>
