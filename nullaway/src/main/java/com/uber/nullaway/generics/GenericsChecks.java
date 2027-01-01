@@ -1626,7 +1626,7 @@ public final class GenericsChecks {
   }
 
   /** How much of a declaration an inference failure message names, from least to most. */
-  private enum DeclarationDetail {
+  enum DeclarationDetail {
     /** The simple name of the class, and the name of the method. */
     SIMPLE_CLASS_NAME,
     /** The flat name of the class, such as {@code java.util.List}, and the name of the method. */
@@ -1640,8 +1640,7 @@ public final class GenericsChecks {
    * as {@code E of List.copyOf}, so that type variables of one name declared by different classes
    * or methods can be told apart.
    */
-  private static String withDeclaringElement(
-      Element typeVariable, DeclarationDetail detail, VisitorState state) {
+  String withDeclaringElement(Element typeVariable, DeclarationDetail detail, VisitorState state) {
     Symbol owner = ((Symbol) typeVariable).owner;
     String declaration;
     if (owner instanceof Symbol.MethodSymbol method) {
@@ -5173,11 +5172,10 @@ public final class GenericsChecks {
 
   /**
    * Prints simple type names for error messages using the annotation rules of {@link
-   * GenericTypePrettyPrintingVisitor}. Wildcards omit their own annotations. This unconfigured
-   * printer also omits non-null projections on type variables.
+   * GenericTypePrettyPrintingVisitor}.
    */
-  static String prettyTypeForError(Type type, VisitorState state) {
-    return new GenericTypePrettyPrintingVisitor(state, java.util.List.of(), null).print(type);
+  private String prettyTypeForError(Type type, VisitorState state) {
+    return new GenericTypePrettyPrintingVisitor(state, java.util.List.of(), config).print(type);
   }
 
   /**

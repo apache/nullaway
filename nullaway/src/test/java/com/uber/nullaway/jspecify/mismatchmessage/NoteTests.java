@@ -17,6 +17,9 @@
 
 package com.uber.nullaway.jspecify.mismatchmessage;
 
+import com.google.errorprone.CompilationTestHelper;
+import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 
@@ -795,7 +798,7 @@ public class NoteTests extends MismatchMessageTestBase {
                             ^
                 target: Box<? extends Object>
                                       ^^^^^^
-                note: S in the source has no nullness annotation and allows null, because T extends @Nullable Object.
+                note: S in the source has no nullness annotation and allows null, because its upper bound reaches T, which extends @Nullable Object.
             """,
             "LOWER",
             """
@@ -816,6 +819,79 @@ public class NoteTests extends MismatchMessageTestBase {
           Box<? super T> lower = sink;
         }
         """);
+  }
+
+  @Test
+  public void theNoteNamesTheDeclarationOfABoundWithTheSameNameAsTheTypeVariable() {
+    assertMessages(
+        Map.of(
+            "SOURCE",
+            """
+            incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
+                source: Box<T>
+                            ^
+                target: Box<? extends Object>
+                                      ^^^^^^
+                note: T in the source has no nullness annotation and allows null, because its upper bound reaches T of Outer, which extends @Nullable Object.
+            """,
+            "TARGET",
+            """
+            incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of T
+                source: Box<Object>
+                            ^^^^^^
+                target: Box<? super T>
+                                    ^
+                note: T in the target has no nullness annotation and allows null, because its upper bound reaches T of Outer, which extends @Nullable Object.
+                reason: the target's ? super bound T must be a subtype of Object.
+            """),
+        """
+        static class Box<E extends @Nullable Object> {}
+        static class Outer<T extends @Nullable Object> {
+          class Inner<S extends T> {
+            <T extends S> void test(Box<T> b, Box<Object> sink) {
+              // BUG: Diagnostic matches: SOURCE
+              Box<? extends Object> source = b;
+              // BUG: Diagnostic matches: TARGET
+              Box<? super T> target = sink;
+            }
+          }
+        }
+        """);
+  }
+
+  @Test
+  public void theNoteShowsACustomNullableAnnotationOnTheBound() {
+    CompilationTestHelper helper =
+        makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of(
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:CustomNullableAnnotations=Test.CanBeNull")));
+    helper
+        .expectErrorMessage(
+            "MESSAGE",
+            messageIs(
+                """
+                incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
+                    source: Box<T>
+                                ^
+                    target: Box<? extends Object>
+                                          ^^^^^^
+                    note: T in the source has no nullness annotation and allows null, because T extends @Nullable Object.
+                """))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+                @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)
+                @interface CanBeNull {}
+                static class Box<E extends @Nullable Object> {}
+                static <T extends @CanBeNull Object> void test(Box<T> b) {
+                  // BUG: Diagnostic matches: MESSAGE
+                  Box<? extends Object> x = b;
+                }
+                """))
+        .doTest();
   }
 
   @Test

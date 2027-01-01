@@ -149,9 +149,10 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>A type variable written without a nullness annotation gets a note where the check rejected it
  * for its declared bound: {@code T in the source has no nullness annotation and allows null,
- * because T extends @Nullable Object.} The reason names the type variable whose declared bound
- * allows null, so for {@code S extends T} it is the same {@code T extends @Nullable Object}. Below
- * a {@code ? super} wildcard the type variable can stand in the target, and the note says so.
+ * because T extends @Nullable Object.} For {@code S extends T} the reason is {@code because its
+ * upper bound reaches T, which extends @Nullable Object}, and it adds the class or method that
+ * declares {@code T} where both type variables have the same name. Below a {@code ? super} wildcard
+ * the type variable can stand in the target, and the note says so.
  *
  * <p>Labels and notes substitute concrete arguments of the printed class and its enclosing types. A
  * wildcard or capture keeps its formal name where the comparison establishes the correspondence,
@@ -852,12 +853,21 @@ final class NullabilityMismatchMessage {
                 variable.asElement(), config, handler, state));
     Type bound =
         GenericsUtils.declaredUpperBound((Type.TypeVar) declaring.asType(), state, config, handler);
+    String name = variable.tsym.getSimpleName().toString();
+    String boundOwner;
+    if (declaring.equals(variable.asElement())) {
+      boundOwner = name + " extends ";
+    } else {
+      String declaringName =
+          declaring.getSimpleName().contentEquals(name)
+              ? checks.withDeclaringElement(
+                  declaring, GenericsChecks.DeclarationDetail.SIMPLE_CLASS_NAME, state)
+              : declaring.getSimpleName().toString();
+      boundOwner = "its upper bound reaches " + declaringName + ", which extends ";
+    }
     return String.format(
-        "%s in the %s has no nullness annotation and allows null, because %s extends %s.",
-        variable.tsym.getSimpleName(),
-        inSource ? SOURCE_LABEL : TARGET_LABEL,
-        declaring.getSimpleName(),
-        prettyType(bound));
+        "%s in the %s has no nullness annotation and allows null, because %s%s.",
+        name, inSource ? SOURCE_LABEL : TARGET_LABEL, boundOwner, prettyType(bound));
   }
 
   /** Adds {@code note} to {@code notes} unless it is {@code null}. */

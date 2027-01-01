@@ -6083,7 +6083,7 @@ public class WildcardTests extends NullAwayTestsBase {
               List<? extends @NonNull V> get();
               static <V extends @Nullable Object> Test<V> widened() {
                 return new Test<>() {
-                  // BUG: Diagnostic contains: Method returns List<V>, but overridden method returns List<? extends V>, which has mismatched type parameter nullability
+                  // BUG: Diagnostic contains: Method returns List<V>, but overridden method returns List<? extends @NonNull V>, which has mismatched type parameter nullability
                   @Override public List<V> get() {
                     throw new UnsupportedOperationException();
                   }
@@ -7483,6 +7483,51 @@ public class WildcardTests extends NullAwayTestsBase {
                     return b;
                   }
                 };
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aMessageThatComparesTwoTypesShowsTheNonNullOnATypeVariable() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<E extends @Nullable Object> {}
+              interface Source<V extends @Nullable Object> {
+                void parameter(Box<? extends V> b);
+              }
+              interface Requires<V extends @Nullable Object> {
+                Box<? extends @NonNull V> get(Box<? extends V> b);
+              }
+              interface Overriding<V extends @Nullable Object> extends Source<V> {
+                @Override
+                // BUG: Diagnostic contains: Parameter has type Box<? extends @NonNull V>, but overridden method has parameter type Box<? extends V>, which
+                void parameter(Box<? extends @NonNull V> b);
+              }
+              void take(Requires<T> r) {}
+              Box<T> sameBox(Box<? extends T> b) {
+                throw new UnsupportedOperationException();
+              }
+              Box<? extends @NonNull T> nonNullParameter(Box<? extends @NonNull T> b) {
+                return b;
+              }
+              void conditional(boolean c, Box<T> p, Box<@NonNull T> q) {
+                // BUG: Diagnostic contains: Conditional expression must have type Box<? extends @NonNull T> but the sub-expression has type Box<T>, which
+                Box<? extends @NonNull T> x = c ? p : q;
+              }
+              void methodReference() {
+                // BUG: Diagnostic contains: referenced method returns Box<T>, but functional interface method returns Box<? extends @NonNull T>, which
+                take(this::sameBox);
+                // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends @NonNull T>, but parameter in functional interface method has type Box<? extends T>, which
+                take(this::nonNullParameter);
               }
             }
             """)

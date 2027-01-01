@@ -366,7 +366,13 @@ public class CaretTests extends MismatchMessageTestBase {
                                       ^^^^^^
             """,
             "CUSTOM_NULLABLE",
-            withoutAnnotation)
+            """
+            incompatible nullability in wildcard upper bound for K of Map: source has @Nullable Object where target requires Object
+                source: Map<?, @Nullable String>
+                            ^ implicit upper bound: @Nullable Object (from K of Map)
+                target: Map<? extends Object, @Nullable String>
+                                      ^^^^^^
+            """)
         .forEach((key, expected) -> helper.expectErrorMessage(key, messageIs(expected)));
     helper
         .addSourceLines(

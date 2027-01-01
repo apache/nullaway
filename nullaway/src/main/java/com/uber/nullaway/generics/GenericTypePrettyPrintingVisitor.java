@@ -19,7 +19,6 @@ package com.uber.nullaway.generics;
 
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.util.ASTHelpers;
-import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
@@ -42,7 +41,7 @@ final class GenericTypePrettyPrintingVisitor
   record Range(int start, int end, int depth, List<Integer> indices) {}
 
   private final VisitorState state;
-  private final @Nullable Config config;
+  private final Config config;
   private final List<@Nullable TypePath> markedPaths;
   private final StringBuilder text = new StringBuilder();
   private final List<Range> ranges = new ArrayList<>();
@@ -53,7 +52,7 @@ final class GenericTypePrettyPrintingVisitor
   private @Nullable Type capturedBound;
 
   GenericTypePrettyPrintingVisitor(
-      VisitorState state, List<@Nullable TypePath> markedPaths, @Nullable Config config) {
+      VisitorState state, List<@Nullable TypePath> markedPaths, Config config) {
     this.state = state;
     this.markedPaths = markedPaths;
     this.config = config;
@@ -155,22 +154,19 @@ final class GenericTypePrettyPrintingVisitor
     return null;
   }
 
-  /** Prints non-null projections on variables, where omitting the qualifier changes the type. */
+  /**
+   * Prints {@code @Nullable} for every annotation that the configuration treats as nullable, and
+   * {@code @NonNull} only for a projection on a type variable, where omitting it changes the type.
+   */
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // the one occurrence of the bound
   private void appendNullness(Type t, StringBuilder sb) {
-    if (config != null
-        && t instanceof Type.TypeVar
+    if (t instanceof Type.TypeVar
         && !(t instanceof Type.CapturedType)
         && GenericsUtils.isAnnotatedAsNonNull(t, config)
         && !(t == capturedBound && GenericsUtils.hasSyntheticNonNull(t))) {
       sb.append("@NonNull ");
-      return;
-    }
-    for (Attribute.TypeCompound compound : t.getAnnotationMirrors()) {
-      if (compound.type.tsym.getSimpleName().contentEquals("Nullable")) {
-        sb.append("@Nullable ");
-        break;
-      }
+    } else if (GenericsUtils.isAnnotatedAsNullable(t, config)) {
+      sb.append("@Nullable ");
     }
   }
 
