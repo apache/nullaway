@@ -20,7 +20,6 @@ package com.uber.nullaway.oracles;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.collect.ImmutableList;
-import com.google.errorprone.FileObjects;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
@@ -144,9 +143,7 @@ final class AttributedRelations {
   static @Nullable Attribution attribute(Seed seed) {
     DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
     List<JavaFileObject> files =
-        seed.sources().stream()
-            .map(s -> FileObjects.forSourceLines(s.path(), s.text()))
-            .collect(Collectors.toList());
+        seed.sources().stream().map(Source::toFileObject).collect(Collectors.toList());
     JavacTask task =
         (JavacTask)
             JAVAC.getTask(

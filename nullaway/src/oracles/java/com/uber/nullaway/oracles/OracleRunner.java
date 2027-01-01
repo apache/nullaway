@@ -36,11 +36,13 @@ import com.uber.nullaway.oracles.KnownFindings.Verdict;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -66,8 +68,8 @@ import org.jspecify.annotations.Nullable;
  * <ul>
  *   <li><b>Crash.</b> NullAway must not throw on any source javac accepts. Inputs are the seeds and
  *       variants of them by the chosen mutators: {@link AnnotationMutator}, and with {@code
- *       --mutators annotation,type} also {@link TypeMutator}, whose edits change what the code
- *       means and so never feed the metamorphic pairs.
+ *       --mutators annotation,type} also {@link TypeMutator}. Mutants change what the code means
+ *       and feed only the crash oracle, never the metamorphic pairs.
  *   <li><b>Metamorphic pairs.</b> Two compilations that differ only in a way Java gives no meaning
  *       must yield the same NullAway warnings. The pairs are a seed against each {@link Relation}
  *       rewrite of it, and one unit compiled with the rest of its seed as source against the same
@@ -80,9 +82,13 @@ import org.jspecify.annotations.Nullable;
  * {@link KnownFindings} matches. Each crash signature and divergence group is new unless {@value
  * #KNOWN} lists it. The run writes {@code report.md}, a shorter {@code summary.md}, the new
  * findings as {@code new-findings.tsv} lines to triage into {@value #KNOWN}, and one directory per
- * finding with the sources that reproduce it under {@value #OUT}, and exits with status 1 if it saw
- * a new crash signature. A new divergence never fails the run, since telling a NullAway defect from
- * an artifact of the rewrite takes a person.
+ * finding with the sources that reproduce it under {@value #OUT}.
+ *
+ * <p>A seed counts as checked if it compiles under at least one of its configurations; the report
+ * lists the others with javac's first error. The run exits with status 1 if it saw a new crash
+ * signature, if it checked no seed, or if the harness threw on a seed, and the report gives the
+ * reason. A new divergence never fails the run, since telling a NullAway defect from an artifact of
+ * the rewrite takes a person.
  *
  * <p>A NullAway run that takes longer than {@link #RUN_TIMEOUT} ends the run: the report is
  * written, and the run exits with status 1. The compiling thread cannot be stopped and still holds
@@ -97,7 +103,9 @@ import org.jspecify.annotations.Nullable;
  * type>} (default {@code annotation}), {@code --seeds <comma-separated sources>} (default {@code
  * tests}), {@code --generator-seeds <comma-separated longs>} (default 1), {@code --limit <seeds>},
  * {@code --filter <substring of the seed name>}, {@code --max-minutes <wall-clock budget>} (default
- * 60), and {@code --random-seed <long>} (default 1), which picks the mutants.
+ * 60), and {@code --random-seed <long>} (default 1), which picks the mutants. An argument that is
+ * malformed, out of range, or repeated, and arguments that select no seed, end the run before it
+ * checks anything.
  *
  * <p>A seed source is {@code tests}, the {@code addSourceLines} chains of the NullAway tests;
  * {@code generated}, the programs of {@link CombinationGenerator#generate(long)}, one covering
@@ -194,9 +202,12 @@ public final class OracleRunner {
   /** The name of the relation that compiles one unit against the others' class files. */
   private static final String BYTECODE = "bytecode";
 
+  /** The value of {@code --seeds} that selects the programs of {@link CombinationGenerator}. */
+  private static final String GENERATED = "generated";
+
   private static final String SEPARATOR = " | ";
 
-  /** The counter suffix for a relation that threw while rewriting a seed. */
+  /** The counter suffix for a relation or a mutator that threw on a seed. */
   private static final String REWRITE_FAILED = "rewrite failed";
 
   private final Compiler compiler;
@@ -226,6 +237,15 @@ public final class OracleRunner {
   /** Which compilation took longer than the timeout and ended the run, or null. */
   private @Nullable String timedOut;
 
+  /** How many seeds compiled under at least one of their configurations. */
+  private int checked;
+
+  /** The first line of javac's first error for each seed that compiled under no configuration. */
+  private final Map<String, String> uncompilable = new LinkedHashMap<>();
+
+  /** What the harness threw, for each seed it threw on. */
+  private final Map<String, Throwable> harnessFailures = new LinkedHashMap<>();
+
   /** Waits for a compilation that runs on another thread. */
   @FunctionalInterface
   interface Wait {
@@ -253,7 +273,7 @@ public final class OracleRunner {
    * @param origin the seed name, plus the mutations or the relation that produced the input
    * @param sources the input
    * @param detail the stack trace
-   * @param occurrences how many inputs crashed with this signature
+   * @param occurrences how many NullAway runs crashed with this signature
    */
   private record Crash(
       String signature,
@@ -374,50 +394,39 @@ public final class OracleRunner {
         });
   }
 
-  /** Runs the oracles with the arguments the class comment lists. */
+  /**
+   * Runs the oracles with the arguments the class comment lists, and exits with status 1 if the run
+   * fails.
+   */
   public static void main(String[] argv) throws IOException {
-    Map<String, String> args = parseArguments(argv);
-    String filter = args.getOrDefault("--filter", "");
-    int limit = Integer.parseInt(args.getOrDefault("--limit", "" + Integer.MAX_VALUE));
-    int mutants = Integer.parseInt(args.getOrDefault("--mutants", "3"));
-    long randomSeed = Long.parseLong(args.getOrDefault("--random-seed", "1"));
-    List<String> configs =
-        List.of(args.getOrDefault("--configs", String.join(",", CONFIGS.keySet())).split(","));
-    for (String config : configs) {
-      if (!CONFIGS.containsKey(config)) {
-        throw new IllegalArgumentException(
-            "Unknown configuration '" + config + "'; known: " + CONFIGS.keySet());
-      }
+    if (!run(argv, Path.of(""), new Compiler(), Clock.systemUTC())) {
+      System.exit(1);
     }
-    String relationNames = args.get("--relations");
-    ImmutableList<Relation> relations = relations(relationNames);
-    boolean bytecode =
-        relationNames == null || List.of(relationNames.split(",")).contains(BYTECODE);
-    Duration budget = Duration.ofMinutes(Long.parseLong(args.getOrDefault("--max-minutes", "60")));
+  }
 
-    ImmutableList<Input> seeds =
-        inputs(
-                List.of(args.getOrDefault("--seeds", "tests").split(",")),
-                List.of(args.getOrDefault("--generator-seeds", "1").split(",")))
-            .stream()
-            .filter(i -> i.seed().name().contains(filter))
-            .filter(i -> i.config() == null || configs.contains(i.config()))
-            .limit(limit)
-            .collect(ImmutableList.toImmutableList());
-    System.out.println(
-        "Seeds: " + seeds.size() + ", configurations: " + configs + ", JDK " + Runtime.version());
-
+  /**
+   * Runs the oracles and writes the report.
+   *
+   * @param argv the arguments the class comment lists
+   * @param module the directory the class comment calls the working directory
+   * @param clock the clock the time budget is measured with
+   * @return whether the run passed
+   * @throws IllegalArgumentException if an argument is invalid, or if the arguments select no seed
+   */
+  static boolean run(String[] argv, Path module, Compiler compiler, Clock clock)
+      throws IOException {
+    Arguments args = Arguments.parse(argv);
     OracleRunner runner =
         new OracleRunner(
-            KnownFindings.read(Path.of(KNOWN)),
-            new Compiler(),
-            RUN_TIMEOUT,
-            List.of(args.getOrDefault("--mutators", "annotation").split(",")));
-    Instant started = Instant.now();
-    Instant deadline = started.plus(budget);
+            KnownFindings.read(module.resolve(KNOWN)), compiler, RUN_TIMEOUT, args.mutators());
+    Selection selection = select(args, module);
+    System.out.println("JDK " + Runtime.version() + ", " + selection.seeds().size() + " seeds");
+    System.out.println(selection.arguments());
+    Instant started = clock.instant();
+    Instant deadline = started.plus(args.budget());
     int done = 0;
-    for (Input input : seeds) {
-      if (Instant.now().isAfter(deadline)) {
+    for (Input input : selection.seeds()) {
+      if (clock.instant().isAfter(deadline)) {
         System.out.println("Stopped at the time budget after " + done + " seeds");
         break;
       }
@@ -425,33 +434,178 @@ public final class OracleRunner {
       try {
         runner.check(
             input.seed(),
-            config == null ? configs : List.of(config),
-            relations,
-            bytecode,
-            randomSeed,
-            mutants);
+            config == null ? args.configs() : List.of(config),
+            args.relations(),
+            args.bytecode(),
+            args.randomSeed(),
+            args.mutants());
       } catch (RunTimedOutException e) {
         System.out.println(e.getMessage());
         break;
+      } catch (RuntimeException | Error e) {
+        // A defect of the harness, not of NullAway: the run goes on with the next seed and fails.
+        runner.harnessFailures.put(input.seed().name(), e);
+        System.err.println("Checking " + input.seed().name() + " failed:");
+        e.printStackTrace();
       }
       if (++done % 25 == 0) {
         System.out.println(
             done
                 + "/"
-                + seeds.size()
+                + selection.seeds().size()
                 + ", crash signatures: "
                 + runner.crashes.size()
                 + ", divergences: "
                 + runner.divergences.size());
       }
     }
-    Duration elapsed = Duration.between(started, Instant.now());
-    Path out = Path.of(OUT);
-    String summary = runner.writeReport(out, done, seeds.size(), elapsed);
+    Path out = module.resolve(OUT);
+    String summary =
+        runner.writeReport(out, done, selection, Duration.between(started, clock.instant()));
     System.out.println(summary);
     System.out.println("Report: " + out.toAbsolutePath().resolve("report.md"));
-    if (runner.failed()) {
-      System.exit(1);
+    return !runner.failed();
+  }
+
+  /**
+   * The values of the arguments the class comment lists, defaults included.
+   *
+   * @param relations the relations to check, apart from {@code bytecode}
+   * @param bytecode whether to check the relation {@code bytecode}
+   * @param sources the values of {@code --seeds}
+   */
+  private record Arguments(
+      ImmutableList<String> configs,
+      ImmutableList<Relation> relations,
+      boolean bytecode,
+      int mutants,
+      ImmutableList<String> mutators,
+      ImmutableList<String> sources,
+      ImmutableList<Long> generatorSeeds,
+      int limit,
+      String filter,
+      Duration budget,
+      long randomSeed) {
+
+    /**
+     * Parses {@code argv}, which alternates option names from {@link #OPTIONS} and values.
+     *
+     * @throws IllegalArgumentException naming the option and its value, if one is invalid
+     */
+    static Arguments parse(String[] argv) {
+      if (argv.length % 2 != 0) {
+        throw new IllegalArgumentException("Every option takes a value: " + List.of(argv));
+      }
+      Map<String, String> args = new LinkedHashMap<>();
+      for (int i = 0; i < argv.length; i += 2) {
+        if (!OPTIONS.contains(argv[i])) {
+          throw new IllegalArgumentException(
+              "Unknown option '" + argv[i] + "'; known: " + String.join(", ", OPTIONS));
+        }
+        if (args.put(argv[i], argv[i + 1]) != null) {
+          throw new IllegalArgumentException(argv[i] + " is given twice");
+        }
+      }
+      ImmutableSet<String> relationNames =
+          ImmutableSet.<String>builder()
+              .addAll(RELATIONS.stream().map(Relation::name).iterator())
+              .add(BYTECODE)
+              .build();
+      ImmutableSet<String> known =
+          ImmutableSet.<String>builder().addAll(relationNames).add("none").build();
+      ImmutableList<String> relations = names(args, "--relations", relationNames, known);
+      return new Arguments(
+          names(args, "--configs", CONFIGS.keySet(), CONFIGS.keySet()),
+          RELATIONS.stream()
+              .filter(relation -> relations.contains(relation.name()))
+              .collect(ImmutableList.toImmutableList()),
+          relations.contains(BYTECODE),
+          (int) number("--mutants", args.getOrDefault("--mutants", "3"), 0, Integer.MAX_VALUE),
+          names(args, "--mutators", ImmutableSet.of("annotation"), MUTATORS),
+          names(args, "--seeds", ImmutableSet.of("tests"), null),
+          names(args, "--generator-seeds", ImmutableSet.of("1"), null).stream()
+              .map(seed -> number("--generator-seeds", seed, Long.MIN_VALUE, Long.MAX_VALUE))
+              .collect(ImmutableList.toImmutableList()),
+          (int)
+              number(
+                  "--limit",
+                  args.getOrDefault("--limit", "" + Integer.MAX_VALUE),
+                  1,
+                  Integer.MAX_VALUE),
+          args.getOrDefault("--filter", ""),
+          Duration.ofMinutes(
+              number(
+                  "--max-minutes", args.getOrDefault("--max-minutes", "60"), 1, Integer.MAX_VALUE)),
+          number(
+              "--random-seed",
+              args.getOrDefault("--random-seed", "1"),
+              Long.MIN_VALUE,
+              Long.MAX_VALUE));
+    }
+
+    /**
+     * Returns the comma-separated names {@code option} lists, or {@code defaults} if it is absent.
+     *
+     * @param known the names the option takes, or null if it takes others too
+     */
+    private static ImmutableList<String> names(
+        Map<String, String> args,
+        String option,
+        Set<String> defaults,
+        @Nullable Set<String> known) {
+      String value = args.get(option);
+      if (value == null) {
+        return ImmutableList.copyOf(defaults);
+      }
+      Set<String> names = new LinkedHashSet<>();
+      for (String name : value.split(",", -1)) {
+        if (known != null && !known.contains(name)) {
+          throw new IllegalArgumentException(
+              option + " does not take '" + name + "'; known: " + String.join(", ", known));
+        }
+        if (!names.add(name)) {
+          throw new IllegalArgumentException(option + " names '" + name + "' twice");
+        }
+      }
+      return ImmutableList.copyOf(names);
+    }
+
+    private static long number(String option, String value, long min, long max) {
+      try {
+        long number = Long.parseLong(value);
+        if (number >= min && number <= max) {
+          return number;
+        }
+      } catch (NumberFormatException e) {
+        // The range message names the option, which this exception does not.
+      }
+      throw new IllegalArgumentException(
+          option + " takes a whole number from " + min + " to " + max + ", got '" + value + "'");
+    }
+
+    /** Returns every value the findings of a run depend on, as sentences for the report. */
+    String describe() {
+      List<String> relationNames = new ArrayList<>();
+      relations.forEach(relation -> relationNames.add(relation.name()));
+      if (bytecode) {
+        relationNames.add(BYTECODE);
+      }
+      return "Configurations: "
+          + String.join(", ", configs)
+          + ". Relations: "
+          + (relationNames.isEmpty() ? "none" : String.join(", ", relationNames))
+          + ". Seeds: "
+          + String.join(", ", sources)
+          + (sources.contains(GENERATED) ? ", generator seeds " + generatorSeeds : "")
+          + (filter.isEmpty() ? "" : ", filter " + code(filter))
+          + (limit == Integer.MAX_VALUE ? "" : ", limit " + limit)
+          + ". Mutators: "
+          + String.join(", ", mutators)
+          + ", "
+          + mutants
+          + " mutants per seed and configuration, random seed "
+          + randomSeed
+          + ".";
     }
   }
 
@@ -465,18 +619,58 @@ public final class OracleRunner {
   record Input(Seed seed, @Nullable String config) {}
 
   /**
+   * The seeds the arguments of a run select.
+   *
+   * @param arguments the arguments, as sentences for the report
+   * @param seeds the seeds, in the order the run checks them
+   * @param unreadable the names of the test chains that became no seed because {@link
+   *     SeedExtractor} could not read all their units
+   */
+  record Selection(
+      String arguments, ImmutableList<Input> seeds, ImmutableList<String> unreadable) {}
+
+  /** Returns the seeds {@code args} selects; there is at least one. */
+  private static Selection select(Arguments args, Path module) throws IOException {
+    Selection all = inputs(args.sources(), args.generatorSeeds(), module);
+    ImmutableList<Input> seeds =
+        all.seeds().stream()
+            .filter(i -> i.seed().name().contains(args.filter()))
+            .filter(i -> i.config() == null || args.configs().contains(i.config()))
+            .limit(args.limit())
+            .collect(ImmutableList.toImmutableList());
+    if (seeds.isEmpty()) {
+      throw new IllegalArgumentException(
+          "No seed of --seeds "
+              + String.join(",", args.sources())
+              + " matches --filter '"
+              + args.filter()
+              + "' and --configs "
+              + String.join(",", args.configs())
+              + "; the filter is a substring of the seed name, such as"
+              + " GenericsTests.java#testFoo");
+    }
+    return new Selection(
+        args.describe(),
+        seeds,
+        all.unreadable().stream()
+            .filter(name -> name.contains(args.filter()))
+            .collect(ImmutableList.toImmutableList()));
+  }
+
+  /**
    * Returns the seeds of every source the class comment lists, in the order of {@code sources}.
    *
    * @param generatorSeeds the seeds of the covering arrays for the {@code generated} source
+   * @param module the directory relative paths in {@code sources} start from
    */
-  static ImmutableList<Input> inputs(List<String> sources, List<String> generatorSeeds)
+  static Selection inputs(List<String> sources, List<Long> generatorSeeds, Path module)
       throws IOException {
     ImmutableList.Builder<Input> result = ImmutableList.builder();
+    ImmutableList.Builder<String> unreadable = ImmutableList.builder();
     for (String source : sources) {
-      if (source.equals("generated")) {
-        for (String generatorSeed : generatorSeeds) {
-          for (CombinationGenerator.Row row :
-              CombinationGenerator.generate(Long.parseLong(generatorSeed))) {
+      if (source.equals(GENERATED)) {
+        for (long generatorSeed : generatorSeeds) {
+          for (CombinationGenerator.Row row : CombinationGenerator.generate(generatorSeed)) {
             result.add(
                 new Input(
                     new Seed("generated " + row, ImmutableList.of(row.source())), row.config()));
@@ -485,16 +679,17 @@ public final class OracleRunner {
         continue;
       }
       ImmutableList<Seed> seeds;
+      Path dir = module.resolve(source.substring(source.indexOf(':') + 1));
       if (source.equals("tests")) {
-        SeedExtractor.Extraction extraction = SeedExtractor.extract(Path.of(TESTS));
-        System.out.println("Chains whose units cannot be read: " + extraction.skipped());
+        SeedExtractor.Extraction extraction = SeedExtractor.extract(module.resolve(TESTS));
+        unreadable.addAll(extraction.skipped());
         seeds = extraction.seeds();
       } else if (source.startsWith("samples:")) {
-        seeds = DirectorySeeds.samples(Path.of(source.substring("samples:".length())));
+        seeds = DirectorySeeds.samples(dir);
       } else if (source.startsWith("files:")) {
-        seeds = DirectorySeeds.perFile(Path.of(source.substring("files:".length())), false);
+        seeds = DirectorySeeds.perFile(dir, false);
       } else if (source.startsWith("files-marked:")) {
-        seeds = DirectorySeeds.perFile(Path.of(source.substring("files-marked:".length())), true);
+        seeds = DirectorySeeds.perFile(dir, true);
       } else {
         throw new IllegalArgumentException(
             "Unknown seed source '"
@@ -503,62 +698,13 @@ public final class OracleRunner {
       }
       seeds.forEach(s -> result.add(new Input(s, null)));
     }
-    return result.build();
+    return new Selection(String.join(", ", sources), result.build(), unreadable.build());
   }
 
   /**
-   * Returns the options in {@code argv}, which alternates option names from {@link #OPTIONS} and
-   * values.
-   */
-  private static Map<String, String> parseArguments(String[] argv) {
-    if (argv.length % 2 != 0) {
-      throw new IllegalArgumentException("Every option takes a value: " + List.of(argv));
-    }
-    Map<String, String> args = new LinkedHashMap<>();
-    for (int i = 0; i < argv.length; i += 2) {
-      if (!OPTIONS.contains(argv[i])) {
-        throw new IllegalArgumentException("Unknown option '" + argv[i] + "'; known: " + OPTIONS);
-      }
-      args.put(argv[i], argv[i + 1]);
-    }
-    return args;
-  }
-
-  /**
-   * Returns the relations {@code names} lists, comma-separated, or all of them for null. The names
-   * {@code bytecode}, which {@link #checkBytecode} handles, and {@code none}, which selects
-   * nothing, are accepted and add no relation.
-   */
-  private static ImmutableList<Relation> relations(@Nullable String names) {
-    if (names == null) {
-      return RELATIONS;
-    }
-    ImmutableList.Builder<Relation> result = ImmutableList.builder();
-    for (String name : names.split(",")) {
-      if (name.equals("none") || name.equals(BYTECODE)) {
-        continue;
-      }
-      result.add(
-          RELATIONS.stream()
-              .filter(r -> r.name().equals(name))
-              .findFirst()
-              .orElseThrow(() ->
-                  new IllegalArgumentException(
-                      "Unknown relation '"
-                          + name
-                          + "'; known: "
-                          + RELATIONS.stream().map(Relation::name).toList()
-                          + ", "
-                          + BYTECODE
-                          + ", none")));
-    }
-    return result.build();
-  }
-
-  /**
-   * Returns {@code count} mutants of {@code seed} for {@code config}, or fewer if {@code seed} has
-   * no candidate mutation. The mutants depend only on the arguments, so adding, removing, or
-   * filtering out other seeds leaves them unchanged.
+   * Returns {@code count} mutants of {@code seed} drawn from {@code candidates} for {@code config},
+   * or an empty list if {@code candidates} is empty. The mutants depend only on the arguments, so
+   * adding, removing, or filtering out other seeds leaves them unchanged.
    */
   static ImmutableList<Variant> mutants(
       Seed seed, List<Mutation> candidates, String config, long randomSeed, int count) {
@@ -584,7 +730,7 @@ public final class OracleRunner {
 
   /**
    * Returns the mutations of {@code seed} that the mutators of this runner propose. Only the crash
-   * oracle draws on them, since a {@link TypeMutator} edit changes what the code means.
+   * oracle draws on them, since mutations change what the code means.
    */
   ImmutableList<Mutation> candidates(Seed seed) {
     ImmutableList.Builder<Mutation> result = ImmutableList.builder();
@@ -601,6 +747,8 @@ public final class OracleRunner {
    * Runs every oracle over {@code seed} under each of {@code configs}.
    *
    * @param bytecode whether to compare each unit against the others compiled to class files
+   * @throws RunTimedOutException if a NullAway run took longer than the timeout; the runner cannot
+   *     check another seed after it
    */
   void check(
       Seed seed,
@@ -632,9 +780,16 @@ public final class OracleRunner {
       millis.merge(
           relation.name() + " rewrite", (System.nanoTime() - started) / 1_000_000, Long::sum);
     }
+    boolean compiled = false;
+    String error = "";
     for (String config : configs) {
       ImmutableList<String> options = CONFIGS.get(config);
       Outcome baseline = run("seed", seed.name(), config, options, seed.sources(), null);
+      if (baseline.status() == Status.INVALID) {
+        error = baseline.detail();
+      } else {
+        compiled = true;
+      }
       if (baseline.status() == Status.OK) {
         variants.forEach(
             (relation, list) -> checkRelation(relation, list, seed, config, options, baseline));
@@ -651,6 +806,15 @@ public final class OracleRunner {
         run("mutant", origin, config, options, variant.sources(), null);
       }
     }
+    if (compiled) {
+      checked++;
+    } else {
+      uncompilable.put(seed.name(), firstLine(error));
+    }
+  }
+
+  private static String firstLine(String text) {
+    return text.lines().findFirst().orElse("");
   }
 
   /**
@@ -853,10 +1017,18 @@ public final class OracleRunner {
     return trace.toString();
   }
 
+  /**
+   * Counts a crash under its signature, and keeps its input if that is the smallest seen with the
+   * signature. Prints the first crash of each signature, so that the log of a run that does not
+   * live to write its report has it.
+   */
   private void recordCrash(
       String config, String origin, ImmutableList<Source> sources, String detail) {
     String signature = CrashSignature.of(detail);
     Crash previous = crashes.get(signature);
+    if (previous == null) {
+      System.out.println("Crash under " + config + ": " + signature + " on " + origin);
+    }
     if (previous == null || size(sources) < size(previous.sources())) {
       int occurrences = previous == null ? 1 : previous.occurrences() + 1;
       crashes.put(signature, new Crash(signature, config, origin, sources, detail, occurrences));
@@ -873,6 +1045,13 @@ public final class OracleRunner {
     }
   }
 
+  /**
+   * Counts a pair as agreeing or diverging, and records a divergence with the warning keys that
+   * only one side has.
+   *
+   * @param left the seed
+   * @param right the rewrite, or the one unit {@code bytecode} compiled alone
+   */
   private void compare(
       String relation,
       String config,
@@ -956,12 +1135,30 @@ public final class OracleRunner {
     return newCrashes().findAny().isPresent();
   }
 
-  /**
-   * Returns whether the run fails: it saw a new crash signature, or a NullAway run took longer than
-   * the timeout, known or not, which left the remaining seeds unchecked.
-   */
+  /** Returns whether the run fails, for any of the reasons {@link #failureReasons} gives. */
   boolean failed() {
-    return foundNewCrash() || timedOut != null;
+    return !failureReasons().isEmpty();
+  }
+
+  /** Returns why the run fails, one clause per reason, or an empty list if it passes. */
+  private ImmutableList<String> failureReasons() {
+    ImmutableList.Builder<String> reasons = ImmutableList.builder();
+    if (foundNewCrash()) {
+      reasons.add("it saw a crash signature that " + KNOWN + " does not list");
+    }
+    if (timedOut != null) {
+      reasons.add(timedOut);
+    }
+    if (!harnessFailures.isEmpty()) {
+      reasons.add(
+          "the harness threw on "
+              + String.join(
+                  ", ", harnessFailures.keySet().stream().map(OracleRunner::code).toList()));
+    }
+    if (checked == 0) {
+      reasons.add("it checked no seed");
+    }
+    return reasons.build();
   }
 
   private Stream<Crash> newCrashes() {
@@ -972,12 +1169,12 @@ public final class OracleRunner {
    * Writes {@code report.md}, {@code summary.md}, {@code new-findings.tsv}, and one directory per
    * finding under {@code out}, replacing what was there.
    *
-   * @param done how many seeds ran
-   * @param selected how many seeds the arguments selected
+   * @param done how many seeds ran to the end, those the harness threw on included
+   * @param selection what the arguments of the run selected
    * @param elapsed the wall-clock time of the run
    * @return the text of {@code summary.md}
    */
-  String writeReport(Path out, int done, int selected, Duration elapsed) throws IOException {
+  String writeReport(Path out, int done, Selection selection, Duration elapsed) throws IOException {
     if (Files.exists(out)) {
       Compiler.deleteRecursively(out);
     }
@@ -988,17 +1185,17 @@ public final class OracleRunner {
       Files.writeString(
           dir.resolve("README.md"),
           "# "
-              + crash.signature()
+              + code(crash.signature())
               + "\n\nKnown: "
               + known.crash(crash.signature()).map(Verdict::toString).orElse("no, new")
               + "\n\nConfiguration: `"
               + crash.config()
               + "` "
               + CONFIGS.get(crash.config())
-              + "\n\nInputs with this signature: "
+              + "\n\nNullAway runs with this signature: "
               + crash.occurrences()
               + "\n\nSmallest input: "
-              + crash.origin()
+              + code(crash.origin())
               + "\n\n```text\n"
               + crash.detail()
               + "\n```\n");
@@ -1026,9 +1223,9 @@ public final class OracleRunner {
               + "\nOnly in `right`:\n\n"
               + bullets(d.onlyRight()));
     }
-    String summary = summary(done, selected, elapsed);
+    String summary = summary(done, selection, elapsed);
     Files.writeString(out.resolve("summary.md"), summary);
-    Files.writeString(out.resolve("report.md"), report(done, selected, elapsed));
+    Files.writeString(out.resolve("report.md"), report(done, selection, elapsed));
     Files.writeString(out.resolve("new-findings.tsv"), newFindings());
     return summary;
   }
@@ -1055,10 +1252,13 @@ public final class OracleRunner {
     return "crash-" + (new ArrayList<>(crashes.keySet()).indexOf(crash.signature()) + 1);
   }
 
-  /** Returns the short summary, with links that work only next to the report. */
-  private String summary(int done, int selected, Duration elapsed) {
+  /**
+   * Returns the text of {@code summary.md}: the counts, every new crash, and the first 30 new
+   * divergence groups. It names the directory of each finding as text, without a link.
+   */
+  private String summary(int done, Selection selection, Duration elapsed) {
     StringBuilder s = new StringBuilder("## NullAway oracles\n\n");
-    s.append(header(done, selected, elapsed));
+    s.append(header(done, selection, elapsed));
     List<Crash> newCrashes = newCrashes().toList();
     long newGroups = groups.values().stream().filter(g -> g.verdict() == null).count();
     s.append("| | New | Known |\n| --- | --- | --- |\n");
@@ -1081,7 +1281,8 @@ public final class OracleRunner {
     if (rewriteFailures > 0) {
       s.append("A relation or a mutator threw ")
           .append(rewriteFailures)
-          .append(" times; the job log has the stack traces.\n\n");
+          .append(rewriteFailures == 1 ? " time" : " times")
+          .append("; standard error has the stack traces.\n\n");
     }
     s.append("### New crashes\n\n");
     if (newCrashes.isEmpty()) {
@@ -1092,10 +1293,11 @@ public final class OracleRunner {
           .append(code(crash.signature()))
           .append(", ")
           .append(crash.occurrences())
-          .append(" inputs, smallest under `")
+          .append(crash.occurrences() == 1 ? " run" : " runs")
+          .append(", smallest input under `")
           .append(crash.config())
           .append("`: ")
-          .append(crash.origin())
+          .append(code(crash.origin()))
           .append(" (")
           .append(crashDirectory(crash))
           .append(")\n");
@@ -1116,7 +1318,7 @@ public final class OracleRunner {
           .append(", ")
           .append(code(k.seed()))
           .append(", only ")
-          .append(k.side())
+          .append(where(k.side()))
           .append(": ")
           .append(code(k.template()))
           .append(" (")
@@ -1133,10 +1335,13 @@ public final class OracleRunner {
   }
 
   /** Returns the full report. */
-  private String report(int done, int selected, Duration elapsed) {
+  private String report(int done, Selection selection, Duration elapsed) {
     StringBuilder r = new StringBuilder("# NullAway oracles\n\n");
-    r.append(header(done, selected, elapsed));
+    r.append(header(done, selection, elapsed));
     r.append(compilations());
+
+    r.append("\n## Seeds that were not checked\n\n");
+    unchecked(r, selection);
 
     r.append("\n## New crashes\n\n");
     crashList(r, newCrashes().toList());
@@ -1165,8 +1370,8 @@ public final class OracleRunner {
     }
     r.append(
         "\nA finding goes unseen when it is fixed, when no mutant of this run reproduces it, when"
-            + " the run stopped at its time budget, or when the arguments left out its seed,"
-            + " configuration, or relation.\n");
+            + " its seed was not checked, when the run stopped early (at its time budget or after a"
+            + " timeout), or when the arguments left out its seed, configuration, or relation.\n");
 
     r.append("\n## Counters\n\n");
     counters.forEach((k, v) -> r.append("- ").append(k).append(": ").append(v).append('\n'));
@@ -1175,29 +1380,59 @@ public final class OracleRunner {
     return r.toString();
   }
 
-  private String header(int done, int selected, Duration elapsed) {
-    return "JDK "
-        + Runtime.version()
-        + ", "
-        + done
-        + " of "
-        + selected
-        + " seeds"
-        + (timedOut != null
-            ? " (stopped after " + timedOut + ")"
-            : done < selected ? " (stopped at the time budget)" : "")
-        + ", "
-        + elapsed.toMinutes()
-        + " min "
-        + elapsed.toSecondsPart()
-        + " s.\n\n";
+  /**
+   * Returns what both files open with: how many of the selected seeds were checked and why the
+   * others were not, the arguments of the run, and why the run fails if it does.
+   */
+  private String header(int done, Selection selection, Duration elapsed) {
+    StringBuilder h = new StringBuilder("JDK ").append(Runtime.version()).append(", ");
+    h.append(checked).append(" of ").append(selection.seeds().size()).append(" seeds checked");
+    if (!uncompilable.isEmpty()) {
+      h.append(", ").append(uncompilable.size()).append(" compile under no configuration");
+    }
+    if (timedOut != null) {
+      h.append(", stopped after ").append(timedOut);
+    } else if (done < selection.seeds().size()) {
+      h.append(", stopped at the time budget");
+    }
+    h.append(", ").append(elapsed.toMinutes()).append(" min ");
+    h.append(elapsed.toSecondsPart()).append(" s.\n\n");
+    h.append(selection.arguments()).append("\n\n");
+    if (failed()) {
+      h.append("**The run fails:** ").append(String.join("; ", failureReasons())).append(".\n\n");
+    }
+    return h.toString();
   }
 
-  /** Returns a table of NullAway runs by kind and outcome, and of comparisons by relation. */
+  /** Appends the seeds that did not compile, that the harness threw on, or that were not read. */
+  private void unchecked(StringBuilder r, Selection selection) {
+    if (uncompilable.isEmpty() && harnessFailures.isEmpty() && selection.unreadable().isEmpty()) {
+      r.append("None.\n");
+    }
+    uncompilable.forEach((seed, error) ->
+        r.append("- ").append(code(seed)).append(": ").append(code(error)).append('\n'));
+    harnessFailures.forEach((seed, thrown) ->
+        r.append("- ")
+            .append(code(seed))
+            .append(": the harness threw ")
+            .append(code(firstLine(thrown.toString())))
+            .append('\n'));
+    for (String chain : selection.unreadable()) {
+      r.append("- ")
+          .append(code(chain))
+          .append(": the test sources do not give the text of every unit\n");
+    }
+  }
+
+  /**
+   * Returns a table of NullAway runs by kind and outcome, and of comparisons by relation. Its time
+   * column counts the NullAway runs alone, without rewriting the seeds or compiling the libraries
+   * of {@code bytecode}.
+   */
   private String compilations() {
     StringBuilder t =
         new StringBuilder(
-            "| Kind | OK | INVALID | CRASH | TIMEOUT | Agree | Diverge | Seconds |\n");
+            "| Kind | OK | INVALID | CRASH | TIMEOUT | Agree | Diverge | Seconds in NullAway runs |\n");
     t.append("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
     Set<String> kinds = new TreeSet<>();
     counters.keySet().forEach(k -> kinds.add(k.substring(0, k.indexOf(':'))));
@@ -1211,6 +1446,7 @@ public final class OracleRunner {
     return t.toString();
   }
 
+  /** Appends one item per crash, linked to its directory. */
   private void crashList(StringBuilder r, List<Crash> list) {
     if (list.isEmpty()) {
       r.append("None.\n");
@@ -1218,19 +1454,21 @@ public final class OracleRunner {
     for (Crash crash : list) {
       Optional<Verdict> verdict = known.crash(crash.signature());
       r.append("- [")
-          .append(crash.signature())
+          .append(code(crash.signature()))
           .append("](")
           .append(crashDirectory(crash))
           .append("/README.md)")
           .append(verdict.map(v -> ", " + v).orElse(""))
           .append(", ")
           .append(crash.occurrences())
-          .append(" inputs, config `")
+          .append(crash.occurrences() == 1 ? " run" : " runs")
+          .append(", smallest input under `")
           .append(crash.config())
           .append("`\n");
     }
   }
 
+  /** Appends a table of the divergence groups that are known, or of those that are new. */
   private void groupTable(StringBuilder r, boolean knownGroups) {
     StringBuilder rows = new StringBuilder();
     groups.forEach((k, g) -> {
@@ -1238,11 +1476,11 @@ public final class OracleRunner {
         rows.append("| ")
             .append(k.relation())
             .append(" | ")
-            .append(code(k.seed()))
+            .append(cell(k.seed()))
             .append(" | ")
-            .append(k.side())
+            .append(where(k.side()))
             .append(" | ")
-            .append(code(k.template()))
+            .append(cell(k.template()))
             .append(" | ")
             .append(String.join(", ", g.configs()))
             .append(" | [")
@@ -1258,21 +1496,31 @@ public final class OracleRunner {
       r.append("None.\n");
       return;
     }
-    r.append("| Relation | Seed | Only in | Template | Configurations | Example |")
+    r.append("| Relation | Seed | Only | Template | Configurations | Example |")
         .append(knownGroups ? " Verdict |\n" : "\n")
         .append("| --- | --- | --- | --- | --- | --- |")
         .append(knownGroups ? " --- |\n" : "\n")
         .append(rows);
   }
 
-  /** Returns {@code text} as Markdown inline code that is safe in a table cell. */
+  /** Returns where a warning on {@code side} of a {@link GroupKey} was reported. */
+  private static String where(String side) {
+    return side.equals("left") ? "on the seed" : "on the rewrite";
+  }
+
+  /** Returns {@code text} as Markdown inline code. */
   private static String code(String text) {
-    return "`" + text.replace('`', '\'').replace("|", "\\|") + "`";
+    return "`" + text.replace('`', '\'') + "`";
+  }
+
+  /** Returns {@code text} as Markdown inline code that is safe in a table cell. */
+  private static String cell(String text) {
+    return code(text).replace("|", "\\|");
   }
 
   private static String bullets(List<String> lines) {
     StringBuilder result = new StringBuilder();
-    lines.forEach(l -> result.append("- `").append(l).append("`\n"));
+    lines.forEach(l -> result.append("- ").append(code(l)).append('\n'));
     return result.length() == 0 ? "- nothing\n" : result.toString();
   }
 

@@ -21,16 +21,21 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
 import com.uber.nullaway.oracles.KnownFindings.Verdict;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 /**
  * A finding is known when an entry of the known-findings file has its exact key, or, for a
  * divergence, the same key with {@code *} for the seed; every other finding is new.
  */
 public class KnownFindingsTest {
+
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   private static final String NPE =
       "java.lang.NullPointerException at com.uber.nullaway.NullAway.f";
@@ -151,5 +156,22 @@ public class KnownFindingsTest {
   @Test
   public void anUnknownKindIsRejected() {
     assertThrows(IllegalArgumentException.class, () -> of("hang\t" + NPE + "\t#1991"));
+  }
+
+  @Test
+  public void anInvalidLineOfAFileIsRejectedWithThePathAndTheLineNumber() throws Exception {
+    Path file = temporaryFolder.getRoot().toPath().resolve("known.tsv");
+    Files.writeString(file, "# comment\ncrash\t" + NPE + "\tTODO\n");
+    IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> KnownFindings.read(file));
+    assertThat(e)
+        .hasMessageThat()
+        .isEqualTo(file + ", line 2: verdict must be #<issue>, pending, or noise, found 'TODO'");
+  }
+
+  @Test
+  public void aPendingVerdictWithANoteIsKnownWithItsNote() {
+    KnownFindings known = of("crash\t" + NPE + "\tpending\tno issue yet");
+    assertThat(known.crash(NPE)).hasValue(new Verdict("pending", "no issue yet"));
   }
 }

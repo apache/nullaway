@@ -85,9 +85,18 @@ final class KnownFindings {
     this.entries = entries;
   }
 
-  /** Reads the entries of {@code file}, or returns no entries if {@code file} does not exist. */
+  /**
+   * Reads the entries of {@code file}, or returns no entries if {@code file} does not exist.
+   *
+   * @throws IllegalArgumentException naming {@code file}, if {@link #parse} rejects a line
+   */
   static KnownFindings read(Path file) throws IOException {
-    return Files.exists(file) ? parse(Files.readAllLines(file)) : parse(List.of());
+    List<String> lines = Files.exists(file) ? Files.readAllLines(file) : List.of();
+    try {
+      return parse(lines);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException(file + ", " + e.getMessage(), e);
+    }
   }
 
   /**
@@ -148,7 +157,7 @@ final class KnownFindings {
   }
 
   private static IllegalArgumentException invalid(int line, String problem) {
-    return new IllegalArgumentException("Known findings, line " + line + ": " + problem);
+    return new IllegalArgumentException("line " + line + ": " + problem);
   }
 
   /** Returns the verdict for the crash {@code signature}, or empty if it is new. */

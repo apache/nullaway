@@ -17,6 +17,11 @@
 
 package com.uber.nullaway.oracles;
 
+import com.google.errorprone.FileObjects;
+import java.net.URI;
+import java.net.URISyntaxException;
+import javax.tools.JavaFileObject;
+
 /**
  * One compilation unit of a seed or of a variant derived from it.
  *
@@ -24,6 +29,24 @@ package com.uber.nullaway.oracles;
  * @param text the unit's full source text
  */
 record Source(String path, String text) {
+
+  /**
+   * Returns the file object javac reads the unit from, whatever characters {@link #path} has.
+   *
+   * @throws IllegalArgumentException if {@link #path} is absolute
+   */
+  JavaFileObject toFileObject() {
+    if (path.startsWith("/")) {
+      throw new IllegalArgumentException("Not a relative path: " + path);
+    }
+    try {
+      // forSourceLines parses the path as a part of a URI.
+      String encoded = new URI(null, null, "/" + path, null).getRawPath().substring(1);
+      return FileObjects.forSourceLines(encoded, text);
+    } catch (URISyntaxException e) {
+      throw new IllegalArgumentException("Not a path: " + path, e);
+    }
+  }
 
   /** Returns a unit with the same path and {@code newText} as its source. */
   Source withText(String newText) {

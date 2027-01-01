@@ -20,7 +20,6 @@ package com.uber.nullaway.oracles;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.collect.Iterables;
-import com.google.errorprone.FileObjects;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.util.JavacTask;
@@ -66,7 +65,7 @@ record ParsedUnit(CompilationUnitTree unit, String text, SourcePositions positio
                 diagnostic -> {},
                 List.of("-proc:none"),
                 null,
-                List.of(FileObjects.forSourceLines(source.path(), source.text())));
+                List.of(source.toFileObject()));
     try {
       CompilationUnitTree unit = Iterables.getOnlyElement(task.parse());
       return new ParsedUnit(unit, source.text(), Trees.instance(task).getSourcePositions());

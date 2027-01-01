@@ -22,6 +22,7 @@ import static com.google.common.truth.Truth.assertThat;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -97,5 +98,21 @@ public class DirectorySeedsTest {
             "T.java: class T {}",
             "T.java null-marked: " + "@org.jspecify.annotations.NullMarked class T {}")
         .inOrder();
+  }
+
+  @Test
+  public void aFileNameWithCharactersAUriEscapesCompilesAndKeepsItsPath() throws IOException {
+    write("B [1] copy%20.java", "package p; class B { Object o = null; }");
+    Seed seed = DirectorySeeds.perFile(folder.getRoot().toPath(), false).get(0);
+    Source source = seed.sources().get(0);
+    assertThat(source.path()).isEqualTo("p/B [1] copy%20.java");
+    assertThat(
+            new Compiler()
+                    .runNullAway(
+                        List.of(source), List.of("-XepOpt:NullAway:AnnotatedPackages=p"), null)
+                    .warnings()
+                    .stream()
+                    .map(Compiler.Warning::path))
+        .containsExactly("p/B [1] copy%20.java");
   }
 }

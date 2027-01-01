@@ -23,7 +23,6 @@ import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.BugCheckerInfo;
 import com.google.errorprone.ErrorProneJavaCompiler;
-import com.google.errorprone.FileObjects;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.scanner.ScannerSupplier;
 import com.uber.nullaway.NullAway;
@@ -242,9 +241,7 @@ final class Compiler {
   }
 
   private static ImmutableList<JavaFileObject> fileObjects(List<Source> sources) {
-    return sources.stream()
-        .map(s -> FileObjects.forSourceLines(s.path(), s.text()))
-        .collect(ImmutableList.toImmutableList());
+    return sources.stream().map(Source::toFileObject).collect(ImmutableList.toImmutableList());
   }
 
   /** Returns the checker's warnings among {@code diagnostics}. */

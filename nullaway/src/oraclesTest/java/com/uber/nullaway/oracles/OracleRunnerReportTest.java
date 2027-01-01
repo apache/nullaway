@@ -22,8 +22,8 @@ import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
 import com.uber.nullaway.hang.BlockingChecker;
+import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -71,6 +71,18 @@ public class OracleRunnerReportTest {
     return runner;
   }
 
+  /** Writes the report of {@code runner} for a run that selected {@link #SEED}. */
+  private String writeReport(OracleRunner runner, int done) throws IOException {
+    OracleRunner.Selection selection =
+        new OracleRunner.Selection(
+            "Arguments.", ImmutableList.of(new OracleRunner.Input(SEED, null)), ImmutableList.of());
+    return runner.writeReport(temporaryFolder.getRoot().toPath(), done, selection, Duration.ZERO);
+  }
+
+  private String read(String file) throws IOException {
+    return Files.readString(temporaryFolder.getRoot().toPath().resolve(file));
+  }
+
   @Before
   public void closeTheRelease() {
     BlockingChecker.release = new CountDownLatch(1);
@@ -99,16 +111,15 @@ public class OracleRunnerReportTest {
   @Test
   public void anUnlistedCrashSignatureIsNewInTheSummaryAndFailsTheRun() throws Exception {
     OracleRunner runner = afterACrash(KnownFindings.parse(List.of()));
-    String summary = runner.writeReport(temporaryFolder.getRoot().toPath(), 1, 1, Duration.ZERO);
+    String summary = writeReport(runner, 1);
     assertThat(runner.foundNewCrash()).isTrue();
-    assertThat(summary).contains("### New crashes\n\n- `" + SIGNATURE + "`, 1 inputs");
+    assertThat(summary).contains("### New crashes\n\n- `" + SIGNATURE + "`, 1 run, smallest");
   }
 
   @Test
   public void anUnlistedCrashSignatureIsWrittenAsALineForTheKnownFindings() throws Exception {
-    Path out = temporaryFolder.getRoot().toPath();
-    afterACrash(KnownFindings.parse(List.of())).writeReport(out, 1, 1, Duration.ZERO);
-    String line = Files.readString(out.resolve("new-findings.tsv"));
+    String unused = writeReport(afterACrash(KnownFindings.parse(List.of())), 1);
+    String line = read("new-findings.tsv");
     assertThat(line).isEqualTo("crash\t" + SIGNATURE + "\tTODO\n");
     assertThat(KnownFindings.parse(List.of(line.strip().replace("TODO", "#1"))).crash(SIGNATURE))
         .isPresent();
@@ -116,19 +127,18 @@ public class OracleRunnerReportTest {
 
   @Test
   public void aListedCrashSignatureIsKnownAndDoesNotFailTheRun() throws Exception {
-    Path out = temporaryFolder.getRoot().toPath();
     OracleRunner runner = afterACrash(KnownFindings.parse(List.of("crash\t" + SIGNATURE + "\t#1")));
-    String summary = runner.writeReport(out, 1, 1, Duration.ZERO);
+    String summary = writeReport(runner, 1);
     assertThat(runner.foundNewCrash()).isFalse();
     assertThat(summary).contains("### New crashes\n\nNone.");
-    assertThat(Files.readString(out.resolve("new-findings.tsv"))).isEmpty();
+    assertThat(read("new-findings.tsv")).isEmpty();
   }
 
   @Test
   public void aRelationThatThrowsIsCountedAndTheSeedIsStillCompiled() throws Exception {
     OracleRunner runner = afterACrash(KnownFindings.parse(List.of()), ImmutableList.of(THROWING));
-    String summary = runner.writeReport(temporaryFolder.getRoot().toPath(), 1, 1, Duration.ZERO);
-    assertThat(summary).contains("A relation or a mutator threw 1 times");
+    String summary = writeReport(runner, 1);
+    assertThat(summary).contains("A relation or a mutator threw 1 time; standard error");
     assertThat(runner.foundNewCrash()).isTrue();
   }
 
@@ -173,14 +183,15 @@ public class OracleRunnerReportTest {
 
   @Test
   public void aRunLongerThanTheTimeoutIsANewCrashSignedByTheMethodItHungIn() throws Exception {
-    Path out = temporaryFolder.getRoot().toPath();
     OracleRunner runner = afterATimeout(KnownFindings.parse(List.of()), timeOutFirst(1));
-    String summary = runner.writeReport(out, 0, 1, Duration.ZERO);
+    String summary = writeReport(runner, 0);
     assertThat(runner.foundNewCrash()).isTrue();
-    assertThat(summary).contains("### New crashes\n\n- `" + TIMEOUT_SIGNATURE + "`, 1 inputs");
     assertThat(summary)
-        .contains("0 of 1 seeds (stopped after a NullAway run took longer than 5 s on A.java#a)");
-    assertThat(Files.readString(out.resolve("report.md"))).contains("| seed | 0 | 0 | 0 | 1 |");
+        .contains("### New crashes\n\n- `" + TIMEOUT_SIGNATURE + "`, 1 run, smallest");
+    assertThat(summary)
+        .contains(
+            "0 of 1 seeds checked, stopped after a NullAway run took longer than 5 s on A.java#a, ");
+    assertThat(read("report.md")).contains("| seed | 0 | 0 | 0 | 1 |");
   }
 
   @Test
@@ -195,11 +206,12 @@ public class OracleRunnerReportTest {
   @Test
   public void aTimeoutThatJavacAloneReachesTooFailsTheRunWithoutACrash() throws Exception {
     OracleRunner runner = afterATimeout(KnownFindings.parse(List.of()), timeOutFirst(2));
-    String summary = runner.writeReport(temporaryFolder.getRoot().toPath(), 0, 1, Duration.ZERO);
+    String summary = writeReport(runner, 0);
     assertThat(runner.foundNewCrash()).isFalse();
     assertThat(runner.failed()).isTrue();
     assertThat(summary)
-        .contains("0 of 1 seeds (stopped after javac alone took longer than 5 s on A.java#a)");
+        .contains(
+            "0 of 1 seeds checked, stopped after javac alone took longer than 5 s on A.java#a, ");
   }
 
   @Test
@@ -215,5 +227,70 @@ public class OracleRunnerReportTest {
   public void aRunWithoutANewCrashOrATimeoutDoesNotFail() {
     OracleRunner runner = afterACrash(KnownFindings.parse(List.of("crash\t" + SIGNATURE + "\t#1")));
     assertThat(runner.failed()).isFalse();
+  }
+
+  /** Returns a seed of one class with a method {@code name}, whose length is that of the input. */
+  private static Seed seedWithMethod(String name) {
+    return new Seed(
+        name + "<b>",
+        ImmutableList.of(
+            new Source("com/uber/A.java", "package com.uber; class A { void " + name + "() {} }")));
+  }
+
+  @Test
+  public void theSmallestInputOfACrashIsKeptWithItsSources() throws Exception {
+    OracleRunner runner =
+        new OracleRunner(
+            KnownFindings.parse(List.of()), new Compiler(CompilerTest.ThrowingChecker.class));
+    runner.check(seedWithMethod("large"), List.of("legacy"), ImmutableList.of(), false, 1, 0);
+    runner.check(
+        seedWithMethod("s"), List.of("jspecify", "legacy"), ImmutableList.of(), false, 1, 0);
+    runner.check(seedWithMethod("medium"), List.of("legacy"), ImmutableList.of(), false, 1, 0);
+    assertThat(writeReport(runner, 3))
+        .contains("4 runs, smallest input under `jspecify`: `s<b>` (crash-1)");
+    assertThat(read("report.md"))
+        .contains(
+            "## New crashes\n\n- [`"
+                + SIGNATURE
+                + "`](crash-1/README.md), 4 runs, smallest input under `jspecify`\n");
+    assertThat(read("crash-1/src/com/uber/A.java")).contains("void s()");
+    assertThat(read("crash-1/README.md")).contains("NullAway runs with this signature: 4\n");
+    assertThat(read("crash-1/README.md")).contains("at " + CompilerTest.class.getName());
+  }
+
+  @Test
+  public void aListedCrashIsUnderTheKnownCrashesWithItsVerdictAndAnUnseenEntryUnderTheUnseen()
+      throws Exception {
+    OracleRunner runner =
+        afterACrash(
+            KnownFindings.parse(
+                List.of("crash\t" + SIGNATURE + "\t#1", "crash\tother.Error at nowhere\t#2")));
+    String unused = writeReport(runner, 1);
+    String report = read("report.md");
+    assertThat(report).contains("## New crashes\n\nNone.\n");
+    assertThat(report)
+        .contains(
+            "## Known crashes\n\n- [`"
+                + SIGNATURE
+                + "`](crash-1/README.md), #1, 1 run, smallest input under `legacy`\n");
+    assertThat(report)
+        .contains(
+            """
+            ## Known findings not seen in this run
+
+            - line 2: `crash other.Error at nowhere`, #2
+            """);
+  }
+
+  @Test
+  public void aReportReplacesTheFindingsOfTheReportBeforeIt() throws Exception {
+    String first = writeReport(afterACrash(KnownFindings.parse(List.of())), 1);
+    assertThat(first).contains("(crash-1)");
+    OracleRunner clean = new OracleRunner(KnownFindings.parse(List.of()), new Compiler());
+    clean.check(SEED, List.of("legacy"), ImmutableList.of(), false, 1, 0);
+    String unused = writeReport(clean, 1);
+    assertThat(temporaryFolder.getRoot().list())
+        .asList()
+        .containsExactly("new-findings.tsv", "report.md", "summary.md");
   }
 }
