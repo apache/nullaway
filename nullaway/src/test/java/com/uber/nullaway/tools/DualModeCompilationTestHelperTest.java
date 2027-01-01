@@ -382,6 +382,25 @@ public class DualModeCompilationTestHelperTest {
   }
 
   @Test
+  public void aProcessorModulePathKeepsAnnotationProcessingOn() {
+    assertEquals(
+        List.of("--processor-module-path"),
+        dependencyProcessingOptionsDeclaring("--processor-module-path", "processors"));
+  }
+
+  @Test
+  public void aProcessorModulePathDeclaredWithAnEqualsSignKeepsAnnotationProcessingOn() {
+    assertEquals(
+        List.of("--processor-module-path=processors"),
+        dependencyProcessingOptionsDeclaring("--processor-module-path=processors"));
+  }
+
+  @Test
+  public void aDeclaredXprintKeepsAnnotationProcessingOn() {
+    assertEquals(List.of(), dependencyProcessingOptionsDeclaring("-Xprint"));
+  }
+
+  @Test
   public void aDeclaredProcessingModeIsKept() {
     assertEquals(List.of("-proc:full"), dependencyProcessingOptionsDeclaring("-proc:full"));
   }
