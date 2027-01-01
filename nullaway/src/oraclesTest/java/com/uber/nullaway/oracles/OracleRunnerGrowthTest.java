@@ -461,7 +461,7 @@ public class OracleRunnerGrowthTest {
             run(SilentChecker.class, "bound-graphs", FAMILY.name(), "legacy,jspecify-nullmarked"))
         .isTrue();
     assertThat(read("summary.md"))
-        .contains("1 of 1 growth families checked under jspecify-nullmarked, ");
+        .containsMatch("1 of 1 growth families checked under jspecify-nullmarked, \\d+ min");
   }
 
   @Test
@@ -704,5 +704,14 @@ public class OracleRunnerGrowthTest {
     assertThat(summary).contains("1 of 2 growth families checked");
     assertThat(summary).doesNotContain("time budget");
     assertThat(summary).contains("the harness threw on `back-edge none assignment`");
+    assertThat(read("report.md"))
+        .contains(
+            """
+            ## Seeds and growth families that were not checked
+
+            - `back-edge none assignment`: the harness threw `java.lang.IllegalStateException: thrown by the harness`
+
+            ## New crashes
+            """);
   }
 }
