@@ -19,7 +19,10 @@ package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.google.common.jimfs.Configuration;
+import com.google.common.jimfs.Jimfs;
 import java.io.IOException;
+import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -161,5 +164,29 @@ public class DirectorySeedsTest {
                     .stream()
                     .map(Compiler.Warning::path))
         .containsExactly("p/B [1] copy%20.java");
+  }
+
+  @Test
+  public void aNestedFileHasTheSameSeedNameOnWindows() throws IOException {
+    try (FileSystem windows = Jimfs.newFileSystem(Configuration.windows())) {
+      Path root = windows.getPath("C:\\langtools");
+      Files.createDirectories(root.resolve("gen"));
+      Files.writeString(root.resolve("gen").resolve("T.java"), "class T {}");
+      assertThat(DirectorySeeds.perFile(root, false).stream().map(Seed::name))
+          .containsExactly("langtools/gen/T.java");
+    }
+  }
+
+  @Test
+  public void aSeedThatDeclaresNullnessUnspecifiedGetsNoSecondDeclaration() throws IOException {
+    write("dir/A.java", "class A { @org.jspecify.annotations.NullnessUnspecified Object o; }");
+    write(
+        "dir/NullnessUnspecified.java",
+        "package org.jspecify.annotations; public @interface NullnessUnspecified {}");
+    assertThat(
+            DirectorySeeds.samples(folder.getRoot().toPath()).get(0).sources().stream()
+                .map(Source::path)
+                .toList())
+        .containsExactly("A.java", "org/jspecify/annotations/NullnessUnspecified.java");
   }
 }

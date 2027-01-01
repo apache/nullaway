@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -82,14 +83,16 @@ final class DirectorySeeds {
 
   /**
    * Returns one seed per {@code .java} file under {@code root}, at any depth, in path order, named
-   * after {@code root} and the path of the file below it, such as {@code langtools/Test.java}. With
-   * {@code nullMarked}, each seed is followed by its {@link AnnotationMutator#nullMarked} variant
-   * when that differs.
+   * after {@code root} and the path of the file below it, such as {@code langtools/gen/Test.java}
+   * on every platform. With {@code nullMarked}, each seed is followed by its {@link
+   * AnnotationMutator#nullMarked} variant when that differs.
    */
   static ImmutableList<Seed> perFile(Path root, boolean nullMarked) {
     ImmutableList.Builder<Seed> seeds = ImmutableList.builder();
     for (Path file : javaFiles(root, Integer.MAX_VALUE)) {
-      Seed seed = seed(nameOf(root) + "/" + root.relativize(file), List.of(file));
+      List<String> below = new ArrayList<>();
+      root.relativize(file).forEach(name -> below.add(name.toString()));
+      Seed seed = seed(nameOf(root) + "/" + String.join("/", below), List.of(file));
       seeds.add(seed);
       if (nullMarked) {
         Seed marked = AnnotationMutator.nullMarked(seed);
@@ -148,8 +151,8 @@ final class DirectorySeeds {
 
   /**
    * Returns a seed named {@code name} of {@code files}, plus a declaration of {@code
-   * NullnessUnspecified} if one of them mentions it. A unit whose path another unit has already
-   * gets a number at the end of its file name.
+   * NullnessUnspecified} if one of them mentions it and none declares it. A unit whose path another
+   * unit has already gets a number at the end of its file name.
    */
   private static Seed seed(String name, List<Path> files) {
     ImmutableList.Builder<Source> sources = ImmutableList.builder();
@@ -171,7 +174,7 @@ final class DirectorySeeds {
       }
       sources.add(new Source(unique, text));
     }
-    if (unspecified) {
+    if (unspecified && paths.add(NULLNESS_UNSPECIFIED.path())) {
       sources.add(NULLNESS_UNSPECIFIED);
     }
     return new Seed(name, sources.build());
