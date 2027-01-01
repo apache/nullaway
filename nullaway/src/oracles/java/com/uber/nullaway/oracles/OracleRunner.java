@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -313,13 +330,12 @@ public final class OracleRunner {
     this.runTimeout = runTimeout;
     this.mutators = ImmutableList.copyOf(mutators);
     this.runs =
-        Executors.newSingleThreadExecutor(
-            r -> {
-              Thread thread = new Thread(r, "nullaway-oracles-run");
-              thread.setDaemon(true);
-              runThread = thread;
-              return thread;
-            });
+        Executors.newSingleThreadExecutor(r -> {
+          Thread thread = new Thread(r, "nullaway-oracles-run");
+          thread.setDaemon(true);
+          runThread = thread;
+          return thread;
+        });
   }
 
   /** Runs the oracles with the arguments the class comment lists. */
@@ -488,16 +504,15 @@ public final class OracleRunner {
           RELATIONS.stream()
               .filter(r -> r.name().equals(name))
               .findFirst()
-              .orElseThrow(
-                  () ->
-                      new IllegalArgumentException(
-                          "Unknown relation '"
-                              + name
-                              + "'; known: "
-                              + RELATIONS.stream().map(Relation::name).toList()
-                              + ", "
-                              + BYTECODE
-                              + ", none")));
+              .orElseThrow(() ->
+                  new IllegalArgumentException(
+                      "Unknown relation '"
+                          + name
+                          + "'; known: "
+                          + RELATIONS.stream().map(Relation::name).toList()
+                          + ", "
+                          + BYTECODE
+                          + ", none")));
     }
     return result.build();
   }
@@ -954,15 +969,13 @@ public final class OracleRunner {
   private String newFindings() {
     StringBuilder lines = new StringBuilder();
     newCrashes().forEach(c -> lines.append("crash\t").append(c.signature()).append("\tTODO\n"));
-    groups.forEach(
-        (k, g) -> {
-          if (g.verdict() == null) {
-            lines
-                .append(
-                    String.join("\t", "divergence", k.relation(), k.seed(), k.side(), k.template()))
-                .append("\tTODO\n");
-          }
-        });
+    groups.forEach((k, g) -> {
+      if (g.verdict() == null) {
+        lines
+            .append(String.join("\t", "divergence", k.relation(), k.seed(), k.side(), k.template()))
+            .append("\tTODO\n");
+      }
+    });
     return lines.toString();
   }
 
@@ -1152,28 +1165,27 @@ public final class OracleRunner {
 
   private void groupTable(StringBuilder r, boolean knownGroups) {
     StringBuilder rows = new StringBuilder();
-    groups.forEach(
-        (k, g) -> {
-          if ((g.verdict() != null) == knownGroups) {
-            rows.append("| ")
-                .append(k.relation())
-                .append(" | ")
-                .append(code(k.seed()))
-                .append(" | ")
-                .append(k.side())
-                .append(" | ")
-                .append(code(k.template()))
-                .append(" | ")
-                .append(String.join(", ", g.configs()))
-                .append(" | [")
-                .append(g.example())
-                .append("](")
-                .append(g.example())
-                .append("/README.md) |")
-                .append(knownGroups ? " " + g.verdict() + " |" : "")
-                .append('\n');
-          }
-        });
+    groups.forEach((k, g) -> {
+      if ((g.verdict() != null) == knownGroups) {
+        rows.append("| ")
+            .append(k.relation())
+            .append(" | ")
+            .append(code(k.seed()))
+            .append(" | ")
+            .append(k.side())
+            .append(" | ")
+            .append(code(k.template()))
+            .append(" | ")
+            .append(String.join(", ", g.configs()))
+            .append(" | [")
+            .append(g.example())
+            .append("](")
+            .append(g.example())
+            .append("/README.md) |")
+            .append(knownGroups ? " " + g.verdict() + " |" : "")
+            .append('\n');
+      }
+    });
     if (rows.length() == 0) {
       r.append("None.\n");
       return;
