@@ -7400,4 +7400,92 @@ public class WildcardTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void aTypeArgumentOfAnAnonymousClassKeepsTheAnnotationsInAWildcardBound() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<V extends @Nullable Object> {
+              static class Box<E extends @Nullable Object> {}
+              interface Handler<H extends @Nullable Object> {
+                void on(H h);
+              }
+              interface Source<H extends @Nullable Object> {
+                H get();
+              }
+              static void take(Handler<? extends Box<? extends Object>> h) {}
+              void nonNullProjection() {
+                Handler<Box<? extends @NonNull V>> h =
+                    new Handler<Box<? extends @NonNull V>>() {
+                      @Override
+                      public void on(Box<? extends @NonNull V> b) {}
+                    };
+                // BUG: Diagnostic contains: source has V where target requires @NonNull V
+                Handler<Box<? extends @NonNull V>> unannotated = new Handler<Box<? extends V>>() {
+                      @Override
+                      public void on(Box<? extends V> b) {}
+                    };
+              }
+              void nonNullProjectionAsAnArgument() {
+                take(
+                    new Handler<Box<? extends @NonNull V>>() {
+                      @Override
+                      public void on(Box<? extends @NonNull V> b) {}
+                    });
+                take(
+                    // BUG: Diagnostic contains: source has V where target requires Object
+                    new Handler<Box<? extends V>>() {
+                      @Override
+                      public void on(Box<? extends V> b) {}
+                    });
+              }
+              void nullableBound(Box<? extends @Nullable String> b) {
+                new Source<Box<? extends @Nullable String>>() {
+                  @Override
+                  public Box<? extends @Nullable String> get() {
+                    return b;
+                  }
+                };
+                new Source<Box<? extends String>>() {
+                  @Override
+                  // BUG: Diagnostic contains: Method returns Box<? extends @Nullable String>, but overridden method returns Box<? extends String>
+                  public Box<? extends @Nullable String> get() {
+                    return b;
+                  }
+                };
+              }
+              void nullableLowerBound(Box<? super @Nullable String> b) {
+                new Source<Box<? super @Nullable String>>() {
+                  @Override
+                  public Box<? super @Nullable String> get() {
+                    return b;
+                  }
+                };
+              }
+              void nestedInTheBound(Box<? extends Box<@Nullable String>> b) {
+                new Source<Box<? extends Box<@Nullable String>>>() {
+                  @Override
+                  public Box<? extends Box<@Nullable String>> get() {
+                    return b;
+                  }
+                };
+              }
+              void noBound(Box<?> b) {
+                new Source<Box<?>>() {
+                  @Override
+                  public Box<?> get() {
+                    return b;
+                  }
+                };
+              }
+            }
+            """)
+        .doTest();
+  }
 }
