@@ -48,11 +48,14 @@ import org.junit.runners.model.Statement;
 /**
  * Base class for the test suites that check NullAway on source snippets.
  *
- * <p>Every test method runs once per {@link TestMode}. The source run is what the method would have
- * done on its own; the bytecode run happens only for a snippet that splits into files NullAway
- * analyzes and files it reads from the classpath, and is skipped through a JUnit assumption
- * otherwise, which covers most of the suite. See {@link DualModeCompilationTestHelper} for the
- * split.
+ * <p>Every test method runs once per {@link TestMode}. The source run analyzes every file of the
+ * snippet. The bytecode run analyzes some of them and reads the others from class files; {@link
+ * DualModeCompilationTestHelper} decides which. JUnit reports the bytecode run as skipped when the
+ * snippet has no such split, when the test carries {@link SkipBytecodeTestMode}, and when the test
+ * runs no helper from {@link #makeTestHelperWithArgs(List)}.
+ *
+ * <p>A subclass with a parameter of its own declares a {@code @Parameters} method whose rows start
+ * with the mode, as {@code GenericVoidReturnTests} does.
  */
 @RunWith(Parameterized.class)
 public abstract class NullAwayTestsBase {

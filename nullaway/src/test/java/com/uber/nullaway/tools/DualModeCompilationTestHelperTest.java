@@ -41,14 +41,12 @@ import org.junit.runners.JUnit4;
  * Checks that {@link TestMode#BYTECODE} does what the suites relying on it assume.
  *
  * <p>Every other test reaches bytecode mode through {@link com.uber.nullaway.NullAwayTestsBase},
- * where a snippet the mode cannot handle is skipped through a JUnit assumption. That is right for a
- * snippet, and wrong as the only outcome the suite can produce: were the class-file path to break
- * for a reason no snippet controls, the suite would report skips and stay green. These tests fail
- * instead, so a break in the mode itself is a red build.
+ * where a snippet the mode cannot split is skipped through a JUnit assumption. A defect that stops
+ * every snippet from being split therefore leaves those suites green. The snippets passed to {@link
+ * #runExpectingNoSkip} have to split, and a skip fails the test.
  *
- * <p>Each snippet below gives one file a NullAway error with no marker. That file is the
- * discriminator: it must end up compiled to a class file, since analyzing it reports a diagnostic
- * on a line carrying no marker and fails the run.
+ * <p>A test of which files become class files gives one of them a NullAway error with no marker.
+ * Analyzing that file reports a diagnostic that no marker expects, which fails the run.
  */
 @RunWith(JUnit4.class)
 public class DualModeCompilationTestHelperTest {
@@ -142,7 +140,7 @@ public class DualModeCompilationTestHelperTest {
   }
 
   @Test
-  public void bytecodeModeSplitsASnippetWithNoMarkerAtItsLastFile() {
+  public void bytecodeModeSplitsUnmarkedSnippetLeavingLastFileAsSource() {
     runExpectingNoSkip(
         snippetStartingWith(
                 TestMode.BYTECODE,

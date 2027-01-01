@@ -31,11 +31,17 @@ import java.lang.annotation.Target;
 /**
  * Excludes a test method or a whole test class from {@link TestMode#BYTECODE}.
  *
- * <p>Two kinds of test earn the annotation. A test that asserts on something other than the
- * diagnostics of one compilation — output files on disk, or an exception thrown out of {@code
- * doTest} — has nothing to gain from a second run and can break on the assumption that skips an
- * unsplittable snippet. A test that documents a known difference between analyzing source and
- * reading class files states that difference in {@link #value()}.
+ * <p>Two kinds of test need the annotation:
+ *
+ * <ul>
+ *   <li>A test that asserts on something other than the diagnostics of one compilation, such as
+ *       output files on disk or an exception thrown by {@code doTest()}. A test that wraps {@code
+ *       doTest()} in {@code assertThrows} fails in bytecode mode when its snippet cannot be split,
+ *       because {@code doTest()} then throws {@link org.junit.AssumptionViolatedException} instead
+ *       of the expected error.
+ *   <li>A test that documents a known difference between analyzing source and reading class files.
+ *       It states that difference in {@link #value()}.
+ * </ul>
  */
 @Inherited
 @Retention(RetentionPolicy.RUNTIME)

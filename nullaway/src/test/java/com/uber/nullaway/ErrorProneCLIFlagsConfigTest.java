@@ -31,7 +31,9 @@ import java.util.Map;
 import org.junit.Assume;
 import org.junit.Test;
 
-@SkipBytecodeTestMode("the tests assert on the error a misconfigured compilation throws")
+@SkipBytecodeTestMode(
+    "most tests expect an AssertionError from a single-file snippet, which bytecode mode skips with"
+        + " an AssumptionViolatedException instead")
 public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
 
   @Test

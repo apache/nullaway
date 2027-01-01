@@ -52,7 +52,8 @@ import org.mockito.stubbing.Answer;
 
 /** Unit tests for {@link com.uber.nullaway.NullAway}. */
 @SkipBytecodeTestMode(
-    "the tests assert on the fix-serialization output files, which one compilation writes once")
+    "the tests assert on the fix-serialization output, and most compile through"
+        + " SerializationTestHelper, which has no bytecode mode")
 public class SerializationTest extends NullAwayTestsBase {
   private String configPath;
   private Path root;

@@ -56,20 +56,21 @@ import org.junit.AssumptionViolatedException;
  *
  * <p>The helper records the sources and the javac arguments a test declares and replays them
  * through Error Prone's {@link CompilationTestHelper} when {@link #doTest()} runs. In {@link
- * TestMode#SOURCE} the replay is exactly what the test would have done on its own. In {@link
- * TestMode#BYTECODE} some of the source files are compiled to class files first and handed to
- * NullAway on the classpath, which exercises the class-file reading path against a snippet written
- * for the source path.
+ * TestMode#SOURCE} the replay compiles all of them in one pass. In {@link TestMode#BYTECODE} some
+ * of the source files are compiled to class files first and handed to NullAway on the classpath,
+ * which exercises the class-file reading path against a snippet written for the source path.
  *
- * <p>Every file carrying an {@code // BUG: Diagnostic contains:} marker stays source, since only a
- * file NullAway analyzes can produce the diagnostics the test expects, and the files that carry no
- * marker move to the classpath. Bytecode mode therefore needs at least one file with no marker and
- * at least one file left to analyze, which a single-file snippet — the commonest shape in the suite
- * — never has, and neither has a snippet whose every file is marked. The helper compiles as many of
- * the eligible files as javac accepts, dropping the ones it reports errors on and retrying with the
- * rest, and keeps the largest set that compiles. With nothing marked it weighs all but the last
- * file against all but the first, since either end of the snippet may be the file under test.
- * {@link #doTest()} skips the test through a JUnit assumption whenever no split compiles, so use
+ * <p>A file with a {@code // BUG: Diagnostic contains:} or {@code // BUG: Diagnostic matches:}
+ * marker always stays source, since only a file NullAway analyzes can produce the expected
+ * diagnostic. Bytecode mode compiles the files with no marker to class files. When no file is
+ * marked, it tries all files but the last, and then all files but the first, since either end of
+ * the snippet may be the file under test.
+ *
+ * <p>The files of such a set have to compile without the rest of the snippet. The helper drops the
+ * files javac reports errors on and retries with the others, so the set that becomes class files
+ * can be smaller, and it is not always the largest one that compiles. {@link #doTest()} skips the
+ * test through a JUnit assumption when it finds no split. That is the case for every single-file
+ * snippet, the most common shape in the suite, and for a snippet whose every file is marked. Use
  * {@link SkipBytecodeTestMode} only for a test that must not run in bytecode mode at all.
  */
 public final class DualModeCompilationTestHelper {
@@ -200,14 +201,14 @@ public final class DualModeCompilationTestHelper {
           continue;
         }
         if (attempt.dependencies().size() == candidate.size()) {
-          // A candidate that compiled unshrunk is a whole starting set, and no result is larger
-          // than a starting set, so no later candidate can beat it.
+          // All candidates have the same number of files, so no later one can give a larger result
+          // than a candidate that compiled whole.
           analyzeAgainst(attempt.dependencies(), attempt.classes());
           return;
         }
-        // What one result has over another is subset inclusion: everything the smaller reads from a
-        // class file the larger reads from one too. Size linearizes that order, and declaration
-        // order breaks a tie between results the order cannot compare.
+        // The results of two candidates can hold different files, so neither need contain the
+        // other. Keep the one with more files read from class files, and the earlier candidate on
+        // a tie.
         if (attempt.dependencies().size() > best.size()) {
           best = attempt.dependencies();
           bestClasses = attempt.classes();
@@ -257,11 +258,9 @@ public final class DualModeCompilationTestHelper {
    * Compiles a candidate dependency set, dropping the sources javac reported errors on and retrying
    * until what is left compiles or nothing is left.
    *
-   * <p>Removing a source can only remove symbols, so a source that fails in one set fails in every
-   * subset containing it. The loop therefore settles on the largest subset of the candidate that
-   * compiles, rather than on an arbitrary one — except where javac reports an error it names no
-   * source for, which leaves nothing to drop and gives up on a candidate a smaller subset of which
-   * might have compiled.
+   * <p>The result is not always the largest subset that compiles. A source that fails may compile
+   * once another source is dropped, because a simple name can then refer to a JDK class. The method
+   * also gives up when every source of a set fails, or when no error names a source.
    *
    * @param candidate the sources to start from
    * @param workingDir the directory holding this run's sources and class files
@@ -283,8 +282,7 @@ public final class DualModeCompilationTestHelper {
       if (errors.isEmpty()) {
         errors = result.errors();
       }
-      // Everything failed, so by the same monotonicity no subset compiles; or javac named no
-      // source, which leaves nothing to drop and is where this gives up early.
+      // Dropping every source leaves nothing to compile, and dropping none repeats the failure.
       if (result.failed().isEmpty() || result.failed().size() == dependencies.size()) {
         break;
       }
@@ -427,8 +425,8 @@ public final class DualModeCompilationTestHelper {
             .toList();
     List<String> errors = errorDiagnostics.stream().map(d -> d.getMessage(Locale.ROOT)).toList();
     if (!compiled && errors.isEmpty()) {
-      // Reporting this as an error would send it down the retry-then-skip path, where a broken
-      // compiler reads as a snippet that cannot be split.
+      // The caller takes an empty error list for success, and an invented error would make it skip
+      // the test as a snippet that does not split.
       throw new AssertionError(
           "javac failed without reporting an error; options=" + javacOptions(classes));
     }
@@ -456,11 +454,11 @@ public final class DualModeCompilationTestHelper {
 
   /**
    * Returns the javac arguments for the sources that become class files. Error Prone arguments are
-   * dropped, since no check runs on those sources, and the classpath is stated once so that these
-   * sources see what the test declared rather than what javac happened to read last. {@code
-   * -Werror} is dropped as well, so that a warning in one of these sources does not change the
-   * split. Annotation processing is off unless the test declares an option that selects it, the
-   * rule {@link CompilationTestHelper} applies to the analyzed sources as of Error Prone 2.54.0.
+   * dropped, since no check runs on those sources, and one {@code -classpath} option with {@link
+   * #declaredClasspath()} replaces the classpath options of the test. {@code -Werror} is dropped as
+   * well, so that a warning in one of these sources does not change the split. Annotation
+   * processing is off unless the test declares an option that selects it, the rule {@link
+   * CompilationTestHelper} applies to the analyzed sources as of Error Prone 2.54.0.
    *
    * @param classes the directory the class files are written to
    * @return the javac arguments
@@ -494,7 +492,10 @@ public final class DualModeCompilationTestHelper {
         || PROCESSING_OPTION_PREFIXES.stream().anyMatch(arg::startsWith);
   }
 
-  /** Returns the arguments the test declared, without the Error Prone and output-directory ones. */
+  /**
+   * Returns the arguments the test declared, without the classpath, output-directory, {@code
+   * -Werror}, and Error Prone ones.
+   */
   private List<String> javacArgs() {
     List<String> result = new ArrayList<>();
     List<String> withoutClasspath = argsWithoutClasspath();

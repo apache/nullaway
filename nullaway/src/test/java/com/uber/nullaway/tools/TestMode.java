@@ -26,9 +26,8 @@ package com.uber.nullaway.tools;
  * Says how {@link DualModeCompilationTestHelper} presents the classes a test snippet depends on.
  *
  * <p>NullAway reads nullability information from two places: the source code javac is compiling,
- * and the class files it loads from the classpath. The two paths disagree whenever an annotation
- * fails to survive compilation, so running the same snippet both ways turns an ordinary test into a
- * metamorphic one.
+ * and the class files it loads from the classpath. Running one snippet in both modes checks the
+ * diagnostics of the analyzed files on both paths.
  */
 public enum TestMode {
   /** Every source file of the test is compiled in one pass, with NullAway analyzing all of them. */
