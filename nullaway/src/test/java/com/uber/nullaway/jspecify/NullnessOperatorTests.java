@@ -826,6 +826,37 @@ public class NullnessOperatorTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @Test
+  public void nullTestedLoopVariableIsNullOnlyWhereTheTestFindsNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static <T extends @Nullable Object> void dereferenceWhenNull(List<T> list) {
+                for (T element : list) {
+                  if (element == null) {
+                    // BUG: Diagnostic contains: dereferenced expression 'element' is @Nullable
+                    element.hashCode();
+                  }
+                }
+              }
+              static <T extends @Nullable Object> void dereferenceWhenNonNull(List<T> list) {
+                for (T element : list) {
+                  if (element != null) {
+                    element.hashCode();
+                  }
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
   /**
    * Inside {@code if (value == null)} a wildcard read is null, and a location of its type variable
    * still accepts it. Generic method inference takes {@code @Nullable T} from it, so a call such as
