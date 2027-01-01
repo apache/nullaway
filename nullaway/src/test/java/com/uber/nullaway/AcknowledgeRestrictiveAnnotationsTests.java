@@ -24,8 +24,8 @@ import org.junit.Test;
 public class AcknowledgeRestrictiveAnnotationsTests extends NullAwayTestsBase {
 
   @SkipBytecodeTestMode(
-      "TreatGeneratedAsUnannotated has no effect on class files, since the generated-code"
-          + " markers have SOURCE retention")
+      "@javax.annotation.processing.Generated has SOURCE retention, so it is absent from class files and"
+          + " TreatGeneratedAsUnannotated cannot see it")
   @Test
   public void generatedAsUnannotatedPlusRestrictive() {
     makeTestHelperWithArgs(
