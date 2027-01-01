@@ -426,6 +426,68 @@ public class NullAwayGuavaParametricNullnessTests {
   }
 
   /**
+   * The declared {@code ListenableFuture} return of an annotated {@code AsyncFunction} rejects null
+   * without the library model, so the test treats the interface as unannotated.
+   */
+  @Test
+  public void guavaAsyncFunctionReturnsNonNullFuture() {
+    CompilationTestHelper.newInstance(NullAway.class, getClass())
+        .setArgs(
+            List.of(
+                "-d",
+                temporaryFolder.getRoot().getAbsolutePath(),
+                "-XepOpt:NullAway:AnnotatedPackages=com.uber",
+                "-XepOpt:NullAway:UnannotatedClasses=com.google.common.util.concurrent.AsyncFunction"))
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.google.common.util.concurrent.AsyncFunction;
+            import com.google.common.util.concurrent.Futures;
+            import com.google.common.util.concurrent.ListenableFuture;
+            import javax.annotation.Nullable;
+            class Test {
+              @Nullable
+              static ListenableFuture<Integer> nullableFuture(String s) {
+                return null;
+              }
+              static ListenableFuture<Integer> nonNullFuture(String s) {
+                return Futures.immediateFuture(1);
+              }
+              static AsyncFunction<String, Integer> returnsNullableFuture() {
+                // BUG: Diagnostic contains: referenced method returns @Nullable
+                return Test::nullableFuture;
+              }
+              static AsyncFunction<String, Integer> returnsNonNullFuture() {
+                return Test::nonNullFuture;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void guavaPredicateTakesNonNullArgument() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.google.common.base.Predicate;
+            class Test {
+              static Predicate<String> dereferencesParameter() {
+                return s -> s.isEmpty();
+              }
+              static boolean passesNull(Predicate<String> p) {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                return p.apply(null);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
    * A library model makes {@code Maps.EntryTransformer.transformEntry} take and return non-null, as
    * for Guava's {@code Function}. Guava 32 and later mark both parameters and the return
    * {@code @ParametricNullness}, which NullAway reads as {@code @Nullable} outside JSpecify mode.
