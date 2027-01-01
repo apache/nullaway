@@ -211,7 +211,7 @@ public class GrowthOracleTest {
 
   @Test
   public void aSlowRunThatIsFastWhenRepeatedDoesNotStopTheCheck() {
-    ScriptedRunner runner = new ScriptedRunner().at(3, 2500, 120);
+    ScriptedRunner runner = new ScriptedRunner().at(3, 3999, 120);
     assertThat(check(runner)).isEqualTo(new Fast());
     assertThat(runner.runs).containsExactly(2, 3, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18).inOrder();
   }

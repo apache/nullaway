@@ -1753,7 +1753,7 @@ public final class OracleRunner {
         + GrowthOracle.JUMP_RATIO
         + " times as long as the run one level before it, or "
         + GrowthOracle.WIDE_STEP_JUMP_RATIO
-        + " times as long as one two levels before it.";
+        + " times as long as the run two levels before it.";
   }
 
   /**

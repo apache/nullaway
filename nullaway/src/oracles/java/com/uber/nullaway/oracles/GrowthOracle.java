@@ -40,10 +40,11 @@ import org.jspecify.annotations.Nullable;
  * visited takes about twice as long with each level. The limits are set to find that growth. They
  * do not find a cost that stays under {@link #JUMP_FLOOR} at the last depth, such as one that
  * doubles with each level and takes under about 2 microseconds times 2 to the power of the depth.
- * They also miss a family whose runs stay under {@link #SLOW_RUN} if its cost grows by clearly less
- * than a factor of 2 per level, or if its cost doubles but the run at the last depth takes less
- * than 9 times the part of its time that does not grow: the ratio of the last two runs is then
- * under {@link #WIDE_STEP_JUMP_RATIO}.
+ * Under {@link #SLOW_RUN}, they do not find a cost that grows by clearly less than a factor of 2
+ * per level. Nor do they find one that doubles beside a large part of the run that does not grow,
+ * since that part keeps the ratio of the last two runs under {@link #WIDE_STEP_JUMP_RATIO} until
+ * the last run takes 9 times as long as it: with 0.2 s that does not grow, a run at depth 18 is
+ * slow only from 1.8 s.
  *
  * <p>The check stops at the first slow depth, so a family whose time grows exponentially costs one
  * slow run and not the run at the deepest depth.

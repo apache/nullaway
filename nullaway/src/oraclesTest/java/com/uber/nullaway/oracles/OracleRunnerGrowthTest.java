@@ -227,7 +227,7 @@ public class OracleRunnerGrowthTest {
             ### New growth findings
 
             A run is slow if it takes at least 2.00 s, or at least 0.50 s and at least 4 times as \
-            long as the run one level before it, or 3 times as long as one two levels before it.
+            long as the run one level before it, or 3 times as long as the run two levels before it.
 
             - `back-edge none assignment` under `jspecify-experimental`: depth 3 took 4.60 s, \
             after 0.10 s at depth 2 (growth-1)
@@ -238,7 +238,7 @@ public class OracleRunnerGrowthTest {
             The run at depth 3 was slow; `src` holds its program.
 
             A run is slow if it takes at least 2.00 s, or at least 0.50 s and at least 4 times as \
-            long as the run one level before it, or 3 times as long as one two levels before it.
+            long as the run one level before it, or 3 times as long as the run two levels before it.
 
             | Depth | Time |
             | --- | --- |
@@ -586,6 +586,27 @@ public class OracleRunnerGrowthTest {
   }
 
   @Test
+  public void aRunOutOfTimeAfterTheFirstFamilyPassesAndListsTheOthers() throws Exception {
+    assertThat(
+            run(
+                HourLongChecker.class,
+                "bound-graphs",
+                "back-edge none",
+                "jspecify-nullmarked",
+                OracleRunner.RUN_TIMEOUT,
+                clock(() -> HourLongChecker.now)))
+        .isTrue();
+    assertThat(read("summary.md"))
+        .contains(
+            "1 of 9 growth families checked under jspecify-nullmarked, stopped at the time"
+                + " budget, ");
+    assertThat(read("report.md"))
+        .contains(
+            "- `back-edge none argument` and every growth family after it, 8 in all: the time"
+                + " budget ran out before their checks\n");
+  }
+
+  @Test
   public void aFamilyRunsOnceAtEachDepthUnderTheOptionsOfItsConfiguration() throws Exception {
     assertThat(
             run(ExperimentalChecker.class, "bound-graphs", FAMILY.name(), "jspecify-experimental"))
@@ -735,7 +756,7 @@ public class OracleRunnerGrowthTest {
   }
 
   @Test
-  public void aGrowthFindingOfAFamilyThatAlsoCrashesIsTheReasonTheRunFails() throws Exception {
+  public void aGrowthFindingOfAFamilyThatAlsoCrashesIsAReasonTheRunFails() throws Exception {
     long[] nanos = {0};
     OracleRunner runner =
         newRunner(
