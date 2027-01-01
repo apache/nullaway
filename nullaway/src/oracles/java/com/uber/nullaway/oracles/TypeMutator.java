@@ -29,6 +29,7 @@ import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.PrimitiveTypeTree;
 import com.sun.source.tree.ReturnTree;
@@ -178,6 +179,12 @@ final class TypeMutator {
     public Void visitMethodInvocation(MethodInvocationTree tree, Void unused) {
       tree.getArguments().forEach(a -> wrap(a, null));
       return super.visitMethodInvocation(tree, null);
+    }
+
+    @Override
+    public Void visitNewClass(NewClassTree tree, Void unused) {
+      tree.getArguments().forEach(a -> wrap(a, null));
+      return super.visitNewClass(tree, null);
     }
 
     /**

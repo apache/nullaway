@@ -25,9 +25,11 @@ import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
-import com.sun.source.tree.NewArrayTree;
+import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.ReturnTree;
+import com.sun.source.tree.Scope;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.JavacTask;
@@ -44,6 +46,7 @@ import com.uber.nullaway.oracles.Relation.Change;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -55,6 +58,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -182,16 +186,27 @@ final class AttributedRelations {
 
   /**
    * Casts argument, return, and initializer expressions to their own static type: {@code e} becomes
-   * {@code (T) (e)}. Only a primitive type, or a top-level or member class with no type parameters,
-   * is cast to, and a call of a generic method is left alone, since a cast takes away the target
-   * type its inference uses. An expression that spans several lines stays as it is, since the cast
-   * could move a warning to its first line.
+   * {@code (T) (e)}. An expression is left alone when:
+   *
+   * <ul>
+   *   <li>its type takes part in an inference, or NullAway infers the nullness of its type: a
+   *       lambda, a method reference, {@code null}, a cast, a conditional, a switch, an array
+   *       creation, a variable declared without a type, an argument of a generic constructor or of
+   *       a diamond, and a call of a generic method or of a method whose return type or a parameter
+   *       type is an array or has type arguments;
+   *   <li>its type is neither a primitive type nor a top-level or member class outside every
+   *       generic class, or the name of its type means another type at the expression; or
+   *   <li>it spans several lines, since the cast could move a warning to its first line.
+   * </ul>
    */
   static final Relation CAST =
       new Attributed(
           "cast",
           (unit, parsed, tree, trees, types, changes) ->
               new TreePathScanner<Void, Void>() {
+                // The variables declared without a type, such as with var.
+                private final Set<Element> untyped = new HashSet<>();
+
                 private void cast(@Nullable ExpressionTree e) {
                   if (e == null
                       || parsed.start(e) < 0
@@ -200,9 +215,7 @@ final class AttributedRelations {
                     return;
                   }
                   // Parentheses leave a poly expression a poly expression, so the checks apply to
-                  // what they enclose. A cast is not a target type for a lambda's or a generic
-                  // call's inference, and the branches of a conditional or a switch take their
-                  // target type from the context the cast would replace.
+                  // what they enclose.
                   TreePath path = new TreePath(getCurrentPath(), e);
                   ExpressionTree inner = e;
                   while (inner instanceof ParenthesizedTree parens) {
@@ -210,25 +223,37 @@ final class AttributedRelations {
                     path = new TreePath(path, inner);
                   }
                   switch (inner.getKind()) {
+                    // A cast would replace the context that gives a lambda, a method reference, a
+                    // conditional, or a generic call its target type.
                     case LAMBDA_EXPRESSION,
                         MEMBER_REFERENCE,
                         NULL_LITERAL,
                         TYPE_CAST,
                         CONDITIONAL_EXPRESSION,
-                        SWITCH_EXPRESSION -> {
+                        SWITCH_EXPRESSION,
+                        NEW_ARRAY -> {
                       return;
+                    }
+                    case METHOD_INVOCATION -> {
+                      // The signatures with an array or a type argument include every one a
+                      // PolyNull
+                      // library model can be on, and NullAway infers those from the target type.
+                      if (!(trees.getElement(path) instanceof ExecutableElement method)
+                          || !method.getTypeParameters().isEmpty()
+                          || hasNestedType(method.getReturnType())
+                          || method.getParameters().stream()
+                              .anyMatch(p -> hasNestedType(p.asType()))) {
+                        return;
+                      }
+                    }
+                    case IDENTIFIER -> {
+                      if (untyped.contains(trees.getElement(path))) {
+                        return;
+                      }
                     }
                     default -> {}
                   }
-                  if (inner instanceof NewArrayTree) {
-                    return;
-                  }
-                  if (inner instanceof MethodInvocationTree
-                      && trees.getElement(path) instanceof ExecutableElement method
-                      && !method.getTypeParameters().isEmpty()) {
-                    return;
-                  }
-                  String type = castableName(trees.getTypeMirror(path));
+                  String type = castableName(trees.getTypeMirror(path), path, trees, types);
                   if (type != null) {
                     changes.add(
                         Change.of(
@@ -245,6 +270,16 @@ final class AttributedRelations {
                 }
 
                 @Override
+                public Void visitNewClass(NewClassTree t, Void unused) {
+                  if (!isDiamond(t)
+                      && trees.getElement(getCurrentPath()) instanceof ExecutableElement constructor
+                      && constructor.getTypeParameters().isEmpty()) {
+                    t.getArguments().forEach(this::cast);
+                  }
+                  return super.visitNewClass(t, null);
+                }
+
+                @Override
                 public Void visitReturn(ReturnTree t, Void unused) {
                   cast(t.getExpression());
                   return super.visitReturn(t, null);
@@ -252,6 +287,9 @@ final class AttributedRelations {
 
                 @Override
                 public Void visitVariable(VariableTree t, Void unused) {
+                  if (!hasWrittenType(parsed, t)) {
+                    untyped.add(trees.getElement(getCurrentPath()));
+                  }
                   if ((((JCTree.JCVariableDecl) t).mods.flags & Flags.ENUM) == 0) {
                     cast(t.getInitializer());
                   }
@@ -259,8 +297,34 @@ final class AttributedRelations {
                 }
               }.scan(tree, null));
 
-  /** Returns the source name of {@code type} if {@link #CAST} may cast to it, else null. */
-  private static @Nullable String castableName(@Nullable TypeMirror type) {
+  /**
+   * Returns whether {@code variable} is declared with a type, as opposed to {@code var} or none.
+   */
+  private static boolean hasWrittenType(ParsedUnit parsed, VariableTree variable) {
+    Tree type = variable.getType();
+    // javac 25 gives the type of a var parameter a start position and no end position.
+    return type != null
+        && parsed.start(type) >= 0
+        && parsed.end(type) >= 0
+        && !parsed.textOf(type).equals("var");
+  }
+
+  private static boolean isDiamond(NewClassTree newClass) {
+    return newClass.getIdentifier() instanceof ParameterizedTypeTree type
+        && type.getTypeArguments().isEmpty();
+  }
+
+  /** Returns whether {@code type} is an array type or a type with type arguments. */
+  private static boolean hasNestedType(TypeMirror type) {
+    return type.getKind() == TypeKind.ARRAY || ((Type) type).allparams().nonEmpty();
+  }
+
+  /**
+   * Returns the source name of {@code type} if {@link #CAST} may cast to it at {@code path}, else
+   * null.
+   */
+  private static @Nullable String castableName(
+      @Nullable TypeMirror type, TreePath path, Trees trees, Types types) {
     if (type == null) {
       return null;
     }
@@ -270,15 +334,41 @@ final class AttributedRelations {
     if (type.getKind() != TypeKind.DECLARED) {
       return null;
     }
-    DeclaredType declared = (DeclaredType) type;
-    TypeElement element = (TypeElement) declared.asElement();
+    TypeElement element = (TypeElement) ((DeclaredType) type).asElement();
     NestingKind nesting = element.getNestingKind();
-    if (!declared.getTypeArguments().isEmpty()
-        || !element.getTypeParameters().isEmpty()
-        || (nesting != NestingKind.TOP_LEVEL && nesting != NestingKind.MEMBER)) {
+    if (((Type) element.asType()).allparams().nonEmpty()
+        || (nesting != NestingKind.TOP_LEVEL && nesting != NestingKind.MEMBER)
+        || isHidden(element, path, trees, types)) {
       return null;
     }
     return element.getQualifiedName().toString();
+  }
+
+  /**
+   * Returns whether the name of {@code type}, if it is in the unnamed package and so has no
+   * qualified name, means another type at {@code path}.
+   */
+  private static boolean isHidden(TypeElement type, TreePath path, Trees trees, Types types) {
+    if (!type.getQualifiedName().contentEquals(type.getSimpleName())) {
+      return false;
+    }
+    for (Scope scope = trees.getScope(path);
+        scope != null && scope.getEnclosingClass() != null;
+        scope = scope.getEnclosingScope()) {
+      List<Element> declared = new ArrayList<>();
+      scope.getLocalElements().forEach(declared::add);
+      declared.addAll(scope.getEnclosingClass().getTypeParameters());
+      for (Type supertype : types.closure((Type) scope.getEnclosingClass().asType())) {
+        supertype.tsym.members().getSymbols().forEach(declared::add);
+      }
+      for (Element e : declared) {
+        boolean isType = e instanceof TypeElement || e instanceof TypeParameterElement;
+        if (isType && e.getSimpleName().equals(type.getSimpleName()) && !e.equals(type)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static final Pattern THIS_OR_SUPER = Pattern.compile("\\b(this|super)\\b");

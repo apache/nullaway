@@ -110,6 +110,15 @@ public class TypeMutatorTest {
   }
 
   @Test
+  public void aConstructorArgumentIsWrappedInAGenericCall() {
+    assertThat(singleMutations("class A { A(String s) {} void m(String s) { new A(s); } }"))
+        .containsAtLeast(
+            "class A { A(String s) {} void m(String s) { new A(java.util.Objects.requireNonNull(s)); } }",
+            "class A { A(String s) {} void m(String s) { new A(java.util.Optional.ofNullable(s).orElseThrow()); } }",
+            "class A { A(String s) {} void m(String s) { new A(java.util.Collections.singletonList(s).get(0)); } }");
+  }
+
+  @Test
   public void anUnreadLastParameterBecomesVarargs() {
     assertThat(singleMutations("class A { void m(String s, Object o) { s.length(); } }"))
         .contains("class A { void m(String s, Object... o) { s.length(); } }");

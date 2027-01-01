@@ -570,4 +570,158 @@ public class RelationsTest {
             "import java.util.List; class A { java.lang.Object java = null; java.lang.Object g ="
                 + " List.of(); }");
   }
+
+  @Test
+  public void castWrapsTheArgumentOfAConstructorUnlessItsTypeIsInferred() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class A {
+                  static class Box<T> { Box(T t) {} }
+                  A(String s) {}
+                  <T> A(T t, int i) {}
+                  void f(String s) {
+                    new A(s);
+                    new Box<String>(s);
+                    new Box<>(s);
+                    new A(s, 1);
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static class Box<T> { Box(T t) {} }
+              A(String s) {}
+              <T> A(T t, int i) {}
+              void f(String s) {
+                new A((java.lang.String) (s));
+                new Box<String>((java.lang.String) (s));
+                new Box<>(s);
+                new A(s, 1);
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void castLeavesAnInnerClassOfAGenericClass() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class A {
+                  static class O<T> { class I { class J {} } static class N {} }
+                  void g(Object o) {}
+                  void f(O<String>.I i, O<String>.I.J j, O.N n) {
+                    g(i);
+                    g(j);
+                    g(n);
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static class O<T> { class I { class J {} } static class N {} }
+              void g(Object o) {}
+              void f(O<String>.I i, O<String>.I.J j, O.N n) {
+                g(i);
+                g(j);
+                g((A.O.N) (n));
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void castLeavesACallOfAMethodWithATypeArgumentOrAnArrayInItsSignature() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                import java.util.*;
+                import java.util.function.Supplier;
+                class A {
+                  Object top(Supplier<String> s) { return s; }
+                  Object array(Object... o) { return 1; }
+                  Object plain(Object o) { return o; }
+                  Object f(Optional<String> o) { return o.orElseGet(() -> null); }
+                  Object f1() { return top(() -> null); }
+                  Object f2() { return array(); }
+                  Object f3(List<String> l) { return l.get(0); }
+                  Object f4(Map<String, String> m) { return m.get(""); }
+                  Object f5() { return plain(""); }
+                }
+                """))
+        .isEqualTo(
+            """
+            import java.util.*;
+            import java.util.function.Supplier;
+            class A {
+              Object top(Supplier<String> s) { return s; }
+              Object array(Object... o) { return (int) (1); }
+              Object plain(Object o) { return (java.lang.Object) (o); }
+              Object f(Optional<String> o) { return o.orElseGet(() -> null); }
+              Object f1() { return top(() -> null); }
+              Object f2() { return array(); }
+              Object f3(List<String> l) { return (java.lang.String) (l.get((int) (0))); }
+              Object f4(Map<String, String> m) { return (java.lang.String) (m.get((java.lang.String) (""))); }
+              Object f5() { return (java.lang.Object) (plain((java.lang.String) (""))); }
+            }
+            """);
+  }
+
+  @Test
+  public void castLeavesAVariableDeclaredWithoutAType() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class A {
+                  interface F { String apply(String s); }
+                  F implicit = x -> { return x; };
+                  F var = (var x) -> { return x; };
+                  F local = x -> { var y = x; return y; };
+                  F explicit = (String x) -> { return x; };
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              interface F { String apply(String s); }
+              F implicit = x -> { return x; };
+              F var = (var x) -> { return x; };
+              F local = x -> { var y = x; return y; };
+              F explicit = (String x) -> { return (java.lang.String) (x); };
+            }
+            """);
+  }
+
+  @Test
+  public void castLeavesAClassThatAnotherTypeOfItsNameHides() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class B {}
+                class C { static B make() { return new B(); } }
+                class Member { interface B {} void g(Object o) {} void f() { g(C.make()); } }
+                class Inherited extends Member { void h() { g(C.make()); } }
+                class Parameter<B> { void g(Object o) {} void f() { g(C.make()); } }
+                class Local { void g(Object o) {} void f() { interface B {} g(C.make()); } }
+                class None { void g(Object o) {} void f() { g(C.make()); } }
+                """))
+        .isEqualTo(
+            """
+            class B {}
+            class C { static B make() { return (B) (new B()); } }
+            class Member { interface B {} void g(Object o) {} void f() { g(C.make()); } }
+            class Inherited extends Member { void h() { g(C.make()); } }
+            class Parameter<B> { void g(Object o) {} void f() { g(C.make()); } }
+            class Local { void g(Object o) {} void f() { interface B {} g(C.make()); } }
+            class None { void g(Object o) {} void f() { g((B) (C.make())); } }
+            """);
+  }
 }
