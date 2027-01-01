@@ -28,7 +28,6 @@ import com.google.common.base.Preconditions;
 import com.google.common.io.MoreFiles;
 import com.google.common.io.RecursiveDeleteOption;
 import com.google.errorprone.CompilationTestHelper;
-import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.scanner.ScannerSupplier;
 import java.io.File;
 import java.io.IOException;
@@ -108,19 +107,6 @@ public final class DualModeCompilationTestHelper {
             testMode,
             "no test mode; JUnit sets NullAwayTestsBase.testMode only in a class that keeps the"
                 + " Parameterized runner");
-  }
-
-  /**
-   * Returns a helper for the given check.
-   *
-   * @param checker the {@link BugChecker} to test
-   * @param resourceClass the class passed to {@link CompilationTestHelper#newInstance}
-   * @param testMode whether the snippet runs as source or partly as class files
-   * @return the test helper
-   */
-  public static DualModeCompilationTestHelper newInstance(
-      Class<? extends BugChecker> checker, Class<?> resourceClass, TestMode testMode) {
-    return newInstance(ScannerSupplier.fromBugCheckerClasses(checker), resourceClass, testMode);
   }
 
   /**

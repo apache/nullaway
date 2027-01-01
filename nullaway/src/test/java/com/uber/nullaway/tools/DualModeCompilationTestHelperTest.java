@@ -26,6 +26,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import com.google.errorprone.scanner.ScannerSupplier;
 import com.uber.nullaway.NullAway;
 import java.io.File;
 import java.nio.file.Path;
@@ -51,6 +52,11 @@ import org.junit.runners.JUnit4;
 @RunWith(JUnit4.class)
 public class DualModeCompilationTestHelperTest {
 
+  private DualModeCompilationTestHelper newHelper(TestMode testMode) {
+    return DualModeCompilationTestHelper.newInstance(
+        ScannerSupplier.fromBugCheckerClasses(NullAway.class), getClass(), testMode);
+  }
+
   /**
    * Returns a helper over a two-file snippet whose dependency holds a NullAway error with no
    * marker, and whose analyzed file holds one with a marker.
@@ -66,7 +72,7 @@ public class DualModeCompilationTestHelperTest {
    * @return the test helper
    */
   private DualModeCompilationTestHelper snippetSplitByItsMarkers(TestMode testMode) {
-    return DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), testMode)
+    return newHelper(testMode)
         .setArgs(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"))
         .addSourceLines(
             "Dep.java",
@@ -134,7 +140,7 @@ public class DualModeCompilationTestHelperTest {
    */
   private DualModeCompilationTestHelper snippetStartingWith(
       TestMode testMode, String path, String... lines) {
-    return DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), testMode)
+    return newHelper(testMode)
         .setArgs(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"))
         .addSourceLines(path, lines);
   }
@@ -288,9 +294,7 @@ public class DualModeCompilationTestHelperTest {
     Path classes = Paths.get("classes");
     List<String> args = new ArrayList<>(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"));
     args.addAll(List.of(declared));
-    DualModeCompilationTestHelper helper =
-        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
-            .setArgs(args);
+    DualModeCompilationTestHelper helper = newHelper(TestMode.BYTECODE).setArgs(args);
     assertEquals(
         "classpath of the sources that become class files",
         expected,
@@ -325,7 +329,7 @@ public class DualModeCompilationTestHelperTest {
   public void withoutADeclaredClasspathBothCompilationsUseTheRuntimeClasspath() {
     Path classes = Paths.get("classes");
     DualModeCompilationTestHelper helper =
-        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
+        newHelper(TestMode.BYTECODE)
             .setArgs(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"));
     String runtimeClasspath = System.getProperty("java.class.path");
     assertEquals(runtimeClasspath, onlyClasspath(helper.javacOptions(classes)));
@@ -345,9 +349,7 @@ public class DualModeCompilationTestHelperTest {
     List<String> args = new ArrayList<>(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"));
     args.addAll(List.of(declared));
     List<String> options =
-        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
-            .setArgs(args)
-            .javacOptions(Paths.get("classes"));
+        newHelper(TestMode.BYTECODE).setArgs(args).javacOptions(Paths.get("classes"));
     return options.stream()
         .filter(option -> option.startsWith("-proc") || option.startsWith("--proc"))
         .toList();
@@ -418,8 +420,7 @@ public class DualModeCompilationTestHelperTest {
 
   @Test
   public void bytecodeModeRejectsASnippetWithNoSource() {
-    DualModeCompilationTestHelper helper =
-        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE);
+    DualModeCompilationTestHelper helper = newHelper(TestMode.BYTECODE);
     IllegalStateException e = assertThrows(IllegalStateException.class, helper::doTest);
     assertTrue(e.getMessage(), e.getMessage().contains("No source files to compile"));
   }
@@ -517,9 +518,7 @@ public class DualModeCompilationTestHelperTest {
 
   @Test
   public void argsCannotBeSetAgainAfterAnEmptyList() {
-    DualModeCompilationTestHelper helper =
-        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.SOURCE)
-            .setArgs(List.of());
+    DualModeCompilationTestHelper helper = newHelper(TestMode.SOURCE).setArgs(List.of());
     List<String> args = List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber");
     assertThrows(IllegalStateException.class, () -> helper.setArgs(args));
   }
@@ -534,7 +533,7 @@ public class DualModeCompilationTestHelperTest {
   @Test
   public void bytecodeModeKeepsSourcesWithTheSamePathApart() {
     runExpectingNoSkip(
-        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
+        newHelper(TestMode.BYTECODE)
             .setArgs(List.of("-XepOpt:NullAway:OnlyNullMarked=true"))
             .addSourceLines(
                 "package-info.java", "@org.jspecify.annotations.NullMarked package com.a;")
@@ -572,7 +571,7 @@ public class DualModeCompilationTestHelperTest {
   @Test
   public void aWarningInADependencyDoesNotStopItFromCompiling() {
     runExpectingNoSkip(
-        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
+        newHelper(TestMode.BYTECODE)
             .setArgs(
                 List.of(
                     "-XepOpt:NullAway:AnnotatedPackages=com.uber", "-Xlint:rawtypes", "-Werror"))
