@@ -850,7 +850,8 @@ public final class JSpecifyUnrecognizedAnnotationLocation extends BugChecker
    * <p>The tokens come from {@link ErrorProneTokens} rather than from {@link
    * VisitorState#getOffsetTokensForNode}, whose return type changed from {@code List} to {@code
    * ImmutableList} after the oldest Error Prone release NullAway supports. NullAway compiles
-   * against the newest, so a call to it would throw {@link NoSuchMethodError} on the oldest.
+   * against the oldest, so a call to it would throw {@link NoSuchMethodError} on a release that
+   * returns {@code ImmutableList}.
    */
   private static int selectedNameStart(MemberSelectTree memberSelect, VisitorState state) {
     int offset = ASTHelpers.getStartPosition(memberSelect);

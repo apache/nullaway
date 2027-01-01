@@ -45,8 +45,9 @@ configurations {
         canBeResolved = true
     }
 
-    // The main compile classpath with the newest Error Prone in place of the oldest, for the buildWithNullAway task,
-    // which runs the newest Error Prone and checks NullAway against the Guava version that release brings in
+    // The main compile classpath with the newest Error Prone in place of the oldest, for the buildWithNullAway task.
+    // Error Prone 2.36.0 brings in Guava 32.1.1, and with that Guava NullAway reports inference failures on calls such
+    // as Preconditions.checkNotNull in its own sources.
     newestErrorProneCompileClasspath {
         canBeConsumed = false
         canBeResolved = true
@@ -158,7 +159,7 @@ def errorProneLatestSnapshotTestClasspath = errorProneTestRuntimeClasspath(
         "errorProneLatestSnapshotTestRuntimeClasspath", "com.google.errorprone:error_prone_core:1.0-HEAD-SNAPSHOT")
 configurations.named("errorProneOldestTestRuntimeClasspath") {
     // Without this, grpc-core brings in a Guava whose packages are @NullMarked, and no run of this suite would cover
-    // an older one
+    // an older one. Error Prone 2.36.0 itself asks for Guava 32.1.1.
     resolutionStrategy.force(libs.guava)
 }
 configurations.named("errorProneLatestSnapshotTestRuntimeClasspath") {
