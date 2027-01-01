@@ -34,12 +34,21 @@ Before preparing a release candidate:
    `python -B -m unittest discover -s scripts -p 'test_source_distribution_licenses.py'`.
 2. Resolve the outstanding provenance, generated-model licensing, and shaded
    dependency review items in [THIRD_PARTY.md](THIRD_PARTY.md) with the project's
-   release/legal reviewers. Successful license generation is not release approval.
+   release/legal reviewers. Record the decision on retaining the compiled
+   `gradle/wrapper/gradle-wrapper.jar` bootstrap in the source archive, including
+   provenance and source/reproducibility review; see THIRD_PARTY.md. Successful
+   license generation is not release approval.
 3. Generate the source legal tree and archive:
    `./gradlew sourceLicenseDir sourceDistribution`. `renderLicenseForSource`
    prepares `build/licenses/source` using the source inclusion manifest.
-   The root task uses a Python tracked-tar helper. Inspect the resulting
-   `sourceDistribution` tar.gz: it contains tracked files, including
+   The root task uses a Python tracked-tar helper. It requires a clean tracked
+   Git working tree and a tracked, nonempty incubation `DISCLAIMER`; run it
+   from the checkout root, not an extracted tree inside another repository.
+   Python defaults to `python3` on Unix and `python` on Windows; override it
+   with `-PlicensePython=/path/to/python` when needed. Inspect the resulting
+   `apache-nullaway-<version>-incubating-src.tar.gz`: it must extract into the
+   single matching root directory `apache-nullaway-<version>-incubating-src/`.
+   It contains tracked files, including
    `THIRD_PARTY.md` and the source notes/texts, with generated distribution
    `LICENSE.txt`/`NOTICE` at its root. Its generated root `LICENSE-project.txt`
    preserves the canonical project-only Apache-2.0 license; it is not a new Git
@@ -47,8 +56,8 @@ Before preparing a release candidate:
    to root `LICENSE.txt` in a Git checkout, before adding scope-specific material.
    Verify a rebuild from extracted source uses this project-only base: an
    `annotations` binary must not inherit the source distribution's
-   documentation-only CC-BY/MIT entries. Retain upstream source headers; do not
-   substitute the binary dependency inventory for source provenance review.
+   documentation-only or test-only MIT entries. Retain upstream source headers;
+   do not substitute the binary dependency inventory for source provenance review.
    Confirm the archive contains no local caches/build outputs.
 4. For each module being distributed, run its `projectLicenseDir` task; for
    distributed Shadow JARs, also run the module's `binaryLicenseDir` task. `gatherProjectLicenses` / `renderProjectLicense`
@@ -61,7 +70,14 @@ Before preparing a release candidate:
    `META-INF/` legal files must match its applicable generated tree, with no
    repository-wide `THIRD_PARTY.md` or wholesale copy of `licenses/`. Distributed
    shaded archives need their own binary output and review, including upstream
-   notices and source-availability obligations.
+   notices and source-availability obligations. For WALA, check the actual
+   packaged core/util/shrike components against their separate exception inputs,
+   including the Regents and Tobias Blaschke notices where applicable. Confirm
+   each included `SOURCE-AVAILABILITY.txt` accompanies the binary, its source URLs
+   work, and modified WALA (if any) has corresponding modified source available.
+   Check that bundled Apache Commons CLI/Commons IO NOTICE files survive in
+   component-specific legal paths; the ASF-only root NOTICE does not replace
+   their component attributions. See THIRD_PARTY.md for the retention rationale.
    After rebuilding and running `./gradlew sourceDistribution`, run
    `python scripts/check_jar_licenses.py`, then run
    `python scripts/check_license_generation.py` for the actual-resolution and
@@ -75,11 +91,13 @@ Before preparing a release candidate:
    any future fat-benchmark distribution, wire it through binary gathering,
    supply missing legal resources, and complete redistribution review.
 6. Revalidate [exact-version exceptions](licenses/exceptions/README.md) against
-   upstream and remove those no longer needed. Confirm the POM's Apache license
+   upstream and remove those no longer needed. Review custom-term policy
+   classifications as well as retained texts: a passing strict-policy check is
+   not release approval. Confirm the POM's Apache license
    metadata describes the project without erasing incorporated third-party terms.
    Generation uses the same `GatherLicenseTask` / `Apache2LicenseRenderer`
    tooling as [JMeter](https://github.com/apache/jmeter/blob/master/src/licenses/build.gradle.kts)
-   (`com.github.vlsi.gradle:stage-vote-release-plugin:3.0.2`); it is not a legal
+   (`com.github.vlsi.gradle:stage-vote-release-plugin`); it is not a legal
    clearance mechanism.
 
 Releasing

@@ -20,12 +20,20 @@ Git's index supplies membership and modes, not file contents. Only the generated
 legal directory is walked. Root LICENSE.txt and NOTICE are replaced by its files.
 The project-only license is preserved as LICENSE-project.txt for release rebuilds,
 preferring an existing root LICENSE-project.txt over root LICENSE.txt.
+
+A clean tracked tree is required by default. Retain the Python writer to overlay
+generated legal files and control SOURCE_DATE_EPOCH and gzip headers consistently
+across Git versions, without requiring git archive --add-file support. Contents
+are clean checkout bytes (including checkout line endings); index modes interpret
+Git-for-Windows symlink placeholders. --allow-dirty is for development only;
+release archives must use the default clean-tree check.
 """
 
 import argparse
 import gzip
 import io
 import os
+import re
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -42,6 +50,31 @@ def safe_path(name):
             or PurePosixPath(name).is_absolute()):
         raise ValueError(f"Unsafe archive path: {name!r}")
     return name
+
+
+def git_output(root, arguments):
+    """Run a read-only Git query with an actionable failure message."""
+    try:
+        return subprocess.check_output(
+            ["git", "--no-optional-locks", *arguments], cwd=root, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"Cannot inspect source repository: {detail}") from error
+
+
+def validate_repository(root):
+    """Do not accidentally use the index of an extracted tree's enclosing repo."""
+    top = git_output(root, ["rev-parse", "--show-toplevel"])
+    if Path(os.fsdecode(top).rstrip("\r\n")).resolve() != root:
+        raise ValueError(f"Source root {root} is not the Git working-tree root; "
+                         "cannot package an extracted source tree using an enclosing repository")
+
+
+def archive_prefix(output):
+    """Derive the single extraction directory from the Incubator archive name."""
+    if not re.fullmatch(r"apache-nullaway-[A-Za-z0-9][A-Za-z0-9._+-]*-incubating-src\.tar\.gz", output.name):
+        raise ValueError("Source archive name must be apache-nullaway-<version>-incubating-src.tar.gz")
+    return output.name[:-len(".tar.gz")]
 
 
 def tracked_files(root):
@@ -118,10 +151,15 @@ def project_license(root):
     return data
 
 
-def create_archive(root, licenses, output, epoch):
+def create_archive(root, licenses, output, epoch, *, allow_dirty=False):
     """Write sorted deterministic tar/gzip records with index modes and current bytes."""
     root = root.resolve()
+    prefix = archive_prefix(output)
+    validate_repository(root)
     tracked = tracked_files(root)
+    if not allow_dirty and git_output(root, ["status", "--porcelain=v1", "-z", "--untracked-files=no"]):
+        raise ValueError("Tracked source tree has uncommitted changes; commit or restore them before "
+                         "packaging a release (development only: --allow-dirty)")
     generated = generated_files(licenses)
     generated["LICENSE-project.txt"] = project_license(root)
     tracked = {name: mode for name, mode in tracked.items()
@@ -131,9 +169,15 @@ def create_archive(root, licenses, output, epoch):
         raise ValueError(f"Generated legal files collide with tracked source paths: {', '.join(sorted(collisions))}")
     names = tracked.keys() | generated.keys()
     check_collisions(names)
+    if "DISCLAIMER" not in tracked or tracked["DISCLAIMER"] not in {"100644", "100755"}:
+        raise ValueError("Source distribution requires a tracked regular DISCLAIMER file")
+    disclaimer = root / "DISCLAIMER"
+    if disclaimer.is_symlink() or not disclaimer.is_file() or not disclaimer.read_text(encoding="utf-8").strip():
+        raise ValueError("Source distribution requires a nonempty regular DISCLAIMER file")
+    archived_links = {name.casefold() for name, mode in tracked.items() if mode == "120000"}
     records = []
     for name in sorted(names):
-        info = tarfile.TarInfo(name)
+        info = tarfile.TarInfo(f"{prefix}/{name}")
         info.mtime = epoch
         info.mode = 0o644
         data = generated.get(name)
@@ -145,7 +189,7 @@ def create_archive(root, licenses, output, epoch):
             if mode == "120000":
                 # Git on Windows may store links as plain target-text placeholders.
                 target = os.readlink(path) if path.is_symlink() else os.fsdecode(path.read_bytes())
-                target = validate_link(name, target)
+                target = validate_link(name, target, archived_links)
                 info.type = tarfile.SYMTYPE
                 info.mode = 0o777
                 info.linkname = target
@@ -167,18 +211,27 @@ def create_archive(root, licenses, output, epoch):
     return len(records)
 
 
-def validate_link(name, target):
-    """Require a relative symlink target that stays inside the source archive."""
+def validate_link(name, target, archived_links=()):
+    """Require contained direct targets, conservatively rejecting symlink chaining.
+
+    Check each component before processing any following '..': lexical cleanup
+    alone can hide escapes through links to ancestor directories. The complete,
+    case-folded link set also rejects cycles and case-insensitive alias traversal
+    without depending on archive order or host symlink support.
+    """
     if not target or "\0" in target or "\\" in target or ":" in target or target.startswith("/"):
         raise ValueError(f"Unsafe symlink target for {name}: {target!r}")
-    depth = len(PurePosixPath(name).parts) - 1
+    parts = list(PurePosixPath(name).parts[:-1])
     for part in target.split("/"):
         if part == "..":
-            depth -= 1
-            if depth < 0:
+            if not parts:
                 raise ValueError(f"Unsafe symlink target for {name}: {target!r}")
+            parts.pop()
         elif part not in {"", "."}:
-            depth += 1
+            parts.append(part)
+            if "/".join(parts).casefold() in archived_links:
+                raise ValueError(f"Unsafe symlink target for {name}: {target!r}; "
+                                 "traverses an archived symlink")
     return target
 
 
@@ -187,12 +240,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--licenses", required=True, type=Path, help="Generated build/licenses/source tree")
     parser.add_argument("--output", required=True, type=Path, help="Output .tar.gz archive")
+    parser.add_argument("--allow-dirty", action="store_true",
+                        help="Development only: allow uncommitted tracked changes (never for releases)")
     args = parser.parse_args(argv)
     try:
         epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "0"))
         if not 0 <= epoch <= 0xffffffff:
             raise ValueError("SOURCE_DATE_EPOCH must be between 0 and 4294967295")
-        count = create_archive(ROOT, args.licenses, args.output, epoch)
+        count = create_archive(ROOT, args.licenses, args.output, epoch, allow_dirty=args.allow_dirty)
     except (OSError, ValueError, tarfile.TarError) as error:
         print(f"Source distribution failed: {error}", file=sys.stderr)
         return 1

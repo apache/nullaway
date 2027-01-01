@@ -16,6 +16,7 @@
  */
 
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import java.util.zip.ZipFile
 
 def codeMaterials = { Collection paths ->
     paths.collectMany { rootProject.codeLicenseMaterials[it] ?: [] }.unique()
@@ -24,13 +25,46 @@ rootProject.registerLicenseBundle(project, 'Project', null, {
     codeMaterials([project.path])
 })
 
-// Vanniktech's JavadocJar extends Zip rather than Gradle's Jar. Thin, source,
-// and Javadoc JARs carry only licensing for this module's own code, not every
-// runtime dependency or the documentation assets in the source distribution.
+plugins.withId('java') {
+    def javadoc = tasks.named('javadoc', Javadoc)
+    def legalFiles = providers.provider {
+        fileTree(new File(javadoc.get().destinationDir, 'legal'))
+    }
+    tasks.register('javadocLicenseDir', Sync) {
+        notCompatibleWithConfigurationCache('Javadoc legal pointers inspect the producing Javadoc task at execution')
+        dependsOn(javadoc)
+        from(tasks.named('projectLicenseDir'))
+        into(layout.buildDirectory.dir('licenses/javadoc'))
+        inputs.files(legalFiles).withPathSensitivity(PathSensitivity.RELATIVE)
+        // JDK releases ship different doclet assets. Enumerate their actual
+        // legal output, not a hand-maintained list or the source-site assets.
+        doLast {
+            def legalRoot = new File(javadoc.get().destinationDir, 'legal').toPath()
+            def paths = legalFiles.get().files.findAll { it.isFile() }.collect {
+                'legal/' + legalRoot.relativize(it.toPath()).toString().replace(File.separator, '/')
+            }.sort()
+            if (!paths.empty) {
+                def license = new File(destinationDir, 'LICENSE.txt')
+                def newline = '\n'
+                license.append(newline +
+                        'Javadoc documentation assets: see the bundled legal files' + newline +
+                        '(paths relative to the archive root):' + newline +
+                        paths.collect { "- ${it}" + newline }.join(''), 'UTF-8')
+            }
+        }
+    }
+}
+
+// Include Vanniktech's plainJavadocJar as well as Gradle JAR tasks. Thin and
+// source JARs carry only this module's code licensing; Javadoc also carries
+// the legal files for the documentation assets emitted by the selected JDK.
 tasks.withType(Zip).matching {
     (it instanceof Jar || it.name == 'plainJavadocJar') && it.name != 'jmhJar'
 }.configureEach { archive ->
     def kind = archive.name == 'shadowJar' ? 'binary' : 'project'
+    if (archive.name in ['plainJavadocJar', 'javadocJar']) {
+        kind = 'javadoc'
+    }
     from(tasks.named("${kind}LicenseDir")) {
         into 'META-INF'
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -66,4 +100,45 @@ def configureBinaryLicensing = { String kind, String configurationName ->
 }
 plugins.withId('com.gradleup.shadow') {
     configureBinaryLicensing('Binary', 'runtimeClasspath')
+    tasks.named('shadowJar').configure { archive ->
+        notCompatibleWithConfigurationCache('License retention verification inspects runtime components and project legal trees at execution')
+        // Resolve and inspect only at execution, after binaryLicenseDir has run.
+        // Exclusion below is safe only if the gatherer retained each component's
+        // original legal bytes, including nested files it may not recognize.
+        doFirst {
+            def generated = layout.buildDirectory.dir('licenses/binary').get().asFile
+            project.configurations.named('runtimeClasspath').get().resolvedConfiguration.resolvedArtifacts.each { artifact ->
+                if (!artifact.file.name.endsWith('.jar')) {
+                    return
+                }
+                def id = artifact.moduleVersion.id
+                def component = artifact.id.componentIdentifier
+                def retained = component instanceof ProjectComponentIdentifier ?
+                        generated : new File(generated, "licenses/${id.group}/${id.name}-${id.version}")
+                def texts = component instanceof ProjectComponentIdentifier ? [] :
+                        fileTree(retained).files.findAll { it.isFile() }.collect { it.bytes }
+                new ZipFile(artifact.file).withCloseable { zip ->
+                    zip.entries().each { entry ->
+                        if (!entry.directory && entry.name ==~ /(?i)META-INF\/(?:LICENSE[^\/]*|NOTICE[^\/]*|THIRD_PARTY\.md|licenses\/.*|dependency-licenses\/.*)/) {
+                            def bytes = zip.getInputStream(entry).withCloseable { it.bytes }
+                            // Project JAR root documents are generated aggregates,
+                            // replaced by the binary aggregate, not upstream texts.
+                            def projectText = null
+                            if (component instanceof ProjectComponentIdentifier) {
+                                def relative = entry.name.substring('META-INF/'.length())
+                                projectText = entry.name in ['META-INF/LICENSE.txt', 'META-INF/NOTICE'] ?
+                                        rootProject.project(component.projectPath).layout.buildDirectory.file(
+                                                "licenses/project/${relative}").get().asFile : new File(generated, relative)
+                            }
+                            if (!(projectText?.isFile() && Arrays.equals(bytes, projectText.bytes)) &&
+                                    !texts.any { Arrays.equals(bytes, it) }) {
+                                throw new GradleException("Unretained legal resource ${id}: ${entry.name}; " +
+                                        "gather its original bytes into ${retained} before excluding it from ${archive.path}")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

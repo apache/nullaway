@@ -66,7 +66,13 @@ Distribution licensing
 ----------------------
 
 When adding incorporated third-party source, update [THIRD_PARTY.md](THIRD_PARTY.md)
-and its legal texts in `licenses/source/`. When upgrading bundled dependencies,
+and its legal texts in `licenses/source/`. Register the input in
+`sourceLicenseMaterials` in `config/license-distributions.gradle` (synthetic ID,
+effective license and local directory). If incorporated into distributed code,
+add its key to the owning project's `codeLicenseMaterials` list so project and
+binary licensing follow that code. Keep documentation-only and test-only inputs
+in the source manifest, not the production-code list. Remove obsolete manifest
+entries when removing incorporated material. When upgrading bundled dependencies,
 review the [versioned licensing exceptions](licenses/exceptions/README.md).
 
 Build the artifacts and check their licensing:

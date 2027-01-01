@@ -21,7 +21,8 @@ Git-tracked build.gradle files (excluding buildSrc and gradle tooling). JMH fat
 JARs (jmh/build/libs/*-jmh.jar) are development-only, not release artifacts: they
 are excluded from discovery and rejected when explicitly requested. The specific
 JarInfer-generated test model below is excluded for the same reason. Build release
-artifacts and their build/licenses/{project,binary} trees first.
+artifacts and their build/licenses/{project,binary} trees first. Javadoc LICENSE
+pointers are checked independently against the legal/ files actually in the JAR.
 """
 
 import argparse
@@ -41,6 +42,52 @@ DEFAULT_SHADOW_MODULES = (
 JARINFER_TEST_MODEL = Path(
     "jar-infer/test-java-lib-jarinfer/build/libs/test-java-lib-jarinfer.astubx.jar"
 )
+
+# Independent source-contribution expectations: checking two generated outputs
+# against one another must not let both omit a known inclusion. Update on source
+# provenance changes, not on runtime dependency upgrades.
+CODE_MATERIALS = {
+    "nullaway": (
+        ("local.nullaway.source:error-prone-derived:2014",
+         "licenses/local.nullaway.source/error-prone-derived-2014/NOTICE"),
+        ("local.nullaway.source:nima-scanners:2025",
+         "licenses/local.nullaway.source/nima-scanners-2025/LICENSE"),
+    ),
+    "jmh": (("org.apache.pig.source:pig-helper:59ec4a3",
+             "licenses/org.apache.pig.source/pig-helper-59ec4a3/NOTICE"),),
+    "annotations": (),
+}
+
+
+def javadoc_license_suffix(paths):
+    """Describe precisely the doclet legal files bundled by this JDK."""
+    if not paths:
+        return b""
+    return ("\nJavadoc documentation assets: see the bundled legal files\n"
+            "(paths relative to the archive root):\n"
+            + "".join(f"- {path}\n" for path in paths)).encode("utf-8")
+
+
+def check_code_materials(module, required):
+    """Catch known source inclusions omitted from both the generated tree and JAR."""
+    if module not in CODE_MATERIALS:
+        return []
+    errors = []
+    license_text = required["META-INF/LICENSE.txt"].decode("utf-8-sig")
+    expected = CODE_MATERIALS[module]
+    for coordinate, path in expected:
+        if coordinate not in license_text:
+            errors.append(f"LICENSE.txt omits known source contribution {coordinate}")
+        if not required.get(f"META-INF/{path}"):
+            errors.append(f"missing known source contribution text META-INF/{path}")
+    if module == "annotations" and any(name.startswith("META-INF/licenses/") for name in required):
+        errors.append("annotations must not bundle unrelated source or dependency license texts")
+    for contributions in CODE_MATERIALS.values():
+        for coordinate, path in contributions:
+            if (coordinate, path) not in expected and (
+                    coordinate in license_text or f"META-INF/{path}" in required):
+                errors.append(f"unexpected source contribution {coordinate} in {module}")
+    return errors
 
 
 def discover_jars(root):
@@ -124,10 +171,22 @@ def is_legal_entry(name):
 
 def check_jar(root, jar):
     """Return all missing, duplicate, stale, or mismatched legal-resource errors."""
-    required = tree_resources(legal_directory(root, jar))
-    errors = []
+    directory = legal_directory(root, jar)
+    required = tree_resources(directory)
+    module = directory.parents[2].relative_to(root.resolve()).as_posix()
+    errors = check_code_materials(module, required)
     with zipfile.ZipFile(jar) as archive:
         counts = Counter(entry.filename for entry in archive.infolist() if not entry.is_dir())
+        legal_paths = sorted(name for name in counts if name.startswith("legal/"))
+        if jar.stem.endswith("-javadoc"):
+            required["META-INF/LICENSE.txt"] += javadoc_license_suffix(legal_paths)
+            for name in legal_paths:
+                if counts[name] != 1:
+                    errors.append(f"duplicate {name} ({counts[name]} entries); package exactly one copy")
+                if not archive.read(name).strip():
+                    errors.append(f"empty Javadoc legal file {name}")
+        elif legal_paths:
+            errors.append("unexpected Javadoc legal/ resources in a non-documentation JAR")
         for name, data in required.items():
             count = counts[name]
             if not count:
@@ -135,7 +194,7 @@ def check_jar(root, jar):
             elif count != 1:
                 errors.append(f"duplicate {name} ({count} entries); package exactly one copy")
             elif archive.read(name) != data:
-                errors.append(f"{name}: bytes differ from generated legal tree; rebuild the JAR")
+                errors.append(f"{name}: bytes differ from expected legal resources; rebuild the JAR")
         for name in sorted(counts):
             if name not in required and is_legal_entry(name):
                 errors.append(f"unexpected legal entry {name}; remove stale or foreign legal resources")

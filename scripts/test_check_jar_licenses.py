@@ -43,6 +43,16 @@ class JarTestCase(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         # Deliberately independent of the checker's resource loader and repository.
         self.project = {"LICENSE.txt": b"Apache project license\r\n", "NOTICE": b"Project notice\n"}
+        self.nullaway = dict(self.project, **{
+            "LICENSE.txt": b"Project license\nlocal.nullaway.source:error-prone-derived:2014\n"
+                           b"local.nullaway.source:nima-scanners:2025\n",
+            "licenses/local.nullaway.source/error-prone-derived-2014/NOTICE": b"Error Prone attribution",
+            "licenses/local.nullaway.source/nima-scanners-2025/LICENSE": b"Source MIT",
+        })
+        self.jmh = dict(self.project, **{
+            "LICENSE.txt": b"Project license\norg.apache.pig.source:pig-helper:59ec4a3\n",
+            "licenses/org.apache.pig.source/pig-helper-59ec4a3/NOTICE": b"Pig attribution",
+        })
         self.binary = {
             "LICENSE.txt": b"Apache binary license\nIncludes example:runtime:1 under MIT\n",
             "NOTICE": b"Binary notice\n",
@@ -166,9 +176,89 @@ class LegalTreeTests(JarTestCase):
         for name in ("licenses/docs/LICENSE", "licenses/example/runtime-1/LICENSE"):
             errors = checker.check_jar(self.root, self.jar(annotation_jar, extra=[(f"META-INF/{name}", b"MIT")]))
             self.assertIn("unexpected legal entry", errors[0])
-        source = dict(self.project, **{"licenses/source/nima-scanners-2025/LICENSE": b"Source MIT"})
+        source = self.nullaway
         self.tree("nullaway", resources=source)
         self.assertEqual([], checker.check_jar(self.root, self.jar("nullaway/build/libs/nullaway-sources.jar", source)))
+
+
+class IndependentExpectationTests(JarTestCase):
+    def test_missing_contributions_fail_even_when_jar_matches_generated_tree(self):
+        for module, resources in (("nullaway", self.nullaway), ("jmh", self.jmh)):
+            for suffix in ("", "-sources", "-javadoc"):
+                with self.subTest(module=module, suffix=suffix):
+                    self.tree(module)
+                    jar = self.jar(f"{module}/build/libs/library{suffix}.jar")
+                    errors = checker.check_jar(self.root, jar)
+                    self.assertTrue(any("omits known source contribution" in error for error in errors))
+                    self.assertTrue(any("missing known source contribution text" in error for error in errors))
+                    self.tree(module, resources=resources)
+                    self.assertEqual([], checker.check_jar(
+                        self.root, self.jar(f"{module}/build/libs/library{suffix}.jar", resources)))
+                    shutil.rmtree(self.root / module / "build/licenses")
+
+    def test_coordinate_and_nonempty_original_text_are_required_independently(self):
+        for change in ("coordinate", "text"):
+            with self.subTest(change=change):
+                resources = dict(self.nullaway)
+                if change == "coordinate":
+                    resources["LICENSE.txt"] = b"Project license"
+                else:
+                    resources["licenses/local.nullaway.source/nima-scanners-2025/LICENSE"] = b""
+                self.tree("nullaway", resources=resources)
+                errors = checker.check_jar(
+                    self.root, self.jar("nullaway/build/libs/library.jar", resources))
+                self.assertTrue(any("known source contribution" in error for error in errors))
+
+    def test_annotations_rejects_contributions_even_when_generated_tree_agrees(self):
+        for resources in (self.nullaway, self.jmh, self.binary):
+            with self.subTest(resources=resources):
+                self.tree("annotations", resources=resources)
+                errors = checker.check_jar(
+                    self.root, self.jar("annotations/build/libs/library.jar", resources))
+                self.assertIn("annotations must not bundle unrelated", errors[0])
+                shutil.rmtree(self.root / "annotations/build/licenses")
+
+
+class JavadocLegalTests(JarTestCase):
+    def test_pointers_follow_actual_legal_files_including_jdk_specific_names(self):
+        for names in ([], ["legal/jquery.md"],
+                      ["legal/ASSEMBLY_EXCEPTION", "legal/fonts/dejavu.txt", "legal/new-jdk.txt"]):
+            with self.subTest(names=names):
+                resources = dict(self.project)
+                if names:
+                    resources["LICENSE.txt"] += (
+                        "\nJavadoc documentation assets: see the bundled legal files\n"
+                        "(paths relative to the archive root):\n"
+                        + "".join(f"- {name}\n" for name in names)).encode()
+                jar = self.jar("module/build/libs/library-javadoc.jar", resources,
+                               [(name, b"Original doclet legal text\r\n") for name in names])
+                self.assertEqual([], checker.check_jar(self.root, jar))
+
+    def test_missing_or_stale_pointers_fail(self):
+        for names in (["legal/jquery.md"], ["legal/new-jdk.txt"]):
+            with self.subTest(names=names):
+                jar = self.jar("module/build/libs/library-javadoc.jar",
+                               extra=[(name, b"MIT") for name in names])
+                errors = checker.check_jar(self.root, jar)
+                self.assertIn("META-INF/LICENSE.txt: bytes differ", errors[0])
+        resources = dict(self.project)
+        resources["LICENSE.txt"] += (
+            b"\nJavadoc documentation assets: see the bundled legal files\n"
+            b"(paths relative to the archive root):\n- legal/removed.md\n")
+        errors = checker.check_jar(
+            self.root, self.jar("module/build/libs/library-javadoc.jar", resources))
+        self.assertIn("META-INF/LICENSE.txt: bytes differ", errors[0])
+
+    def test_duplicate_empty_and_non_javadoc_legal_files_fail(self):
+        for extra, expected in (([("legal/jquery.md", b"MIT"), ("legal/jquery.md", b"other")],
+                                 "duplicate legal/jquery.md"),
+                                ([("legal/jquery.md", b" \n")], "empty Javadoc legal file")):
+            with self.subTest(expected=expected):
+                errors = checker.check_jar(self.root, self.jar(
+                    "module/build/libs/library-javadoc.jar", extra=extra))
+                self.assertTrue(any(expected in error for error in errors))
+        errors = checker.check_jar(self.root, self.jar(extra=[("legal/jquery.md", b"MIT")]))
+        self.assertIn("unexpected Javadoc legal/ resources", errors[0])
 
 
 class ArtifactSelectionTests(JarTestCase):
@@ -202,13 +292,13 @@ class ArtifactSelectionTests(JarTestCase):
             self.assertEqual([], checker.check_jar(self.root, self.jar(f"{module}/build/libs/{filename}")))
 
     def test_jmh_thin_source_and_javadoc_jars_use_project_tree(self):
-        self.tree("jmh")
+        self.tree("jmh", resources=self.jmh)
         for filename in ("bench-1.jar", "bench-1-sources.jar", "bench-1-javadoc.jar"):
             with self.subTest(filename=filename):
-                jar = self.jar(f"jmh/build/libs/{filename}")
+                jar = self.jar(f"jmh/build/libs/{filename}", self.jmh)
                 self.assertEqual([], checker.check_jar(self.root, jar))
                 errors = checker.check_jar(self.root, self.jar(f"jmh/build/libs/{filename}", {}))
-                self.assertEqual(2, len(errors))
+                self.assertEqual(len(self.jmh), len(errors))
                 self.assertTrue(all("missing META-INF/" in error for error in errors))
 
     def test_dependency_added_and_removed_is_detected_without_static_inventory(self):
@@ -254,7 +344,7 @@ class CommandLineTests(JarTestCase):
         for project_tree in (False, True):
             with self.subTest(project_tree=project_tree):
                 if project_tree:
-                    self.tree("jmh")
+                    self.tree("jmh", resources=self.jmh)
                 status, stdout, stderr = self.run_main(str(jar))
                 self.assertEqual(1, status)
                 self.assertEqual("", stdout)
@@ -313,7 +403,7 @@ class DiscoveryTests(JarTestCase):
         relative = Path(module) / "build.gradle"
         self.write(relative, b"// fixture\n")
         self.git("add", "--", relative.as_posix())
-        self.tree(module)
+        self.tree(module, resources=self.jmh if module == "jmh" else self.project)
 
     def test_only_immediate_outputs_of_tracked_modules_are_discovered(self):
         included = []
@@ -340,7 +430,7 @@ class DiscoveryTests(JarTestCase):
         self.track_build("jmh")
         self.jar("jmh/build/libs/bench-1-jmh.jar", {})
         self.jar("jmh/build/libs/bench-2-jmh.jar", {})
-        included = [self.jar(f"jmh/build/libs/{filename}") for filename in (
+        included = [self.jar(f"jmh/build/libs/{filename}", self.jmh) for filename in (
             "bench-1.jar", "bench-1-sources.jar", "bench-1-javadoc.jar")]
         self.track_build("module")
         included.append(self.jar("module/build/libs/other-1-jmh.jar"))

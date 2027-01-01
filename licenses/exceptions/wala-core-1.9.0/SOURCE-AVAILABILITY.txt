@@ -1,0 +1,16 @@
+WALA core 1.9.0 source availability
+
+This distribution includes code from com.ibm.wala:com.ibm.wala.core:1.9.0.
+The WALA Program's Source Code is available under the Eclipse Public License
+v2.0, with the additional per-file terms and notices retained in this directory.
+Obtain the corresponding upstream source from either of these locations:
+
+https://github.com/wala/WALA/tree/v1.9.0/core/src/main
+https://repo.maven.apache.org/maven2/com/ibm/wala/com.ibm.wala.core/1.9.0/com.ibm.wala.core-1.9.0-sources.jar
+
+Complete upstream release source archive:
+https://github.com/wala/WALA/archive/refs/tags/v1.9.0.tar.gz
+
+The upstream release LICENSE is reproduced in LICENSE. Legacy EPL-1.0
+headers and third-party notices remain in the upstream sources; this statement
+does not remove or replace them or relicense third-party material.
