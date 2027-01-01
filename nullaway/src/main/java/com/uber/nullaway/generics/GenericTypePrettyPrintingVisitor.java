@@ -196,7 +196,7 @@ final class GenericTypePrettyPrintingVisitor
   }
 
   /**
-   * Prints the element type and then the dimensions, outermost first as in source (JLS 10.2).
+   * Prints the element type and then the dimensions, outermost first as in source (JLS 9.7.4).
    *
    * <p>The text of a component that is itself an array is not contiguous. For {@code String [] []}
    * it is {@code String} and the second dimension. The range of such a component covers only its

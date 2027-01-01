@@ -129,16 +129,16 @@ import org.jspecify.annotations.Nullable;
  * caret unless the written type holds it. Two differences below one printed node share its caret,
  * numbered for each. A caret marks a captured wildcard or intersection as one node. Numbers follow
  * the order of the entries. A higher number can appear before a lower number on any type line.
- * Where a marked node holds another marked node, as where a supertype view puts one type argument
- * of the source at two positions, each node gets its own caret run, on one row per level of nesting
- * with the outermost row first, and its number in a row below its run. A number starts under the
- * first column of its run, and where it would run into the number before it, it goes on another row
- * below, still above the carets of the next level.
+ * Where the caret run of one marked node encloses the run of another, as where a supertype view
+ * puts one type argument of the source at two positions, each gets its own row, the outermost
+ * first, and its number in a row below its run. A number starts under the first column of its run,
+ * and where it would run into the number before it, it goes on another row below, still above the
+ * carets of the next level.
  *
  * <p>For an array component that is itself an array, the caret marks only the outermost dimension
  * of that component, {@code @Nullable []} in {@code Integer [] @Nullable []}, since the text of the
- * component is not contiguous. That run shares a row with the runs under the element type and under
- * deeper dimensions.
+ * component is not contiguous. That run encloses no other, so it shares a row with the runs of the
+ * array's other components and with the outermost runs in the element type.
  *
  * <p>A single bare wildcard of an unnumbered message carries a label, {@code implicit upper bound:
  * B (from T of C)}, when the declared bound of the type parameter at its position on the printed
