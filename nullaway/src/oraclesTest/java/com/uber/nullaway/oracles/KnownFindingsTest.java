@@ -101,11 +101,34 @@ public class KnownFindingsTest {
   }
 
   @Test
-  public void theFirstGrowthEntryThatMatchesAFamilyWins() {
+  public void theGrowthEntryWithTheFewestWildcardsGivesTheVerdict() {
     KnownFindings known =
-        of("growth\tback-edge\tnone\tassignment\t#1", "growth\tback-edge\t*\t*\t#2");
-    assertThat(known.growth("back-edge none assignment")).hasValue(new Verdict("#1", ""));
+        of(
+            "growth\t*\tnone\t*\t#1",
+            "growth\tback-edge\tnone\t*\t#2",
+            "growth\tback-edge\tnone\tassignment\t#3");
+    assertThat(known.growth("back-edge none assignment")).hasValue(new Verdict("#3", ""));
     assertThat(known.growth("back-edge none argument")).hasValue(new Verdict("#2", ""));
+    assertThat(known.growth("subtype none argument")).hasValue(new Verdict("#1", ""));
+  }
+
+  @Test
+  public void theEarlierOfTwoGrowthEntriesWithAsManyWildcardsGivesTheVerdict() {
+    KnownFindings known = of("growth\t*\tnone\tassignment\t#1", "growth\tback-edge\tnone\t*\t#2");
+    assertThat(known.growth("back-edge none assignment")).hasValue(new Verdict("#1", ""));
+  }
+
+  @Test
+  public void everyGrowthEntryThatMatchesASlowFamilyIsSeenAndNoOther() {
+    KnownFindings known =
+        of(
+            "growth\tback-edge\t*\t*\t#1",
+            "growth\tback-edge\tnone\tassignment\t#2",
+            "growth\tsubtype\t*\t*\t#3");
+    Optional<Verdict> unused = known.growth("back-edge none assignment");
+    assertThat(known.unmatched())
+        .containsExactly(
+            new KnownFindings.Entry("growth\tsubtype\t*\t*", new Verdict("#3", ""), 3));
   }
 
   @Test

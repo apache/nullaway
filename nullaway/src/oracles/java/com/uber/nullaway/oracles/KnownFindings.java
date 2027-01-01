@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,12 +47,13 @@ import java.util.regex.Pattern;
  * name, the seed name or {@code *} for every seed, the side that reported the warning ({@code left}
  * for the seed, {@code right} for the rewrite), and the warning's message template: the message
  * with the parts a rewrite may change masked, as {@code new-findings.tsv} prints it. A growth
- * finding is keyed by the three words of a {@link BoundGraphGenerator.Family#name()}, any of which
- * may be {@code *} to match every value, and the first entry that matches wins. {@code VERDICT} is
- * an issue number such as {@code #1993}, {@code pending} for a defect not filed yet, or {@code
- * noise} for a finding that is not a NullAway defect, because the harness or a test fixture causes
- * it or because NullAway behaves as designed. {@code NOTE} is free text, and {@code pending} and
- * {@code noise} require one.
+ * finding is keyed by the three words of a {@link BoundGraphGenerator.Family#name()}, whatever the
+ * configuration, and any of the words may be {@code *} to match every value. Of several entries
+ * that match a finding, the one with the fewest {@code *} gives the verdict, and the earlier one
+ * where two have the same number. {@code VERDICT} is an issue number such as {@code #1993}, {@code
+ * pending} for a defect not filed yet, or {@code noise} for a finding that is not a NullAway
+ * defect, because the harness or a test fixture causes it or because NullAway behaves as designed.
+ * {@code NOTE} is free text, and {@code pending} and {@code noise} require one.
  */
 final class KnownFindings {
 
@@ -76,7 +78,8 @@ final class KnownFindings {
    * One line of the file.
    *
    * @param key the fields before the verdict, joined with tabs; for a divergence, a seed of {@code
-   *     *} matches every seed, and for a growth finding, any word of {@code *} every value
+   *     *} matches every seed, and for a growth finding, {@code *} in place of a word matches every
+   *     value of that word
    * @param verdict the verdict and the note
    * @param line the 1-based line number, for the report
    */
@@ -184,21 +187,31 @@ final class KnownFindings {
   }
 
   /**
-   * Returns the verdict for a family whose time grew too fast, or empty if it is new.
+   * Returns the verdict for a family whose time grew too fast, or empty if it is new. Of the
+   * entries that match, the one with the fewest {@code *} wins, and the earliest of those. All of
+   * them count as matched.
    *
    * @param family the words of a {@link BoundGraphGenerator.Family#name()}: shape, nullness, and
    *     use
    */
   Optional<Verdict> growth(String family) {
     List<String> words = List.of(family.split(" "));
+    Entry best = null;
+    int fewestWildcards = Integer.MAX_VALUE;
     for (Entry entry : entries) {
       List<String> fields = List.of(entry.key().split("\t"));
-      if (fields.get(0).equals("growth") && matches(fields.subList(1, fields.size()), words)) {
-        matched.add(entry);
-        return Optional.of(entry.verdict());
+      List<String> patterns = fields.subList(1, fields.size());
+      if (!fields.get(0).equals("growth") || !matches(patterns, words)) {
+        continue;
+      }
+      matched.add(entry);
+      int wildcards = Collections.frequency(patterns, "*");
+      if (wildcards < fewestWildcards) {
+        best = entry;
+        fewestWildcards = wildcards;
       }
     }
-    return Optional.empty();
+    return best == null ? Optional.empty() : Optional.of(best.verdict());
   }
 
   /** Returns whether each of {@code patterns} is {@code *} or the word at its position. */
