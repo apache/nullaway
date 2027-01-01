@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import com.google.errorprone.CompilationTestHelper;
@@ -1247,6 +1264,73 @@ public class FrameworkTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void filterThatIsAlsoMapLikeStartsFromTheFactsOfThePreviousFilter() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "FilterIsMapLikeStream.java",
+            """
+            package com.uber.nullaway.testdata.unannotated;
+            import java.util.function.Predicate;
+            // FilterIsMapLikeStream is modeled in TestLibraryModels
+            public class FilterIsMapLikeStream<T> {
+              public FilterIsMapLikeStream<T> filter(Predicate<? super T> predicate) {
+                throw new UnsupportedOperationException();
+              }
+            }
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.uber.nullaway.testdata.unannotated.FilterIsMapLikeStream;
+            import java.util.function.Predicate;
+            import javax.annotation.Nullable;
+            class Test {
+              @Nullable Object f;
+              static FilterIsMapLikeStream<Test> blockLambda(FilterIsMapLikeStream<Test> s) {
+                return s.filter(p -> p.f != null)
+                    .filter(
+                        q -> {
+                          if (q.hashCode() == 0) {
+                            return true;
+                          }
+                          return q.f.hashCode() > 0;
+                        });
+              }
+              static FilterIsMapLikeStream<Test> expressionLambda(FilterIsMapLikeStream<Test> s) {
+                return s.filter(p -> p.f != null).filter(q -> q.f.hashCode() > 0);
+              }
+              static FilterIsMapLikeStream<Test> anonymousPredicate(FilterIsMapLikeStream<Test> s) {
+                return s.filter(p -> p.f != null)
+                    .filter(
+                        new Predicate<Test>() {
+                          @Override
+                          public boolean test(Test q) {
+                            if (q.hashCode() == 0) {
+                              return true;
+                            }
+                            return q.f.hashCode() > 0;
+                          }
+                        });
+              }
+              static FilterIsMapLikeStream<Test> previousFilterLeavesFNullable(
+                  FilterIsMapLikeStream<Test> s) {
+                return s.filter(p -> p.hashCode() != 0)
+                    .filter(
+                        q -> {
+                          if (q.hashCode() == 0) {
+                            return true;
+                          }
+                          // BUG: Diagnostic contains: dereferenced expression 'q.f' is @Nullable
+                          return q.f.hashCode() > 0;
+                        });
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void streamSupportPositiveCases() {
     defaultCompilationHelper
         .addSourceLines(
@@ -1446,30 +1530,30 @@ public class FrameworkTests extends NullAwayTestsBase {
    */
   private static String streamFilterThenMapLambda(String annotation, String expectation) {
     return """
-        package com.uber;
-        import java.util.function.Predicate;
-        import java.util.stream.Stream;
-        import javax.annotation.Nullable;
-        import org.jspecify.annotations.NullUnmarked;
-        class Test {
-          static class Foo {
-            @Nullable String bar;
-            @Nullable String getBar() { return bar; }
-          }
-          Stream<Integer> f(Stream<Foo> s) {
-            return s.filter(
-                    new Predicate<Foo>() {
-                      %s
-                      @Override
-                      public boolean test(Foo foo) {
-                        return foo.getBar() != null;
-                      }
-                    })
-                %s
-                .map(foo -> foo.getBar().length());
-          }
-        }
-        """
+    package com.uber;
+    import java.util.function.Predicate;
+    import java.util.stream.Stream;
+    import javax.annotation.Nullable;
+    import org.jspecify.annotations.NullUnmarked;
+    class Test {
+      static class Foo {
+        @Nullable String bar;
+        @Nullable String getBar() { return bar; }
+      }
+      Stream<Integer> f(Stream<Foo> s) {
+        return s.filter(
+                new Predicate<Foo>() {
+                  %s
+                  @Override
+                  public boolean test(Foo foo) {
+                    return foo.getBar() != null;
+                  }
+                })
+            %s
+            .map(foo -> foo.getBar().length());
+      }
+    }
+    """
         .formatted(annotation, expectation);
   }
 
@@ -1480,30 +1564,30 @@ public class FrameworkTests extends NullAwayTestsBase {
    */
   private static String rxFilterThenMap(String annotation, String mapCall) {
     return """
-        package com.uber;
-        import io.reactivex.Observable;
-        import io.reactivex.functions.Function;
-        import io.reactivex.functions.Predicate;
-        import javax.annotation.Nullable;
-        import org.jspecify.annotations.NullUnmarked;
-        class Test {
-          static class Foo {
-            @Nullable String bar;
-            @Nullable String getBar() { return bar; }
-          }
-          Observable<?> f(Observable<Foo> o) {
-            return o.filter(
-                    new Predicate<Foo>() {
-                      %s
-                      @Override
-                      public boolean test(Foo foo) throws Exception {
-                        return foo.getBar() != null;
-                      }
-                    })
-                %s;
-          }
-        }
-        """
+    package com.uber;
+    import io.reactivex.Observable;
+    import io.reactivex.functions.Function;
+    import io.reactivex.functions.Predicate;
+    import javax.annotation.Nullable;
+    import org.jspecify.annotations.NullUnmarked;
+    class Test {
+      static class Foo {
+        @Nullable String bar;
+        @Nullable String getBar() { return bar; }
+      }
+      Observable<?> f(Observable<Foo> o) {
+        return o.filter(
+                new Predicate<Foo>() {
+                  %s
+                  @Override
+                  public boolean test(Foo foo) throws Exception {
+                    return foo.getBar() != null;
+                  }
+                })
+            %s;
+      }
+    }
+    """
         .formatted(annotation, mapCall);
   }
 
@@ -1513,14 +1597,15 @@ public class FrameworkTests extends NullAwayTestsBase {
    */
   private static String rxMapAnonymousFunction(String expectation) {
     return """
-        .map(
-            new Function<Foo, Integer>() {
-              @Override
-              public Integer apply(Foo foo) throws Exception {
-                %s
-                return foo.getBar().length();
-              }
-            })"""
+    .map(
+        new Function<Foo, Integer>() {
+          @Override
+          public Integer apply(Foo foo) throws Exception {
+            %s
+            return foo.getBar().length();
+          }
+        })\
+    """
         .formatted(expectation);
   }
 
@@ -1619,7 +1704,8 @@ public class FrameworkTests extends NullAwayTestsBase {
                 "@NullUnmarked",
                 """
                 // BUG: Diagnostic contains: referenced method returns @Nullable
-                .map(Foo::getBar)"""))
+                .map(Foo::getBar)\
+                """))
         .doTest();
   }
 
@@ -2272,13 +2358,19 @@ public class FrameworkTests extends NullAwayTestsBase {
   private static CompilationTestHelper addSpringValueAnnotationStub(CompilationTestHelper helper) {
     return helper.addSourceLines(
         "Value.java",
-        "package org.springframework.beans.factory.annotation;",
-        ANNOTATION_IMPORTS,
-        "@Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.METHOD})",
-        RETENTION_RUNTIME,
-        "public @interface Value {",
-        "  String value();",
-        "}");
+        """
+        package org.springframework.beans.factory.annotation;
+        import java.lang.annotation.ElementType;
+        import java.lang.annotation.Retention;
+        import java.lang.annotation.RetentionPolicy;
+        import java.lang.annotation.Target;
+
+        @Target({ElementType.FIELD, ElementType.PARAMETER, ElementType.METHOD})
+        @Retention(RetentionPolicy.RUNTIME)
+        public @interface Value {
+          String value();
+        }
+        """);
   }
 
   @Test
@@ -2800,15 +2892,15 @@ public class FrameworkTests extends NullAwayTestsBase {
         .addSourceLines(
             "Test.java",
             """
-          package com.uber;
-          import java.util.Map;
-          class Test {
-            void testMapRemove(Map<String, Object> map) {
-              // BUG: Diagnostic contains: dereferenced expression 'map.remove("key")' is @Nullable
-              map.remove("key").toString();
+            package com.uber;
+            import java.util.Map;
+            class Test {
+              void testMapRemove(Map<String, Object> map) {
+                // BUG: Diagnostic contains: dereferenced expression 'map.remove("key")' is @Nullable
+                map.remove("key").toString();
+              }
             }
-          }
-          """)
+            """)
         .doTest();
   }
 

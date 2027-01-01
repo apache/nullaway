@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2017 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway;
@@ -161,10 +156,13 @@ public interface LibraryModels {
    * <p>This model is used only when {@code JSpecifyMode} and {@code JSpecifyExperimental} are
    * enabled. A PolyNull location takes precedence over any fixed nullable or non-null library model
    * for the same location, including models on overriding methods when the PolyNull model is
-   * inherited. Models at other locations retain their existing behavior. A top-level PolyNull
-   * return also takes precedence over a {@link #nullImpliesNullParameters()} model. A PolyNull
-   * model on an overriding method replaces the inherited model's entire location set. Receiver
-   * locations are not supported and are rejected with {@link IllegalArgumentException}.
+   * inherited. A parameter that has both a nullable and a non-null fixed model is rejected with
+   * {@link IllegalStateException} wherever NullAway reads the parameter models of the method, such
+   * as at a call or an override, even when a PolyNull location covers the parameter. Models at
+   * other locations retain their existing behavior. A top-level PolyNull return also takes
+   * precedence over a {@link #nullImpliesNullParameters()} model. A PolyNull model on an overriding
+   * method replaces the inherited model's entire location set. Receiver locations are not supported
+   * and are rejected with {@link IllegalArgumentException}.
    *
    * <p>Each modeled method must include at least one location with a non-empty type path. Use
    * existing contract-style models like {@link #nullImpliesNullParameters()} for relationships

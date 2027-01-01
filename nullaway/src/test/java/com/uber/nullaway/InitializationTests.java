@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import static com.uber.nullaway.NullAwayTestDataConstants.UTIL_SOURCE;
@@ -727,6 +744,23 @@ public class InitializationTests extends NullAwayTestsBase {
                   f = Util.id(f);
                 }
               }
+
+              // https://github.com/uber/NullAway/issues/594
+              static class CastToNonNullOtherArgumentTest {
+
+                Object castF;
+                Object castG;
+                String reason;
+
+                @Initializer
+                void init() {
+                  // BUG: Diagnostic contains: read of @NonNull field 'reason' before
+                  castF = Util.castToNonNull(castF, reason);
+                  // BUG: Diagnostic contains: read of @NonNull field 'reason' before
+                  castG = Util.castToNonNull(reason, castG, 0);
+                  reason = "r";
+                }
+              }
             }
             """)
         .doTest();
@@ -980,16 +1014,24 @@ public class InitializationTests extends NullAwayTestsBase {
 
                 Object castF;
                 Object castG;
+                Object castH;
+                Object castI;
 
                 @Initializer
                 void init(@Nullable Object o) {
                   if (o != null) {
                     castF = castToNonNull(castF);
                     castG = castToNonNull(castG);
+                    // castToNonNull methods with extra arguments, declared in a library model
+                    // https://github.com/uber/NullAway/issues/594
+                    castH = castToNonNull(castH, "reason");
+                    castI = castToNonNull("reason", castI, 0);
                     return;
                   }
                   castF = "hi";
                   castG = "bye";
+                  castH = "hello";
+                  castI = "goodbye";
                 }
               }
 
@@ -1181,6 +1223,91 @@ public class InitializationTests extends NullAwayTestsBase {
                 this.o = new Object();
                 this.p = new Object();
                 this.o.equals(this.p);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * A {@code @Nullable} constructor parameter assigned to a final {@code @NonNull} field is
+   * reported at the assignment only, because the initialization check skips final fields; a
+   * non-final field still gets the initializer error on the constructor. Issue #429 reported only
+   * the initializer error, on the constructor, and its message named the field {@code after}, which
+   * shares its name with the parameter.
+   */
+  @Test
+  public void nullableParameterAssignedToFinalFieldIsReportedOnlyAtAssignment() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Test {
+              static class FinalField {
+                private final Object after;
+                FinalField(@Nullable Object after) {
+                  // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field
+                  this.after = after;
+                }
+              }
+              static class NonFinalField {
+                private Object after;
+                // BUG: Diagnostic contains: initializer method does not guarantee @NonNull field 'after'
+                NonFinalField(@Nullable Object after) {
+                  // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field
+                  this.after = after;
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * A constructor with no normal exit has no dataflow result at exit, so it initializes nothing.
+   */
+  @Test
+  public void constructorThatAlwaysThrowsInitializesNoField() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            class Test {
+              private Object f;
+              // BUG: Diagnostic contains: initializer method does not guarantee @NonNull field 'f'
+              Test() {
+                f = new Object();
+                throw new IllegalStateException();
+              }
+              Test(int x) {
+                f = new Object();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /** Dataflow does not reach a catch block of an empty try, so a read there sees no field set. */
+  @Test
+  public void readInUnreachableCatchBlockSeesNoInitializedField() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            class Test {
+              private Object f;
+              Test() {
+                f = new Object();
+                try {
+                } catch (RuntimeException e) {
+                  // BUG: Diagnostic contains: read of @NonNull field 'f' before initialization
+                  f.hashCode();
+                }
+                f.hashCode();
               }
             }
             """)
