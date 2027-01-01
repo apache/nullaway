@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2022 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway.handlers;
@@ -36,12 +31,15 @@ import javax.lang.model.element.ElementKind;
 /**
  * This handler is used to serialize information regarding methods that initialize a class field.
  *
- * <p>It uses the following heuristic: if a method assigns a {@code @NonNull} value to a field, and
- * furthermore guarantees that said field is {@code @NonNull} on return from the method, then we
- * serialize information for this method as a potential initializer for that field. This information
- * can be used by an inference tool to detect initializer methods in classes.
+ * <p>It uses the following heuristic: if a method assigns to a {@code @NonNull} field a value the
+ * field accepts, and furthermore guarantees that said field is initialized on return from the
+ * method, then we serialize information for this method as a potential initializer for that field.
+ * A field is initialized when it holds a non-null value, or a value for which {@link
+ * com.uber.nullaway.Nullness#isNoChange()} holds and that the field's type and declaration accept.
+ * This information can be used by an inference tool to detect initializer methods in classes.
  *
- * <p>Note that the above two conditions are both needed to eliminate the cases below:
+ * <p>Note that both conditions of the heuristic, the assignment and the field initialized on
+ * return, are needed to eliminate the cases below:
  *
  * <ul>
  *   <li>Methods that initialize a field conditionally through only some of their execution paths
@@ -82,12 +80,12 @@ public class FieldInitializationSerializationHandler implements Handler {
       return;
     }
     String fieldName = field.getSimpleName().toString();
-    boolean leavesNonNullAtExitPoint =
-        analysis.getNonnullFieldsOfReceiverAtExit(pathToMethod, state.context).stream()
+    boolean leavesFieldInitializedAtExit =
+        analysis.getInitializedFieldsOfReceiverAtExit(pathToMethod, state.context).stream()
             .anyMatch(element -> element.getSimpleName().toString().equals(fieldName));
-    if (!leavesNonNullAtExitPoint) {
-      // Method does not keep the field @NonNull at exit point and fails the post condition to be an
-      // Initializer.
+    if (!leavesFieldInitializedAtExit) {
+      // Method does not leave the field initialized at exit point and fails the post condition to
+      // be an Initializer.
       return;
     }
     NullabilityUtil.castToNonNull(config.getSerializer())

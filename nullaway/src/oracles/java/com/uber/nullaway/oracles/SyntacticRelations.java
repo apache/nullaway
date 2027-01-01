@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import com.google.common.collect.ImmutableList;
@@ -5,6 +22,7 @@ import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.BlockTree;
+import com.sun.source.tree.CaseTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.ConditionalExpressionTree;
 import com.sun.source.tree.DoWhileLoopTree;
@@ -15,6 +33,7 @@ import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParenthesizedTree;
+import com.sun.source.tree.PrimitiveTypeTree;
 import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.StatementTree;
 import com.sun.source.tree.Tree;
@@ -27,6 +46,8 @@ import com.uber.nullaway.oracles.Relation.Change;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
+import javax.lang.model.element.Modifier;
 import org.jspecify.annotations.Nullable;
 
 /** Relations that need only the parse tree of each unit. */
@@ -52,7 +73,7 @@ final class SyntacticRelations {
    * A relation built from the changes a scanner proposes for each unit.
    *
    * @param name the relation's name
-   * @param scanner adds the changes for the parsed unit with the given index
+   * @param scanner adds the changes for one parsed unit
    */
   private record PerUnit(String name, BiConsumer<ParsedUnit, ChangeSink> scanner)
       implements Relation {
@@ -74,10 +95,12 @@ final class SyntacticRelations {
   }
 
   /**
-   * Wraps argument, return, initializer, assigned, condition, and conditional-branch expressions,
-   * and receivers that are method calls, in parentheses. An expression that spans several lines
-   * stays as it is: NullAway may report a warning on it at its first line, which the opening
-   * parenthesis would move.
+   * Wraps argument, return, initializer, assigned, and conditional-branch expressions, the
+   * conditions of {@code if}, {@code while}, and {@code do}, and receivers that are method calls,
+   * in parentheses. An expression in any other position, such as the selector of a {@code switch},
+   * stays as it is. So does one that spans several lines: NullAway may report a warning on it at a
+   * later line, such as the line of a method call's dot, and the parentheses would move the warning
+   * to the first line.
    */
   static final Relation PARENTHESES =
       new PerUnit(
@@ -162,7 +185,7 @@ final class SyntacticRelations {
 
                 @Override
                 public Void visitAnnotation(AnnotationTree tree, Void unused) {
-                  // An element value such as {@code value = {"a"}} is not an expression.
+                  // An element value such as value = {"a"} is not an expression.
                   return null;
                 }
 
@@ -175,8 +198,8 @@ final class SyntacticRelations {
               }.scan(parsed.unit(), null));
 
   /**
-   * Swaps the operands of {@code ==} and {@code !=} when one of them is {@code null} and both are
-   * on one line.
+   * Swaps the operands of {@code ==} and {@code !=} when exactly one of them is {@code null} and
+   * both are on one line.
    */
   static final Relation NULL_CHECK_SWAP =
       new PerUnit(
@@ -191,6 +214,7 @@ final class SyntacticRelations {
                   // other's line.
                   if (operator(tree) != null
                       && hasNullOperand(tree)
+                      && left.getKind() != right.getKind()
                       && parsed.start(tree) >= 0
                       && !parsed
                           .text()
@@ -240,10 +264,17 @@ final class SyntacticRelations {
 
   /**
    * Splits a local variable declaration with an initializer into a declaration and an assignment on
-   * the same line: {@code T x = e;} becomes {@code T x; x = e;}. A {@code var} declaration, an
-   * annotated declaration, and an array initializer stay as they are, and of a declaration of
-   * several variables only the last one is split: {@code int p = 1, q = 2;} becomes {@code int p =
-   * 1, q ; q = 2;}.
+   * the same line: {@code T x = e;} becomes {@code T x; x = e;}. Of a declaration of several
+   * variables only the last one is split: {@code int p = 1, q = 2;} becomes {@code int p = 1, q ; q
+   * = 2;}. A declaration stays as it is when:
+   *
+   * <ul>
+   *   <li>it is a {@code var} declaration, is annotated, or has an array initializer;
+   *   <li>it is {@code final} and of a primitive type or {@code String}, since a constant variable
+   *       stops being one without its initializer; or
+   *   <li>the name and the {@code =} are on different lines: NullAway reports a mismatch with the
+   *       initializer at the name, and one with the assigned expression at the assignment.
+   * </ul>
    */
   static final Relation SPLIT_DECLARATION =
       new PerUnit(
@@ -252,12 +283,24 @@ final class SyntacticRelations {
               new TreeScanner<Void, Void>() {
                 @Override
                 public Void visitBlock(BlockTree tree, Void unused) {
-                  for (StatementTree statement : tree.getStatements()) {
+                  splitAll(tree.getStatements());
+                  return super.visitBlock(tree, null);
+                }
+
+                @Override
+                public Void visitCase(CaseTree tree, Void unused) {
+                  if (tree.getStatements() != null) {
+                    splitAll(tree.getStatements());
+                  }
+                  return super.visitCase(tree, null);
+                }
+
+                private void splitAll(List<? extends StatementTree> statements) {
+                  for (StatementTree statement : statements) {
                     if (statement instanceof VariableTree variable) {
                       split(variable);
                     }
                   }
-                  return super.visitBlock(tree, null);
                 }
 
                 private void split(VariableTree variable) {
@@ -266,22 +309,33 @@ final class SyntacticRelations {
                   // cover the initializer once it moves into an assignment.
                   if (init == null
                       || !variable.getModifiers().getAnnotations().isEmpty()
-                      || variable.getType() == null
-                      || parsed.start(variable.getType()) < 0
-                      || parsed.textOf(variable.getType()).equals("var")
+                      || !AttributedRelations.hasWrittenType(parsed, variable)
+                      || mayBeConstant(variable)
                       || (init instanceof NewArrayTree array && array.getType() == null)) {
                     return;
                   }
-                  int initEnd = parsed.end(init);
-                  String rest = parsed.text().substring(initEnd).stripLeading();
-                  int equals = parsed.text().lastIndexOf('=', parsed.start(init));
-                  if (!rest.startsWith(";") || equals < parsed.start(variable)) {
+                  String text = parsed.text();
+                  int name = ((JCTree) variable).pos;
+                  int equals = operatorOffset(text, name, parsed.start(init), "=");
+                  // javac ends the last variable of a declaration at the semicolon, and every other
+                  // one at its initializer.
+                  if (equals < 0
+                      || text.substring(name, equals).contains("\n")
+                      || text.charAt(parsed.end(variable) - 1) != ';') {
                     return;
                   }
                   // Only the '=' changes, so a declaration that spans lines keeps its line breaks.
                   sink.add(
                       ImmutableList.of(
                           new TextEdit(equals, equals + 1, "; " + variable.getName() + " =")));
+                }
+
+                private boolean mayBeConstant(VariableTree variable) {
+                  return variable.getModifiers().getFlags().contains(Modifier.FINAL)
+                      && (variable.getType() instanceof PrimitiveTypeTree
+                          || parsed
+                              .textOf(variable.getType())
+                              .matches("(java\\.lang\\.(@[\\w.]+ )*)?String"));
                 }
               }.scan(parsed.unit(), null));
 
@@ -302,9 +356,11 @@ final class SyntacticRelations {
       };
 
   /**
-   * Moves {@code @NullMarked} from the top-level classes of a package to a new {@code
-   * package-info.java}, when every top-level class of that package in the seed carries it and the
-   * seed has no {@code package-info.java} of its own.
+   * Moves {@code @NullMarked} from the top-level classes of a seed to a new {@code
+   * package-info.java}. Applies when every top-level class in a named package carries the
+   * annotation, those classes are all in one package, and the seed has no {@code package-info.java}
+   * of its own. A package that {@link OracleRunner#UNANNOTATED_SUB_PACKAGES} names is left alone,
+   * since that option overrides the annotation of a package and not that of a class.
    */
   static final Relation PACKAGE_NULL_MARKED =
       new Relation() {
@@ -342,7 +398,7 @@ final class SyntacticRelations {
               changes.add(Change.of(i, new TextEdit(parsed.start(marker), parsed.end(marker), "")));
             }
           }
-          if (pkg == null || changes.isEmpty()) {
+          if (pkg == null || changes.isEmpty() || UNANNOTATED_SUB_PACKAGES.matcher(pkg).matches()) {
             return ImmutableList.of();
           }
           String path = seed.sources().get(changes.get(0).unit()).path();
@@ -362,6 +418,10 @@ final class SyntacticRelations {
                   .build());
         }
       };
+
+  /** The packages whose name starts as NullAway's option {@code UnannotatedSubPackages} says. */
+  private static final Pattern UNANNOTATED_SUB_PACKAGES =
+      Pattern.compile(OracleRunner.UNANNOTATED_SUB_PACKAGES.replace(".", "\\.") + "(?:\\..*)?");
 
   private static @Nullable AnnotationTree nullMarked(ClassTree cls) {
     for (AnnotationTree a : cls.getModifiers().getAnnotations()) {

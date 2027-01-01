@@ -1,13 +1,31 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Reduces the stack trace of a NullAway crash to a signature that stays the same for every input
- * that hits the same defect.
+ * Reduces the stack trace of a NullAway crash to a signature that is the same for every input that
+ * fails with the same exception in the same NullAway method.
  *
  * <p>The signature is the class of the root cause, the last exception of the {@code Caused by}
  * chain, followed by the first {@code com.uber.nullaway} method on that exception's stack, such as
@@ -15,7 +33,10 @@ import java.util.regex.Pattern;
  * com.uber.nullaway.dataflow.NullnessStoreInitializer.getEnvNullnessStoreForClass}. Methods of this
  * package are skipped, since every crash passes through them. The signature holds no line number,
  * and the number javac gives an anonymous class or a lambda body becomes {@code $_}, so an edit
- * elsewhere in the same NullAway file leaves it unchanged.
+ * elsewhere in the same NullAway file leaves it unchanged. For a {@link StackOverflowError}, whose
+ * first frame is wherever the stack ran out, the method is one that recurs on the stack. A defect
+ * that several methods reach has several signatures, and so has a hang, whose stack is sampled once
+ * when the run times out.
  *
  * <p>The outermost exception does not identify a defect: the Checker Framework's dataflow analysis
  * wraps whatever a transfer function throws, so unrelated defects share its frame in {@code
@@ -70,16 +91,29 @@ final class CrashSignature {
     Segment root = chain.get(chain.size() - 1);
     Matcher exception = EXCEPTION_CLASS.matcher(root.header());
     String exceptionClass = exception.find() ? exception.group(1) : "unknown exception";
-    String method =
+    List<String> methods =
         stack(chain, chain.size() - 1).stream()
-            .filter(
-                f ->
-                    f.startsWith("com.uber.nullaway.")
-                        && !f.startsWith("com.uber.nullaway.oracles."))
-            .findFirst()
+            .filter(f ->
+                f.startsWith("com.uber.nullaway.") && !f.startsWith("com.uber.nullaway.oracles."))
             .map(m -> ORDINAL.matcher(m).replaceAll("\\$_"))
-            .orElse(NO_NULLAWAY_FRAME);
+            .toList();
+    String method =
+        exceptionClass.equals(StackOverflowError.class.getName())
+            ? recurring(methods)
+            : methods.stream().findFirst().orElse(NO_NULLAWAY_FRAME);
     return exceptionClass + " at " + method;
+  }
+
+  /**
+   * Returns a method of the recursion that overflowed the stack, the same one wherever the stack
+   * ran out, or {@link #NO_NULLAWAY_FRAME} if there are no frames. Only the calls at the start of
+   * {@code frames} can be outside the recursion, since the JVM cuts a trace off long before it
+   * reaches the call that started it, so the alphabetically first method of the second half is one.
+   */
+  private static String recurring(List<String> frames) {
+    return frames.subList(frames.size() / 2, frames.size()).stream()
+        .min(Comparator.naturalOrder())
+        .orElse(NO_NULLAWAY_FRAME);
   }
 
   /**

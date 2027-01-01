@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
@@ -93,6 +110,15 @@ public class TypeMutatorTest {
   }
 
   @Test
+  public void aConstructorArgumentIsWrappedInAGenericCall() {
+    assertThat(singleMutations("class A { A(String s) {} void m(String s) { new A(s); } }"))
+        .containsAtLeast(
+            "class A { A(String s) {} void m(String s) { new A(java.util.Objects.requireNonNull(s)); } }",
+            "class A { A(String s) {} void m(String s) { new A(java.util.Optional.ofNullable(s).orElseThrow()); } }",
+            "class A { A(String s) {} void m(String s) { new A(java.util.Collections.singletonList(s).get(0)); } }");
+  }
+
+  @Test
   public void anUnreadLastParameterBecomesVarargs() {
     assertThat(singleMutations("class A { void m(String s, Object o) { s.length(); } }"))
         .contains("class A { void m(String s, Object... o) { s.length(); } }");
@@ -104,5 +130,15 @@ public class TypeMutatorTest {
         singleMutations("class A { Object m(Object o) { return o; } }");
     assertThat(mutations).contains("class A { <T__ extends Object> T__ m(T__ o) { return o; } }");
     assertThat(mutations).doesNotContain("class A { Object m(Object... o) { return o; } }");
+  }
+
+  @Test
+  public void anEnumConstantWithAnArgumentHasItsArgumentWrapped() {
+    assertThat(singleMutations("enum E { P(null); E(Object o) {} }"))
+        .containsExactly(
+            "enum E { P(java.util.Objects.requireNonNull(null)); E(Object o) {} }",
+            "enum E { P(java.util.Optional.ofNullable(null).orElseThrow()); E(Object o) {} }",
+            "enum E { P(java.util.Collections.singletonList(null).get(0)); E(Object o) {} }",
+            "enum E { P(null); E(Object... o) {} }");
   }
 }

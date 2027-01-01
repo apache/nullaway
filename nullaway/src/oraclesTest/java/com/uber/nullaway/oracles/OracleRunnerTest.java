@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
@@ -6,6 +23,7 @@ import static org.junit.Assert.assertThrows;
 import com.google.common.collect.ImmutableList;
 import com.uber.nullaway.oracles.AnnotationMutator.Variant;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.Test;
 
@@ -49,6 +67,18 @@ public class OracleRunnerTest {
     assertThat(mutants(seed("B.java#b"), 2)).isNotEqualTo(mutants(seed("B.java#b"), 1));
   }
 
+  @Test
+  public void anotherSeedNameGivesOtherMutants() {
+    assertThat(mutants(seed("A.java#a"), 1)).isNotEqualTo(mutants(seed("B.java#b"), 1));
+  }
+
+  @Test
+  public void anotherConfigurationGivesTheSeedOtherMutants() {
+    Seed seed = seed("B.java#b");
+    assertThat(OracleRunner.mutants(seed, AnnotationMutator.candidates(seed), "jspecify", 1, 3))
+        .isNotEqualTo(mutants(seed, 1));
+  }
+
   /** Returns a runner whose mutants draw on the candidates of {@code mutators}. */
   private static OracleRunner runner(String... mutators) {
     return new OracleRunner(
@@ -77,7 +107,8 @@ public class OracleRunnerTest {
   @Test
   public void aGeneratedProgramRunsUnderTheConfigurationOfItsRow() throws IOException {
     CombinationGenerator.Row row = CombinationGenerator.generate(1).get(0);
-    OracleRunner.Input input = OracleRunner.inputs(List.of("generated"), List.of("1")).get(0);
+    OracleRunner.Input input =
+        OracleRunner.inputs(List.of("generated"), List.of(1L), Path.of("")).seeds().get(0);
     assertThat(input.config()).isEqualTo(row.config());
     assertThat(input.seed().sources()).containsExactly(row.source());
   }
@@ -85,8 +116,9 @@ public class OracleRunnerTest {
   @Test
   public void anUnknownSeedSourceIsRejected() {
     List<String> sources = List.of("generated", "tests-and-more");
-    List<String> generatorSeeds = List.of("1");
+    List<Long> generatorSeeds = List.of(1L);
+    Path module = Path.of("");
     assertThrows(
-        IllegalArgumentException.class, () -> OracleRunner.inputs(sources, generatorSeeds));
+        IllegalArgumentException.class, () -> OracleRunner.inputs(sources, generatorSeeds, module));
   }
 }

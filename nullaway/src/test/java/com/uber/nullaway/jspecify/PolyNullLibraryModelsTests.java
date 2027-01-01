@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.google.errorprone.CompilationTestHelper;
@@ -103,7 +120,7 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
                 PolyNullMethods.first(nonNull, nonNull).hashCode();
 
                 // Without PolyNull, both parameters retain their declared List<Object> types.
-                // BUG: Diagnostic contains: incompatible types: List<@Nullable Object> cannot be converted to List<Object>
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable Object where target requires Object
                 PolyNullMethods.first(nullable, nullable);
               }
             }
@@ -299,6 +316,40 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
                 identity(optional).orElseGet(() -> null).hashCode();
                 optional.get().hashCode();
                 identity(optional).orElseGet(() -> "value").hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void optionalFallbackThroughBoundReferenceAfterLoopBackEdge() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Optional;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked class Test {
+              static class Box<T extends @Nullable Object> {
+                T get() { throw new AssertionError(); }
+              }
+              static <T extends @Nullable Object> Box<T> box(T value) { return new Box<>(); }
+              void nullableFallback(boolean again, Optional<String> optional) {
+                String value = "initial";
+                while (again) {
+                  // BUG: Diagnostic contains: dereferenced expression 'optional.orElseGet(box(value)::get)' is @Nullable
+                  optional.orElseGet(box(value)::get).length();
+                  value = null;
+                }
+              }
+              void nonNullFallback(boolean again, Optional<String> optional) {
+                String value = "initial";
+                while (again) {
+                  optional.orElseGet(box(value)::get).length();
+                  value = "again";
+                }
               }
             }
             """)
@@ -762,6 +813,49 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void mapComputationThroughBoundReferenceAfterLoopBackEdge() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Map;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked class Test {
+              static class Box<T extends @Nullable Object> {
+                T get(String key) { throw new AssertionError(); }
+              }
+              static <T extends @Nullable Object> Box<T> box(T value) { return new Box<>(); }
+              void nullableComputation(boolean again, Map<String, String> map, String key) {
+                String value = "initial";
+                while (again) {
+                  map.remove(key);
+                  // BUG: Diagnostic contains: dereferenced expression 'map.computeIfAbsent(key, box(value)::get)' is @Nullable
+                  map.computeIfAbsent(key, box(value)::get).length();
+                  value = null;
+                }
+              }
+              void nullableComputationWithUnusedResult(boolean again, Map<String, String> map, String key) {
+                String value = "initial";
+                while (again) {
+                  map.computeIfAbsent(key, box(value)::get);
+                  value = null;
+                }
+              }
+              void nonNullComputation(boolean again, Map<String, String> map, String key) {
+                String value = "initial";
+                while (again) {
+                  map.remove(key);
+                  map.computeIfAbsent(key, box(value)::get).length();
+                  value = "again";
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void mapComputeIfAbsentEstablishesNonNullEntryForNullableValueType() {
     makeHelper()
         .addSourceLines(
@@ -963,6 +1057,40 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void optionalFallbackThroughInferredLambdaParameter() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Optional;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked class Test {
+              static <T extends @Nullable Object> void consume(T value, Function<T, @Nullable Object> use) {
+                use.apply(value);
+              }
+              void nullableFallback(@Nullable String seed, Optional<String> optional) {
+                consume(seed, supplied -> {
+                  var result = optional.orElseGet(() -> supplied);
+                  // BUG: Diagnostic contains: dereferenced expression 'result' is @Nullable
+                  result.length();
+                  return result;
+                });
+              }
+              void nonNullFallback(String seed, Optional<String> optional) {
+                consume(seed, supplied -> {
+                  var result = optional.orElseGet(() -> supplied);
+                  result.length();
+                  return result;
+                });
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void nestedPolyNullResultAffectsOuterInference() {
     makeHelper()
         .addSourceLines(
@@ -1092,8 +1220,12 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
   }
 
   @Test
-  public void polyNullOverridesConflictingFixedParameterModels() {
-    makeHelper()
+  public void fixedParameterModelsApplyAtPolyNullLocationWithoutExperimentalOptIn() {
+    makeTestHelperWithArgs(
+            List.of(
+                "-XepOpt:NullAway:OnlyNullMarked=true",
+                JSpecifyJavacConfig.JSPECIFY_MODE_FLAG,
+                JSpecifyJavacConfig.ADD_TYPE_ANNOTATIONS_FLAG))
         .addSourceLines(
             "Test.java",
             """
@@ -1104,11 +1236,44 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
             @NullMarked
             class Test {
               void test(NullableOverride library, Object nonNull, @Nullable Object nullable) {
-                // Both nullable and non-null fixed models cover the first parameter.
-                library.top(nonNull, nullable, nonNull, () -> nonNull).hashCode();
+                // Without PolyNull, the fixed nullable model admits a nullable first argument.
                 Object result = library.top(nullable, nullable, nonNull, () -> nonNull);
                 // BUG: Diagnostic contains: dereferenced expression 'result' is @Nullable
                 result.hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void polyNullOverridesFixedVarargsArrayModel() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+
+            @NullMarked
+            class Test {
+              void test(
+                  Object[] nonNullArray, Object @Nullable [] nullableArray, @Nullable Object nullable) {
+                PolyNullMethods.varargsArray(() -> "value", nonNullArray).hashCode();
+                // PolyNull admits a nullable array despite the fixed non-null model of the array,
+                // and links the array's nullness to the result.
+                Object result = PolyNullMethods.varargsArray(() -> "value", nullableArray);
+                // BUG: Diagnostic contains: dereferenced expression 'result' is @Nullable
+                result.hashCode();
+                // The PolyNull location covers the array, not its elements, which stay non-null.
+                // BUG: Diagnostic contains: passing @Nullable parameter 'nullable'
+                PolyNullMethods.varargsArray(() -> "value", nullable);
+                // A top-level location on a parameter before the varargs is not the array, and
+                // PolyNull overrides the fixed non-null model of that parameter.
+                Object linked = PolyNullMethods.linkedBeforeVarargs(nullable, () -> "value");
+                // BUG: Diagnostic contains: dereferenced expression 'linked' is @Nullable
+                linked.hashCode();
               }
             }
             """)
@@ -1280,6 +1445,121 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
                 var nullableResult = nonNullModel.conditional(() -> nonNull, nullable);
                 // BUG: Diagnostic contains: dereferenced expression 'nullableResult' is @Nullable
                 nullableResult.hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * A top-level PolyNull location on a varargs parameter is the array. The array javac creates for
+   * individually passed elements is non-null, and each element is checked against the element type,
+   * so only the supplier decides the result. Two elements used to fail with
+   * ArrayIndexOutOfBoundsException in InvocationArguments.forEach, and a single element was linked
+   * to the result in place of the array.
+   */
+  @Test
+  public void individuallyPassedVarargsElementsAreNotLinkedToTheResult() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+
+            @NullMarked
+            class Test {
+              void test(Object value, @Nullable Object nullable) {
+                PolyNullMethods.varargsArray(() -> value).hashCode();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'nullable'
+                Object oneElement = PolyNullMethods.varargsArray(() -> value, nullable);
+                oneElement.hashCode();
+                PolyNullMethods.varargsArray(() -> value, value, value).hashCode();
+                // BUG: Diagnostic contains: passing @Nullable parameter 'nullable'
+                Object laterElement = PolyNullMethods.varargsArray(() -> value, value, nullable);
+                laterElement.hashCode();
+                Object nullableSupplier = PolyNullMethods.varargsArray(() -> nullable, value, value);
+                // BUG: Diagnostic contains: dereferenced expression 'nullableSupplier' is @Nullable
+                nullableSupplier.hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /** An explicitly passed array is the location itself, so its nullness reaches the result. */
+  @Test
+  public void explicitlyPassedVarargsArrayLinksItsNullnessToTheResult() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+
+            @NullMarked
+            class Test {
+              void test(Object value, Object[] array, Object @Nullable [] nullableArray) {
+                PolyNullMethods.varargsArray(() -> value, array).hashCode();
+                Object fromNullableArray = PolyNullMethods.varargsArray(() -> value, nullableArray);
+                // BUG: Diagnostic contains: dereferenced expression 'fromNullableArray' is @Nullable
+                fromNullableArray.hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * When the varargs array is the only modeled input, it still resolves the PolyNull nullness of
+   * the declared nullable contents: to non-null for individually passed elements, and to nullable
+   * for an explicitly passed nullable array.
+   */
+  @Test
+  public void varargsArrayAsTheOnlyInputResolvesTheContents() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+
+            @NullMarked
+            class Test {
+              void test(Object value, Object @Nullable [] nullableArray) {
+                PolyNullMethods.varargsContents(value, value).get(0).hashCode();
+                // BUG: Diagnostic contains: dereferenced expression 'PolyNullMethods.varargsContents(nullableArray).get(0)' is @Nullable
+                PolyNullMethods.varargsContents(nullableArray).get(0).hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * Inference of an enclosing generic call builds the PolyNull overlay of a nested call too, and
+   * handles individually passed varargs elements the same way.
+   */
+  @Test
+  public void individuallyPassedVarargsElementsInsideGenericCallLeaveTheResultNonNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import org.jspecify.annotations.NullMarked;
+
+            @NullMarked
+            class Test {
+              static <T> T id(T value) {
+                return value;
+              }
+
+              Object test(Object value) {
+                return id(PolyNullMethods.varargsArray(() -> value, value, value));
               }
             }
             """)

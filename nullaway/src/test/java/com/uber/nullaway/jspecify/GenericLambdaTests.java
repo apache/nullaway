@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.google.errorprone.CompilationTestHelper;
@@ -7,6 +24,127 @@ import java.util.Arrays;
 import org.junit.Test;
 
 public class GenericLambdaTests extends NullAwayTestsBase {
+
+  @Test
+  public void explicitLambdaParameterAnnotationsControlBodyNullness() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.List;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+            class Test {
+              interface Consumer<T extends @Nullable Object> { void accept(T value); }
+
+              Consumer<Object> instanceConsumer;
+              {
+                instanceConsumer = (@Nullable Object parameter) -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter.toString();
+                };
+              }
+              static Consumer<Object> staticConsumer;
+              static {
+                staticConsumer = (@Nullable Object parameter) -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter.toString();
+                };
+              }
+              Consumer<List<@Nullable String>> nestedTypeArgument() {
+                return (List<@Nullable String> parameter) -> { parameter.size(); };
+              }
+
+              Consumer<@Nullable Object> nullableParameterOnNullableTarget() {
+                return (@Nullable Object parameter) -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter.toString();
+                };
+              }
+              Consumer<Object> nullableParameterOnNonNullTarget() {
+                return (@Nullable Object parameter) -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter.toString();
+                };
+              }
+              Consumer<Object> nullCheckRefinesType() {
+                return (@Nullable Object parameter) -> {
+                  if (parameter != null) {
+                    parameter.toString();
+                  }
+                };
+              }
+              Consumer<Object> nonNullParameter() {
+                return (@NonNull Object parameter) -> { parameter.toString(); };
+              }
+              Consumer<Object> unannotatedParameter() {
+                return (Object parameter) -> { parameter.toString(); };
+              }
+              Consumer<@Nullable Object> implicitlyNullableParameter() {
+                return parameter -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter.toString();
+                };
+              }
+              Consumer<Object> declarationAnnotation() {
+                return (@javax.annotation.Nullable Object parameter) -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter.toString();
+                };
+              }
+              interface ArrayConsumer { void accept(String @Nullable [] value); }
+              ArrayConsumer nullableArray() {
+                return (String @Nullable [] parameter) -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  int length = parameter.length;
+                };
+              }
+              interface NullableElementConsumer { void accept(@Nullable String[] value); }
+              NullableElementConsumer nullableElements() {
+                return (@Nullable String[] parameter) -> {
+                  int length = parameter.length;
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter[0].toString();
+                };
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void explicitLambdaParameterAnnotationsInInitializersStandardMode() {
+    makeTestHelperWithArgs(Arrays.asList("-XepOpt:NullAway:AnnotatedPackages=com.uber"))
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.List;
+            import java.util.function.Consumer;
+            import org.jspecify.annotations.Nullable;
+            class Test {
+              Consumer<Object> instanceConsumer;
+              {
+                instanceConsumer = (@Nullable Object parameter) -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter.toString();
+                };
+              }
+              static Consumer<Object> staticConsumer;
+              static {
+                staticConsumer = (@Nullable Object parameter) -> {
+                  // BUG: Diagnostic contains: dereferenced expression
+                  parameter.toString();
+                };
+              }
+              Consumer<List<@Nullable String>> nestedTypeArgument() {
+                return (List<@Nullable String> parameter) -> { parameter.size(); };
+              }
+            }
+            """)
+        .doTest();
+  }
 
   @Test
   public void lambdaAssignedToLocalRespectsExtendsWildcardBoundNullness() {
@@ -314,6 +452,42 @@ public class GenericLambdaTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  /**
+   * Type-argument nullness of an explicit lambda parameter is compared only against a marked
+   * functional interface method, as for the parameters of an overriding method.
+   */
+  @Test
+  public void explicitlyTypedLambdaParameterTypeArgumentsCheckedOnlyAgainstMarkedInterface() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            import java.util.List;
+            @NullMarked
+            class Test {
+              @NullUnmarked
+              interface UnmarkedFi {
+                void apply(List<String> list);
+              }
+              interface MarkedFi {
+                void apply(List<String> list);
+              }
+              void unmarked() {
+                UnmarkedFi nullableElements = (List<@Nullable String> list) -> {};
+              }
+              void marked() {
+                // BUG: Diagnostic contains: Parameter has type List<@Nullable String>, but overridden method has parameter type List<String>
+                MarkedFi nullableElements = (List<@Nullable String> list) -> {};
+              }
+            }
+            """)
+        .doTest();
+  }
+
   @Test
   public void explicitlyTypedLambdaParameterTypeArgumentsOutsideJSpecifyMode() {
     makeTestHelperWithArgs(Arrays.asList("-XepOpt:NullAway:AnnotatedPackages=com.uber"))
@@ -445,9 +619,143 @@ public class GenericLambdaTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  /**
+   * Type-argument nullness of a method reference passed as an argument is compared only against a
+   * marked functional interface method, as the arguments of a call to an unmarked method are not
+   * checked. JDK functional interfaces are still checked.
+   */
+  @Test
+  public void methodReferenceArgumentTypeArgumentsCheckedOnlyAgainstMarkedInterface() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            import java.util.List;
+            import java.util.function.Consumer;
+            import java.util.function.Supplier;
+            @NullMarked
+            class Test {
+              @NullUnmarked
+              interface UnmarkedConsumer {
+                void apply(List<String> list);
+              }
+              @NullUnmarked
+              interface UnmarkedSupplier {
+                List<String> get();
+              }
+              @NullUnmarked
+              interface UnmarkedFn<T> {
+                void apply(T t);
+              }
+              interface MarkedConsumer {
+                void apply(List<String> list);
+              }
+              interface MarkedSupplier {
+                List<String> get();
+              }
+              static void takeNullableElements(List<@Nullable String> list) {}
+              static List<@Nullable String> returnNullableElements() {
+                throw new RuntimeException();
+              }
+              static void useUnmarkedConsumer(UnmarkedConsumer c) {}
+              static void useUnmarkedSupplier(UnmarkedSupplier s) {}
+              static void useUnmarkedFn(UnmarkedFn<List<String>> f) {}
+              static void useMarkedConsumer(MarkedConsumer c) {}
+              static void useMarkedSupplier(MarkedSupplier s) {}
+              static void useJdkConsumer(Consumer<List<String>> c) {}
+              static void useJdkSupplier(Supplier<List<String>> s) {}
+              void unmarkedParameter() {
+                useUnmarkedConsumer(Test::takeNullableElements);
+              }
+              void unmarkedReturn() {
+                useUnmarkedSupplier(Test::returnNullableElements);
+              }
+              void unmarkedGenericParameter() {
+                useUnmarkedFn(Test::takeNullableElements);
+              }
+              void markedParameter() {
+                // BUG: Diagnostic contains: parameter type of referenced method is List<@Nullable String>, but parameter in functional interface method has type List<String>
+                useMarkedConsumer(Test::takeNullableElements);
+              }
+              void markedReturn() {
+                // BUG: Diagnostic contains: referenced method returns List<@Nullable String>, but functional interface method
+                useMarkedSupplier(Test::returnNullableElements);
+              }
+              void jdkParameter() {
+                // BUG: Diagnostic contains: parameter type of referenced method is List<@Nullable String>, but parameter in functional interface method has type List<String>
+                useJdkConsumer(Test::takeNullableElements);
+              }
+              void jdkReturn() {
+                // BUG: Diagnostic contains: referenced method returns List<@Nullable String>, but functional interface method
+                useJdkSupplier(Test::returnNullableElements);
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
             Arrays.asList("-XepOpt:NullAway:AnnotatedPackages=com.uber")));
+  }
+
+  @Test
+  public void lambdaReturnTypeArgumentsAreCheckedOnlyAgainstMarkedInterface() {
+    makeHelper()
+        .addSourceLines(
+            "UnmarkedListSupplier.java",
+            """
+            package com.example.unmarked;
+            import java.util.List;
+            public interface UnmarkedListSupplier {
+              List<String> get();
+            }
+            """)
+        .addSourceLines(
+            "MarkedListSupplier.java",
+            """
+            package com.uber;
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked
+            public interface MarkedListSupplier {
+              List<String> get();
+            }
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.example.unmarked.UnmarkedListSupplier;
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              void expressionBodyToUnmarkedInterface(List<@Nullable String> l) {
+                UnmarkedListSupplier s = () -> l;
+              }
+              void blockBodyToUnmarkedInterface(List<@Nullable String> l) {
+                UnmarkedListSupplier s = () -> { return l; };
+              }
+              void expressionBodyToMarkedInterface(List<@Nullable String> l) {
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
+                MarkedListSupplier s = () -> l;
+              }
+              void blockBodyToMarkedInterface(List<@Nullable String> l) {
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
+                MarkedListSupplier s = () -> { return l; };
+              }
+              void matchingTypeArgumentsToMarkedInterface(List<String> l) {
+                MarkedListSupplier s = () -> l;
+              }
+            }
+            """)
+        .doTest();
   }
 }

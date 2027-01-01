@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import com.google.common.collect.ImmutableList;
@@ -29,8 +46,9 @@ import java.util.regex.Pattern;
  * for the seed, {@code right} for the rewrite), and the warning's message template: the message
  * with the parts a rewrite may change masked, as {@code new-findings.tsv} prints it. {@code
  * VERDICT} is an issue number such as {@code #1993}, {@code pending} for a defect not filed yet, or
- * {@code noise} for a crash or a divergence the harness or a test fixture causes rather than
- * NullAway. {@code NOTE} is free text, and {@code pending} and {@code noise} require one.
+ * {@code noise} for a finding that is not a NullAway defect, because the harness or a test fixture
+ * causes it or because NullAway behaves as designed. {@code NOTE} is free text, and {@code pending}
+ * and {@code noise} require one.
  */
 final class KnownFindings {
 
@@ -68,9 +86,18 @@ final class KnownFindings {
     this.entries = entries;
   }
 
-  /** Reads the entries of {@code file}, or returns no entries if {@code file} does not exist. */
+  /**
+   * Reads the entries of {@code file}, or returns no entries if {@code file} does not exist.
+   *
+   * @throws IllegalArgumentException naming {@code file}, if {@link #parse} rejects a line
+   */
   static KnownFindings read(Path file) throws IOException {
-    return Files.exists(file) ? parse(Files.readAllLines(file)) : parse(List.of());
+    List<String> lines = Files.exists(file) ? Files.readAllLines(file) : List.of();
+    try {
+      return parse(lines);
+    } catch (IllegalArgumentException e) {
+      throw new IllegalArgumentException(file + ", " + e.getMessage(), e);
+    }
   }
 
   /**
@@ -131,7 +158,7 @@ final class KnownFindings {
   }
 
   private static IllegalArgumentException invalid(int line, String problem) {
-    return new IllegalArgumentException("Known findings, line " + line + ": " + problem);
+    return new IllegalArgumentException("line " + line + ": " + problem);
   }
 
   /** Returns the verdict for the crash {@code signature}, or empty if it is new. */

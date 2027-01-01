@@ -1,11 +1,12 @@
 /*
- * Copyright (C) 2018. Uber Technologies
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *    http://www.apache.org/licenses/LICENSE-2.0
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -526,6 +527,30 @@ public class JarInferTest {
         "  public static void genericWildcard(Generic<?> g) { g.doNothing(); };",
         "  public static String genericWildcardUpper(Generic<? extends String> g) { return g.getSomething(); };",
         "  public static void genericWildcardLower(Generic<? super String> g) { g.getString(\"hello\"); };",
+        "}");
+  }
+
+  @Test
+  public void wildcardReturnTypes() throws Exception {
+    testTemplate(
+        "wildcardReturnTypes",
+        "generic",
+        "TestGeneric",
+        ImmutableMap.of(
+            "generic.TestGeneric:generic.TestGeneric.Generic<?> retUnbounded(java.lang.Object)",
+            Sets.newHashSet(0),
+            "generic.TestGeneric:generic.TestGeneric.Generic<? extends java.lang.String> retUpper(java.lang.Object)",
+            Sets.newHashSet(0),
+            "generic.TestGeneric:generic.TestGeneric.Generic<? super java.lang.String> retLower(java.lang.Object)",
+            Sets.newHashSet(0),
+            "generic.TestGeneric:generic.TestGeneric.Generic<? extends generic.TestGeneric.Generic<? super java.lang.String>> retNested(java.lang.Object)",
+            Sets.newHashSet(0)),
+        "public class TestGeneric {",
+        "  public abstract static class Generic<T> {}",
+        "  public static Generic<?> retUnbounded(Object o) { o.toString(); return null; };",
+        "  public static Generic<? extends String> retUpper(Object o) { o.toString(); return null; };",
+        "  public static Generic<? super String> retLower(Object o) { o.toString(); return null; };",
+        "  public static Generic<? extends Generic<? super String>> retNested(Object o) { o.toString(); return null; };",
         "}");
   }
 

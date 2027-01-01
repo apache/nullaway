@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import com.google.common.collect.ImmutableList;
@@ -15,6 +32,7 @@ import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WildcardTree;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.tree.JCTree;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -29,8 +47,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <ul>
  *   <li>{@code @Nullable} on a type in a field, a method signature, or a type-parameter bound,
- *       including each type argument, each wildcard bound, and both the element and the array level
- *       of an array type;
+ *       including each type argument, each wildcard bound, and the element and every array level of
+ *       an array type, but not the type arguments of an enclosing type, as in {@code
+ *       Outer<String>.Inner};
  *   <li>{@code @NullMarked} on a named class that has none, and {@code @NullUnmarked} on a method;
  *   <li>removal of any annotation named {@code Nullable}, {@code NonNull}, {@code NullMarked}, or
  *       {@code NullUnmarked}, whatever its package.
@@ -135,7 +154,8 @@ final class AnnotationMutator {
 
   /**
    * Returns whether applying both {@code a} and {@code b} could garble the text: they are the same
-   * mutation, or one starts strictly inside the span the other replaces.
+   * mutation, the spans they replace share a character, or one inserts strictly inside the span the
+   * other replaces.
    */
   private static boolean overlaps(Mutation a, Mutation b) {
     if (a.unitIndex() != b.unitIndex()) {
@@ -146,8 +166,7 @@ final class AnnotationMutator {
     }
     TextEdit x = a.edit();
     TextEdit y = b.edit();
-    return (x.start() < y.start() && y.start() < x.end())
-        || (y.start() < x.start() && x.start() < y.end());
+    return x.start() < y.end() && y.start() < x.end();
   }
 
   /** Collects the mutations for one unit. */
@@ -224,10 +243,12 @@ final class AnnotationMutator {
         parameterized.getTypeArguments().forEach(this::typeSites);
       } else if (type instanceof ArrayTypeTree array) {
         typeSites(array.getType());
-        int end = parsed.end(array.getType());
-        if (end >= 0) {
-          insert(end, " " + NULLABLE.trim(), "@Nullable on array " + parsed.textOf(array));
-        }
+        // javac positions an array type at its own brackets or ellipsis, which follow the name of
+        // the variable in String g[].
+        insert(
+            ((JCTree) array).pos,
+            " " + NULLABLE.trim(),
+            "@Nullable on array " + parsed.textOf(array));
       } else if (type instanceof WildcardTree wildcard) {
         typeSites(wildcard.getBound());
       } else if (type instanceof AnnotatedTypeTree annotated) {
