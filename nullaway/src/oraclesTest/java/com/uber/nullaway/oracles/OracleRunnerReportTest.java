@@ -142,6 +142,16 @@ public class OracleRunnerReportTest {
     assertThat(runner.foundNewCrash()).isTrue();
   }
 
+  @Test
+  public void aRelationThatThrowsFailsTheRun() throws Exception {
+    OracleRunner runner =
+        afterACrash(
+            KnownFindings.parse(List.of("crash\t" + SIGNATURE + "\t#1")),
+            ImmutableList.of(THROWING));
+    assertThat(writeReport(runner, 1))
+        .contains("**The run fails:** a relation or a mutator threw.\n");
+  }
+
   /** The signature of a {@link BlockingChecker} run that took longer than the timeout. */
   private static final String TIMEOUT_SIGNATURE =
       "java.util.concurrent.TimeoutException at com.uber.nullaway.hang.BlockingChecker.matchMethod";
@@ -201,6 +211,32 @@ public class OracleRunnerReportTest {
             KnownFindings.parse(List.of("crash\t" + TIMEOUT_SIGNATURE + "\t#1")), timeOutFirst(1));
     assertThat(runner.foundNewCrash()).isFalse();
     assertThat(runner.failed()).isTrue();
+  }
+
+  @Test
+  public void aTimeoutAfterACheckedSeedFailsTheRun() throws Exception {
+    BlockingChecker.release.countDown();
+    AtomicInteger finishing = new AtomicInteger(1);
+    OracleRunner runner =
+        new OracleRunner(
+            KnownFindings.parse(List.of()),
+            new Compiler(BlockingChecker.class),
+            Duration.ofSeconds(5),
+            List.of("annotation"),
+            compilation -> {
+              if (finishing.getAndDecrement() <= 0) {
+                throw new TimeoutException();
+              }
+              compilation.get();
+            });
+    List<String> configs = List.of("legacy");
+    ImmutableList<Relation> relations = ImmutableList.of();
+    runner.check(SEED, configs, relations, false, 1, 0);
+    assertThrows(
+        OracleRunner.RunTimedOutException.class,
+        () -> runner.check(SEED, configs, relations, false, 1, 0));
+    assertThat(writeReport(runner, 1))
+        .contains("**The run fails:** javac alone took longer than 5 s on A.java#a.");
   }
 
   @Test

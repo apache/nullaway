@@ -166,7 +166,7 @@ public class OracleRunnerRunTest {
     assertThat(run("--mutants", "0", "--relations", "none")).isTrue();
     assertThat(read("report.md"))
         .contains(
-            "- `SomeTest.java#computed`: the test sources do not give the text of every unit\n");
+            "- `SomeTest.java#computed`: the units it compiles cannot be read from its file\n");
   }
 
   @Test
@@ -175,42 +175,70 @@ public class OracleRunnerRunTest {
     assertThat(run("--mutants", "0", "--relations", "none")).isFalse();
     assertThat(read("report.md")).contains(", 1 of 2 seeds checked, ");
     assertThat(read("report.md"))
-        .contains("**The run fails:** the harness threw on `SomeTest.java#absolutePath`.");
+        .contains(
+            "**The run fails:** the harness threw on `SomeTest.java#absolutePath`;"
+                + " a relation or a mutator threw.");
     assertThat(read("report.md"))
         .contains(
             "- `SomeTest.java#absolutePath`: the harness threw"
                 + " `java.lang.IllegalArgumentException: Not a relative path: /D.java`\n");
   }
 
+  /** Returns a clock that is one hour later each time it is read. */
+  private static Clock hourly() {
+    return new Clock() {
+      private Instant now = Instant.EPOCH;
+
+      @Override
+      public Instant instant() {
+        now = now.plus(Duration.ofHours(1));
+        return now;
+      }
+
+      @Override
+      public ZoneId getZone() {
+        return ZoneOffset.UTC;
+      }
+
+      @Override
+      public Clock withZone(ZoneId zone) {
+        return this;
+      }
+    };
+  }
+
   @Test
   public void aRunOutOfTimeWritesItsReport() throws Exception {
     writeTests(WITHOUT_METHOD);
-    Clock hourly =
-        new Clock() {
-          private Instant now = Instant.EPOCH;
-
-          @Override
-          public Instant instant() {
-            now = now.plus(Duration.ofHours(1));
-            return now;
-          }
-
-          @Override
-          public ZoneId getZone() {
-            return ZoneOffset.UTC;
-          }
-
-          @Override
-          public Clock withZone(ZoneId zone) {
-            return this;
-          }
-        };
     assertThat(
             OracleRunner.run(
-                new String[] {"--max-minutes", "59"}, module(), new Compiler(), hourly))
+                new String[] {"--max-minutes", "59"}, module(), new Compiler(), hourly()))
         .isFalse();
     assertThat(read("summary.md"))
         .contains(", 0 of 1 seeds checked, stopped at the time budget, 120 min 0 s.");
+    assertThat(read("report.md"))
+        .contains("- `SomeTest.java#withoutMethod`: the run stopped before it finished\n");
+  }
+
+  @Test
+  public void theReportNamesTheFirstSeedAfterTheTimeBudgetAndCountsTheSeedsLeft() throws Exception {
+    writeTests(WITHOUT_METHOD, WITH_METHOD, WITHOUT_DEPENDENCY);
+    String[] argv = {"--max-minutes", "60", "--mutants", "0", "--relations", "none"};
+    assertThat(OracleRunner.run(argv, module(), new Compiler(), hourly())).isTrue();
+    assertThat(read("report.md"))
+        .contains(
+            """
+            ## Seeds that were not checked
+
+            - `SomeTest.java#withMethod` and every seed after it, 2 in all: the run stopped before it finished
+            """);
+  }
+
+  @Test
+  public void aFilterLimitsTheTestsWhoseUnitsCannotBeRead() throws Exception {
+    writeTests(WITHOUT_METHOD, "void computed() { helper.addSourceLines(\"A.java\", text()); }");
+    assertThat(run("--mutants", "0", "--relations", "none", "--filter", "without")).isTrue();
+    assertThat(read("report.md")).contains("## Seeds that were not checked\n\nNone.\n");
   }
 
   @Test

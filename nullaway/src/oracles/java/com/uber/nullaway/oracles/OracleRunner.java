@@ -85,10 +85,10 @@ import org.jspecify.annotations.Nullable;
  * finding with the sources that reproduce it under {@value #OUT}.
  *
  * <p>A seed counts as checked if it compiles under at least one of its configurations; the report
- * lists the others with javac's first error. The run exits with status 1 if it saw a new crash
- * signature, if it checked no seed, or if the harness threw on a seed, and the report gives the
- * reason. A new divergence never fails the run, since telling a NullAway defect from an artifact of
- * the rewrite takes a person.
+ * lists the others with the reason. The run exits with status 1 if it saw a new crash signature, if
+ * it checked no seed, or if the harness threw on a seed, in a relation or a mutator included, and
+ * the report gives the reason. A new divergence never fails the run, since telling a NullAway
+ * defect from an artifact of the rewrite takes a person.
  *
  * <p>A NullAway run that takes longer than {@link #RUN_TIMEOUT} ends the run: the report is
  * written, and the run exits with status 1. The compiling thread cannot be stopped and still holds
@@ -1176,10 +1176,21 @@ public final class OracleRunner {
               + String.join(
                   ", ", harnessFailures.keySet().stream().map(OracleRunner::code).toList()));
     }
+    if (rewriteFailures() > 0) {
+      reasons.add("a relation or a mutator threw");
+    }
     if (checked == 0) {
       reasons.add("it checked no seed");
     }
     return reasons.build();
+  }
+
+  /** Returns how many times a relation or a mutator threw on a seed. */
+  private int rewriteFailures() {
+    return counters.entrySet().stream()
+        .filter(e -> e.getKey().endsWith(": " + REWRITE_FAILED))
+        .mapToInt(Map.Entry::getValue)
+        .sum();
   }
 
   private Stream<Crash> newCrashes() {
@@ -1294,11 +1305,7 @@ public final class OracleRunner {
         .append(groups.size() - newGroups)
         .append(" |\n\n");
     s.append(compilations()).append('\n');
-    int rewriteFailures =
-        counters.entrySet().stream()
-            .filter(e -> e.getKey().endsWith(": " + REWRITE_FAILED))
-            .mapToInt(Map.Entry::getValue)
-            .sum();
+    int rewriteFailures = rewriteFailures();
     if (rewriteFailures > 0) {
       s.append("A relation or a mutator threw ")
           .append(rewriteFailures)
@@ -1362,7 +1369,7 @@ public final class OracleRunner {
     r.append(compilations());
 
     r.append("\n## Seeds that were not checked\n\n");
-    unchecked(r, selection);
+    unchecked(r, done, selection);
 
     r.append("\n## New crashes\n\n");
     crashList(r, newCrashes().toList());
@@ -1425,9 +1432,16 @@ public final class OracleRunner {
     return h.toString();
   }
 
-  /** Appends the seeds that did not compile, that the harness threw on, or that were not read. */
-  private void unchecked(StringBuilder r, Selection selection) {
-    if (uncompilable.isEmpty() && harnessFailures.isEmpty() && selection.unreadable().isEmpty()) {
+  /**
+   * Appends the seeds that did not compile, that the harness threw on, that were not read, or that
+   * the run stopped before.
+   */
+  private void unchecked(StringBuilder r, int done, Selection selection) {
+    int left = selection.seeds().size() - done;
+    if (uncompilable.isEmpty()
+        && harnessFailures.isEmpty()
+        && selection.unreadable().isEmpty()
+        && left <= 0) {
       r.append("None.\n");
     }
     uncompilable.forEach((seed, error) ->
@@ -1441,7 +1455,14 @@ public final class OracleRunner {
     for (String chain : selection.unreadable()) {
       r.append("- ")
           .append(code(chain))
-          .append(": the test sources do not give the text of every unit\n");
+          .append(": the units it compiles cannot be read from its file\n");
+    }
+    if (left > 0) {
+      r.append("- ").append(code(selection.seeds().get(done).seed().name()));
+      if (left > 1) {
+        r.append(" and every seed after it, ").append(left).append(" in all");
+      }
+      r.append(": the run stopped before it finished\n");
     }
   }
 
