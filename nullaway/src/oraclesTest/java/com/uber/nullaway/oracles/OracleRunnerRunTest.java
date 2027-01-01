@@ -181,13 +181,21 @@ public class OracleRunnerRunTest {
     assertThat(run("--mutants", "0", "--relations", "none")).isFalse();
     assertThat(read("report.md")).contains(", 1 of 2 seeds checked, ");
     assertThat(read("report.md"))
-        .contains(
-            "**The run fails:** the harness threw on `SomeTest.java#absolutePath`;"
-                + " a relation or a mutator threw.");
+        .contains("**The run fails:** the harness threw on `SomeTest.java#absolutePath`.");
     assertThat(read("report.md"))
         .contains(
             "- `SomeTest.java#absolutePath`: the harness threw"
                 + " `java.lang.IllegalArgumentException: Not a relative path: /D.java`\n");
+  }
+
+  @Test
+  public void aMutatorThatThrowsIsAReasonOfItsOwn() throws Exception {
+    writeTests(ABSOLUTE_PATH, WITHOUT_METHOD);
+    assertThat(run("--mutants", "1", "--relations", "none")).isFalse();
+    assertThat(read("report.md"))
+        .contains(
+            "**The run fails:** the harness threw on `SomeTest.java#absolutePath`;"
+                + " a relation or a mutator threw.");
   }
 
   @Test

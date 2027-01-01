@@ -777,7 +777,7 @@ public final class OracleRunner {
       int mutants) {
     ImmutableList<Mutation> candidates;
     try {
-      candidates = candidates(seed);
+      candidates = mutants == 0 ? ImmutableList.of() : candidates(seed);
     } catch (RuntimeException | AssertionError | StackOverflowError e) {
       count("mutant: " + REWRITE_FAILED);
       System.err.println("Finding mutations of " + seed.name() + " failed:");
