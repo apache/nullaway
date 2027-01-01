@@ -18,6 +18,7 @@
 package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static org.junit.Assert.assertThrows;
 
 import com.google.common.base.Ticker;
@@ -28,7 +29,7 @@ import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
 import com.sun.source.tree.ClassTree;
-import com.uber.nullaway.hang.BlockingChecker;
+import com.uber.nullaway.hang.BlockingFileChecker;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -39,6 +40,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -66,13 +68,20 @@ public class OracleRunnerGrowthTest {
 
   @Before
   public void closeTheRelease() {
-    BlockingChecker.release = new CountDownLatch(1);
-    BlockingChecker.blocked = new CountDownLatch(1);
+    BlockingFileChecker.release = new CountDownLatch(1);
+    BlockingFileChecker.blocked = new CountDownLatch(1);
   }
 
   @After
   public void releaseBlockedRuns() {
-    BlockingChecker.release.countDown();
+    BlockingFileChecker.release.countDown();
+  }
+
+  /** Waits until the run of a {@link BlockingFileChecker} is in the checker. */
+  private static void awaitBlockedRun() throws InterruptedException {
+    assertWithMessage("the run reached BlockingFileChecker within a minute")
+        .that(BlockingFileChecker.blocked.await(1, TimeUnit.MINUTES))
+        .isTrue();
   }
 
   private Path module() {
@@ -532,13 +541,14 @@ public class OracleRunnerGrowthTest {
     writeSeed("class A { void f() {} }");
     assertThat(
             run(
-                BlockingChecker.class,
+                BlockingFileChecker.class,
                 "tests,bound-graphs",
                 "es",
                 "jspecify-nullmarked",
                 Duration.ZERO,
                 Clock.systemUTC()))
         .isFalse();
+    awaitBlockedRun();
     assertThat(read("summary.md")).contains(" took longer than 0 s on SomeTest.java#seed");
     assertThat(read("summary.md")).contains("| Growth findings | not checked | not checked |");
     assertThat(read("report.md"))
@@ -691,20 +701,27 @@ public class OracleRunnerGrowthTest {
 
   @Test
   public void aFamilyRunThatTimesOutStopsTheFamiliesAfterItAndFailsTheRun() throws Exception {
-    assertThat(
-            run(
-                BlockingChecker.class,
-                "bound-graphs",
-                "back-edge none",
-                "jspecify-nullmarked",
-                Duration.ZERO,
-                Clock.systemUTC()))
-        .isFalse();
-    assertThat(read("summary.md"))
-        .contains(" took longer than 0 s on back-edge none assignment at depth 2");
+    int[] runs = {0};
+    OracleRunner runner =
+        newRunner(
+            SilentChecker.class,
+            compilation -> {
+              compilation.get();
+              runs[0]++;
+              // The warm-up run, every depth under one configuration, and one under the other.
+              if (runs[0] == 2 + GrowthOracle.DEPTHS.size()) {
+                throw new TimeoutException();
+              }
+            });
+    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
+    assertThat(summary).contains("0 of 2 growth families checked");
+    assertThat(summary)
+        .contains(
+            "**The run fails:** it saw a crash signature that src/oracles/known-findings.tsv does"
+                + " not list; a NullAway run took longer than 300 s on back-edge none assignment");
     assertThat(read("report.md"))
         .contains(
-            "- `back-edge none assignment` and every growth family after it, 9 in all: the run"
+            "- `back-edge none assignment` and every growth family after it, 2 in all: the run"
                 + " stopped before their checks finished\n");
   }
 
@@ -713,11 +730,11 @@ public class OracleRunnerGrowthTest {
     boolean[] timedOut = {false};
     OracleRunner runner =
         newRunner(
-            BlockingChecker.class,
+            BlockingFileChecker.class,
             compilation -> {
               if (!timedOut[0]) {
                 timedOut[0] = true;
-                BlockingChecker.blocked.await();
+                awaitBlockedRun();
                 throw new TimeoutException();
               }
               compilation.get();
@@ -730,25 +747,10 @@ public class OracleRunnerGrowthTest {
     assertThat(summary)
         .contains(
             "- `java.util.concurrent.TimeoutException at"
-                + " com.uber.nullaway.hang.BlockingChecker.matchMethod`, 1 run");
-  }
-
-  @Test
-  public void aFamilyWhoseSecondConfigurationTimesOutIsListedWithTheFamiliesAfterIt()
-      throws Exception {
-    int[] runs = {0};
-    OracleRunner runner =
-        newRunner(
-            SilentChecker.class,
-            compilation -> {
-              compilation.get();
-              runs[0]++;
-              if (runs[0] == 2 + GrowthOracle.DEPTHS.size()) {
-                throw new TimeoutException();
-              }
-            });
-    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
-    assertThat(summary).contains("0 of 2 growth families checked");
+                + " com.uber.nullaway.hang.BlockingFileChecker.matchCompilationUnit`, 1 run");
+    assertThat(summary)
+        .contains(
+            "; a NullAway run took longer than 300 s on back-edge none assignment at depth 2; ");
     assertThat(read("report.md"))
         .contains(
             "- `back-edge none assignment` and every growth family after it, 2 in all: the run"
