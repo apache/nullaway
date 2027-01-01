@@ -77,14 +77,15 @@ final class DirectorySeeds {
   }
 
   /**
-   * Returns one seed per {@code .java} file under {@code root}, at any depth, in path order. With
+   * Returns one seed per {@code .java} file under {@code root}, at any depth, in path order, named
+   * after {@code root} and the path of the file below it, such as {@code langtools/Test.java}. With
    * {@code nullMarked}, each seed is followed by its {@link AnnotationMutator#nullMarked} variant
    * when that differs.
    */
   static ImmutableList<Seed> perFile(Path root, boolean nullMarked) {
     ImmutableList.Builder<Seed> seeds = ImmutableList.builder();
     for (Path file : javaFiles(root, Integer.MAX_VALUE)) {
-      Seed seed = seed(root.relativize(file).toString(), List.of(file));
+      Seed seed = seed(nameOf(root) + "/" + root.relativize(file), List.of(file));
       seeds.add(seed);
       if (nullMarked) {
         Seed marked = AnnotationMutator.nullMarked(seed);
@@ -104,19 +105,28 @@ final class DirectorySeeds {
   static ImmutableList<Seed> samples(Path root) {
     ImmutableList.Builder<Seed> seeds = ImmutableList.builder();
     for (Path file : javaFiles(root, 1)) {
-      seeds.add(seed(file.getFileName().toString(), List.of(file)));
+      seeds.add(seed(nameOf(root) + "/" + file.getFileName(), List.of(file)));
     }
     try (Stream<Path> children = Files.list(root)) {
       for (Path dir : children.filter(Files::isDirectory).sorted().toList()) {
         List<Path> files = javaFiles(dir, Integer.MAX_VALUE);
         if (!files.isEmpty()) {
-          seeds.add(seed(dir.getFileName() + "/", files));
+          seeds.add(seed(nameOf(root) + "/" + dir.getFileName() + "/", files));
         }
       }
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
     return seeds.build();
+  }
+
+  /**
+   * Returns the last name of {@code root}, which a seed name starts with so that files of two
+   * directories stay apart. The full path would tie a known finding to one machine.
+   */
+  private static String nameOf(Path root) {
+    Path name = root.toAbsolutePath().normalize().getFileName();
+    return name == null ? "" : name.toString();
   }
 
   /**

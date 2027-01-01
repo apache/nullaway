@@ -185,6 +185,14 @@ public final class OracleRunner {
       Pattern.compile("parameter in (?:functional interface|superclass) method .*? is @");
 
   /**
+   * The source of an expression NullAway quotes. It may hold apostrophes, so the quote ends at the
+   * words the message continues with, or at the end of a message whose first line was cut.
+   */
+  private static final Pattern QUOTED_SOURCE =
+      Pattern.compile(
+          "(expression|parameter) '(?:.*'(?= is @Nullable| where @NonNull| to CastToNonNull)|.*$)");
+
+  /**
    * A span NullAway quotes, such as an expression or a field name. A multi-line expression is cut
    * at the end of the first line, which {@link Warning#message()} keeps, so the closing quote may
    * be missing.
@@ -1101,16 +1109,19 @@ public final class OracleRunner {
   /**
    * Keys each warning by its unit, its line, and its message with every quoted span replaced by
    * {@code '_'}, every {@code (line N)} by {@code (line _)}, and the name of an overridden method
-   * by {@code _}. A rewrite may change an expression NullAway quotes, such as {@code 'x'} becoming
-   * {@code '(x)'}, without changing the warning.
+   * by {@code _}. Tabs become spaces. A rewrite may change an expression NullAway quotes, such as
+   * {@code 'x'} becoming {@code '(x)'}, without changing the warning.
    */
   private static Multiset<String> keys(List<Warning> warnings) {
     Multiset<String> result = HashMultiset.create();
     for (Warning w : warnings) {
       String message =
           OVERRIDDEN.matcher(w.message()).replaceAll("parameter in overridden method _ is @");
+      message = QUOTED_SOURCE.matcher(message).replaceAll("$1 '_'");
       message = QUOTED.matcher(message).replaceAll("'_'");
       message = LINE_REFERENCE.matcher(message).replaceAll("(line _)");
+      // A tab separates the fields of a line of the known findings.
+      message = message.replace('\t', ' ');
       result.add(w.path() + ":" + w.line() + SEPARATOR + message);
     }
     return result;

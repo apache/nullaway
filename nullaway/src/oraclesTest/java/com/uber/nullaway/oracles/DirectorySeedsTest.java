@@ -57,20 +57,20 @@ public class DirectorySeedsTest {
 
   @Test
   public void aSampleDirectoryIsOneSeedBesideEachTopLevelFile() throws IOException {
-    write("Top.java", "class Top {}");
-    write("multi/p/A.java", "package p; public class A {}");
-    write("multi/p/B.java", "package p; public class B extends A {}");
+    write("samples/Top.java", "class Top {}");
+    write("samples/multi/p/A.java", "package p; public class A {}");
+    write("samples/multi/p/B.java", "package p; public class B extends A {}");
     assertThat(
-            DirectorySeeds.samples(folder.getRoot().toPath()).stream()
+            DirectorySeeds.samples(folder.getRoot().toPath().resolve("samples")).stream()
                 .map(s -> s.name() + " " + s.sources().stream().map(Source::path).toList())
                 .toList())
-        .containsExactly("Top.java [Top.java]", "multi/ [p/A.java, p/B.java]")
+        .containsExactly("samples/Top.java [Top.java]", "samples/multi/ [p/A.java, p/B.java]")
         .inOrder();
   }
 
   @Test
   public void unitsWithoutPublicTypesInOnePackageKeepDistinctPaths() throws IOException {
-    // They were all named p/Test.java, and relations mapped every unit to the first of them.
+    // Javac reports a warning, and a relation a change, under the path of its unit.
     write("dir/p/A.java", "package p; class A {}");
     write("dir/p/B.java", "package p; class B {}");
     assertThat(
@@ -89,14 +89,15 @@ public class DirectorySeedsTest {
 
   @Test
   public void aNullMarkedVariantFollowsEachFileThatLacksTheAnnotation() throws IOException {
-    write("T.java", "class T {}");
+    write("langtools/gen/T.java", "class T {}");
     assertThat(
-            DirectorySeeds.perFile(folder.getRoot().toPath(), true).stream()
+            DirectorySeeds.perFile(folder.getRoot().toPath().resolve("langtools"), true).stream()
                 .map(s -> s.name() + ": " + s.sources().get(0).text())
                 .toList())
         .containsExactly(
-            "T.java: class T {}",
-            "T.java null-marked: " + "@org.jspecify.annotations.NullMarked class T {}")
+            "langtools/gen/T.java: class T {}",
+            "langtools/gen/T.java null-marked: "
+                + "@org.jspecify.annotations.NullMarked class T {}")
         .inOrder();
   }
 
