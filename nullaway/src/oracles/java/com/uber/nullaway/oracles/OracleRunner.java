@@ -103,6 +103,7 @@ import org.jspecify.annotations.Nullable;
  *   <li>the arguments select a seed, and it checked none;
  *   <li>the arguments select a growth family, and it checked none;
  *   <li>a NullAway run took longer than {@link #RUN_TIMEOUT};
+ *   <li>plain javac rejects the program of a growth family, a defect of the generator;
  *   <li>the harness threw on a seed or a family, in a relation or a mutator included.
  * </ul>
  *
@@ -1278,6 +1279,14 @@ public final class OracleRunner {
         && stopped.outcome().status() == Status.INVALID;
   }
 
+  /** Returns the names of the families with a program that javac rejected, quoted as code. */
+  private ImmutableList<String> rejectedFamilies() {
+    return growth.entrySet().stream()
+        .filter(e -> e.getValue().values().stream().anyMatch(OracleRunner::rejected))
+        .map(e -> code(e.getKey().name()))
+        .collect(ImmutableList.toImmutableList());
+  }
+
   /** Returns every growth finding, sorted by the name of its configuration, then of its family. */
   private ImmutableList<GrowthOracle.Finding> growthFindings() {
     return growth.values().stream()
@@ -1555,6 +1564,10 @@ public final class OracleRunner {
               + String.join(
                   ", ", harnessFailures.keySet().stream().map(OracleRunner::code).toList()));
     }
+    if (!rejectedFamilies().isEmpty()) {
+      reasons.add(
+          "plain javac rejects a generated program of " + String.join(", ", rejectedFamilies()));
+    }
     if (rewriteFailures() > 0) {
       reasons.add("a relation or a mutator threw");
     }
@@ -1565,6 +1578,7 @@ public final class OracleRunner {
     if (families != null
         && !families.families().isEmpty()
         && unmeasured(families).size() == families.families().size()
+        && rejectedFamilies().isEmpty()
         && newGrowth().findAny().isEmpty()) {
       reasons.add(noFamilyChecked(families));
     }

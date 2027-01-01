@@ -616,6 +616,10 @@ public class OracleRunnerGrowthTest {
                 family.equals(FAMILY) && depth == 3
                     ? new Source("com/uber/gen/Test.java", "class Test { NoSuch f; }")
                     : family.source(depth));
+    assertThat(summary)
+        .contains(
+            "**The run fails:** plain javac rejects a generated program of `back-edge none"
+                + " assignment`.\n");
     assertThat(summary).contains("1 of 2 growth families checked");
     assertThat(summary)
         .contains("### New growth findings\n\nNone; 1 of 2 growth families were checked.\n");
@@ -624,6 +628,19 @@ public class OracleRunnerGrowthTest {
             "- `back-edge none assignment`: javac rejects its program of depth 3: `.*cannot find"
                 + " symbol.*`\n");
     assertThat(read("report.md")).contains("- bound-graphs: INVALID: 1\n- bound-graphs: OK: 25\n");
+  }
+
+  @Test
+  public void familiesJavacRejectsFailTheRunByName() throws Exception {
+    OracleRunner runner = newRunner(SilentChecker.class, compilation -> compilation.get());
+    String summary =
+        checkTwoFamilies(
+            runner,
+            (family, depth) -> new Source("com/uber/gen/Test.java", "class Test { NoSuch f; }"));
+    assertThat(summary)
+        .contains(
+            "**The run fails:** plain javac rejects a generated program of `back-edge none"
+                + " assignment`, `back-edge none argument`.\n");
   }
 
   @Test

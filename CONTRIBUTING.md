@@ -84,6 +84,7 @@ The run fails, and the report gives the reason, when
 * it selects seeds and checks none;
 * it selects growth families and checks none;
 * one NullAway run takes longer than five minutes;
+* plain javac rejects the generated program of a growth family;
 * the harness throws on a seed or a growth family.
 
 A new divergence does not fail it, but needs the same triage. To run one seed again, name it and, if you like, the configuration and the relation from the report:
