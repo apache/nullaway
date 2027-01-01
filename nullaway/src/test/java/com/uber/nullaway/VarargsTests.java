@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
@@ -623,6 +640,36 @@ public class VarargsTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'x'
                 Unannotated.takesVarargsTypeUseOnElements(x);
                 Unannotated.takesVarargsTypeUseOnElements(y);
+              }
+              public void testTypeUseOnBoth() {
+                Object x = null;
+                Object[] y = null;
+                // BUG: Diagnostic contains: passing @Nullable parameter 'x'
+                Unannotated.takesVarargsTypeUseOnBoth(x);
+                // BUG: Diagnostic contains: passing @Nullable parameter 'y'
+                Unannotated.takesVarargsTypeUseOnBoth(y);
+              }
+              public void testBothOnArray() {
+                Object x = null;
+                Object[] y = null;
+                Unannotated.takesVarargsBothOnArray(x);
+                // BUG: Diagnostic contains: passing @Nullable parameter 'y'
+                Unannotated.takesVarargsBothOnArray(y);
+              }
+              public void testBothOnElements() {
+                Object x = null;
+                Object[] y = null;
+                // BUG: Diagnostic contains: passing @Nullable parameter 'x'
+                Unannotated.takesVarargsBothOnElements(x);
+                Unannotated.takesVarargsBothOnElements(y);
+              }
+              public void testBothOnBoth() {
+                Object x = null;
+                Object[] y = null;
+                // BUG: Diagnostic contains: passing @Nullable parameter 'x'
+                Unannotated.takesVarargsBothOnBoth(x);
+                // BUG: Diagnostic contains: passing @Nullable parameter 'y'
+                Unannotated.takesVarargsBothOnBoth(y);
               }
             }
             """)

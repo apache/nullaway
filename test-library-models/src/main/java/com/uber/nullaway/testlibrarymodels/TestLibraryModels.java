@@ -1,11 +1,12 @@
 /*
- * Copyright (C) 2017. Uber Technologies
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *    http://www.apache.org/licenses/LICENSE-2.0
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -111,9 +112,19 @@ public class TestLibraryModels implements LibraryModels {
   /** Creates the immutable non-null parameter models used by this test provider. */
   private static ImmutableSetMultimap<MethodRef, Integer> createNonNullParameters() {
     return new ImmutableSetMultimap.Builder<MethodRef, Integer>()
-        // PolyNull must suppress conflicting fixed models before parameter-conflict validation.
-        .put(polyNullOverrideMethod("NullableOverride", "top"), 0)
         .put(polyNullOverrideMethod("NonNullOverride", "top"), 0)
+        // A PolyNull location overrides a single fixed model on the varargs array, and on a
+        // parameter before the varargs.
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods",
+                "varargsArray(java.util.function.Supplier<? extends java.lang.Object>,java.lang.Object...)"),
+            1)
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods",
+                "linkedBeforeVarargs(java.lang.Object,java.util.function.Supplier<? extends java.lang.Object>,java.lang.Object...)"),
+            0)
         .put(polyNullOverrideMethod("NonNullOverride", "generic"), 1)
         .put(polyNullOverrideMethod("NullableOverride", "top"), 2)
         .put(polyNullOverrideMethod("NonNullOverride", "top"), 2)
@@ -154,11 +165,33 @@ public class TestLibraryModels implements LibraryModels {
 
   @Override
   public ImmutableSetMultimap<MethodRef, Integer> nullImpliesNullParameters() {
-    return ImmutableSetMultimap.of(
-        polyNullOverrideMethod("NullableOverride", "top"), 1,
-        polyNullOverrideMethod("NonNullOverride", "top"), 1,
-        polyNullOverrideMethod("NullableOverride", "conditional"), 1,
-        polyNullOverrideMethod("NonNullOverride", "conditional"), 1);
+    return ImmutableSetMultimap.<MethodRef, Integer>builder()
+        // The core getOrDefault rule must override this hint when map values can be nullable.
+        .put(methodRef("java.util.Map", "getOrDefault(java.lang.Object,V)"), 1)
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.ConditionalReturns",
+                "both(java.lang.Object,java.lang.Object)"),
+            0)
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.ConditionalReturns",
+                "both(java.lang.Object,java.lang.Object)"),
+            1)
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.ConditionalReturns",
+                "ConditionalReturns(java.lang.Object)"),
+            0)
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.ConditionalReturns", "varargs(java.lang.Object...)"),
+            0)
+        .put(polyNullOverrideMethod("NullableOverride", "top"), 1)
+        .put(polyNullOverrideMethod("NonNullOverride", "top"), 1)
+        .put(polyNullOverrideMethod("NullableOverride", "conditional"), 1)
+        .put(polyNullOverrideMethod("NonNullOverride", "conditional"), 1)
+        .build();
   }
 
   @Override
@@ -182,15 +215,21 @@ public class TestLibraryModels implements LibraryModels {
   /** Creates the immutable nullable-return models used by this test provider. */
   private static ImmutableSet<MethodRef> createNullableReturns() {
     return ImmutableSet.<MethodRef>builder()
-        .addAll(
-            ImmutableSet.of(
-                methodRef("com.uber.AnnotatedWithModels", "returnsNullFromModel()"),
-                methodRef(
-                    "com.uber.lib.unannotated.UnannotatedWithModels", "returnsNullUnannotated()"),
-                methodRef(
-                    "com.uber.lib.unannotated.UnannotatedWithModels", "returnsNullUnannotated2()"),
-                methodRef("com.uber.lib.unannotated.Box", "orElse(T)"),
-                methodRef("com.uber.lib.unannotated.CustomInterface", "getContent()")))
+        .add(
+            methodRef("com.uber.AnnotatedWithModels", "returnsNullFromModel()"),
+            methodRef("com.uber.lib.unannotated.UnannotatedWithModels", "returnsNullUnannotated()"),
+            methodRef(
+                "com.uber.lib.unannotated.UnannotatedWithModels", "returnsNullUnannotated2()"),
+            methodRef("com.uber.lib.unannotated.Box", "orElse(T)"),
+            methodRef(
+                "com.uber.lib.unannotated.ConditionalReturns",
+                "both(java.lang.Object,java.lang.Object)"),
+            methodRef(
+                "com.uber.lib.unannotated.ConditionalReturns",
+                "ConditionalReturns(java.lang.Object)"),
+            methodRef(
+                "com.uber.lib.unannotated.ConditionalReturns", "varargs(java.lang.Object...)"),
+            methodRef("com.uber.lib.unannotated.CustomInterface", "getContent()"))
         .add(polyNullOverrideMethod("NullableOverride", "top"))
         .add(polyNullOverrideMethod("NullableOverride", "generic"))
         .add(polyNullOverrideMethod("NullableOverride", "nested"))
@@ -201,6 +240,7 @@ public class TestLibraryModels implements LibraryModels {
   @Override
   public ImmutableSet<MethodRef> nonNullReturns() {
     return ImmutableSet.of(
+        methodRef("com.uber.lib.unannotated.NonNullReturnFunction", "apply(F)"),
         polyNullOverrideMethod("NonNullOverride", "top"),
         polyNullOverrideMethod("NonNullOverride", "generic"),
         polyNullOverrideMethod("NonNullOverride", "nested"),
@@ -227,9 +267,9 @@ public class TestLibraryModels implements LibraryModels {
 
   @Override
   public ImmutableList<StreamTypeRecord> customStreamNullabilitySpecs() {
-    // Identical to the default model for java.util.stream.Stream, but with the original type
-    // renamed
     return StreamModelBuilder.start()
+        // Identical to the default model for java.util.stream.Stream, but with the original type
+        // renamed
         .addStreamTypeFromName("com.uber.nullaway.testdata.unannotated.CustomStream")
         .withFilterMethodFromSignature("filter(java.util.function.Predicate<? super T>)")
         .withMapMethodFromSignature(
@@ -254,6 +294,11 @@ public class TestLibraryModels implements LibraryModels {
             "forEachOrdered(java.util.function.Consumer<? super T>)", "accept", ImmutableSet.of(0))
         .withMapMethodAllFromName("flatMap", "apply", ImmutableSet.of(0))
         .withPassthroughMethodFromSignature("distinct()")
+        // A filter that also starts from the facts of the filter before it
+        .addStreamTypeFromName("com.uber.nullaway.testdata.unannotated.FilterIsMapLikeStream")
+        .withFilterMethodFromSignature("filter(java.util.function.Predicate<? super T>)")
+        .withMapMethodFromSignature(
+            "filter(java.util.function.Predicate<? super T>)", "test", ImmutableSet.of(0))
         .end();
   }
 
@@ -322,6 +367,7 @@ public class TestLibraryModels implements LibraryModels {
                 "<T>withMapper(T,java.util.function.Function<java.lang.Object,java.lang.String>)"),
             0)
         .put(methodRef("com.uber.lib.unannotated.ProviderNullMarkedViaModel", "<U>of(U)"), 0)
+        .put(methodRef("com.uber.ModeledIntersectionBounds", "<T>identity(T)"), 0)
         .put(
             methodRef(
                 "com.uber.lib.unannotated.NestedAnnots", "<T>genericMethod(java.lang.Class<T>)"),
@@ -406,6 +452,51 @@ public class TestLibraryModels implements LibraryModels {
                 "com.uber.lib.unannotated.PolyNullMethods",
                 "<T>boundedGenericObject(T,java.util.function.Supplier<? extends java.lang.Object>)"),
             new PolyNullLocation(new Return(), ImmutableList.of()))
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods",
+                "varargsArray(java.util.function.Supplier<? extends java.lang.Object>,java.lang.Object...)"),
+            new PolyNullLocation(
+                new Parameter(0),
+                ImmutableList.of(
+                    new TypePathEntry(TYPE_ARGUMENT, 0), new TypePathEntry(WILDCARD_BOUND, 0))))
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods",
+                "varargsArray(java.util.function.Supplier<? extends java.lang.Object>,java.lang.Object...)"),
+            new PolyNullLocation(new Parameter(1), ImmutableList.of()))
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods",
+                "varargsArray(java.util.function.Supplier<? extends java.lang.Object>,java.lang.Object...)"),
+            new PolyNullLocation(new Return(), ImmutableList.of()))
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods",
+                "linkedBeforeVarargs(java.lang.Object,java.util.function.Supplier<? extends java.lang.Object>,java.lang.Object...)"),
+            new PolyNullLocation(new Parameter(0), ImmutableList.of()))
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods",
+                "linkedBeforeVarargs(java.lang.Object,java.util.function.Supplier<? extends java.lang.Object>,java.lang.Object...)"),
+            new PolyNullLocation(
+                new Parameter(1),
+                ImmutableList.of(
+                    new TypePathEntry(TYPE_ARGUMENT, 0), new TypePathEntry(WILDCARD_BOUND, 0))))
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods",
+                "linkedBeforeVarargs(java.lang.Object,java.util.function.Supplier<? extends java.lang.Object>,java.lang.Object...)"),
+            new PolyNullLocation(new Return(), ImmutableList.of()))
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods", "varargsContents(java.lang.Object...)"),
+            new PolyNullLocation(new Parameter(0), ImmutableList.of()))
+        .put(
+            methodRef(
+                "com.uber.lib.unannotated.PolyNullMethods", "varargsContents(java.lang.Object...)"),
+            new PolyNullLocation(
+                new Return(), ImmutableList.of(new TypePathEntry(TYPE_ARGUMENT, 0))))
         .put(
             methodRef("com.uber.lib.unannotated.PolyNullMethods", "outputOnly()"),
             new PolyNullLocation(

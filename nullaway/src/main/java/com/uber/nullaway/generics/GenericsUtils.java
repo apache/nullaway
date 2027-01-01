@@ -1,11 +1,31 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
 
 import com.google.common.base.Verify;
 import com.google.errorprone.VisitorState;
+import com.google.errorprone.suppliers.Supplier;
+import com.google.errorprone.suppliers.Suppliers;
 import com.google.errorprone.util.ASTHelpers;
 import com.sun.source.tree.MemberReferenceTree;
+import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symtab;
@@ -15,15 +35,15 @@ import com.sun.tools.javac.code.Type.ClassType;
 import com.sun.tools.javac.code.Type.WildcardType;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
-import com.sun.tools.javac.util.List;
 import com.sun.tools.javac.util.ListBuffer;
 import com.uber.nullaway.CodeAnnotationInfo;
 import com.uber.nullaway.Config;
-import com.uber.nullaway.NullabilityUtil;
 import com.uber.nullaway.Nullness;
+import com.uber.nullaway.ResolvedMethodReference;
 import com.uber.nullaway.handlers.Handler;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
@@ -33,8 +53,73 @@ import org.jspecify.annotations.Nullable;
 /** Utility methods for doing generics-related checking */
 public class GenericsUtils {
 
+  private static final Supplier<Type> MAP_TYPE_SUPPLIER = Suppliers.typeFromString("java.util.Map");
+
   /** only static methods */
   private GenericsUtils() {}
+
+  /**
+   * Returns whether {@code type} is annotated as nullable. For an intersection, every explicit
+   * component must be annotated as nullable.
+   */
+  public static boolean isAnnotatedAsNullable(Type type, Config config) {
+    if (type instanceof Type.IntersectionClassType intersection) {
+      for (Type component : intersection.getExplicitComponents()) {
+        if (!isAnnotatedAsNullable(component, config)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return Nullness.hasNullableAnnotation(type.getAnnotationMirrors().stream(), config);
+  }
+
+  /**
+   * Returns whether {@code type} is explicitly annotated as non-null. For an intersection, one
+   * explicitly non-null component suffices.
+   */
+  static boolean isAnnotatedAsNonNull(Type type, Config config) {
+    if (type instanceof Type.IntersectionClassType intersection) {
+      for (Type component : intersection.getExplicitComponents()) {
+        if (isAnnotatedAsNonNull(component, config)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return Nullness.hasNonNullAnnotation(type.getAnnotationMirrors().stream(), config);
+  }
+
+  /**
+   * Returns the explicit components whose annotation-derived nullability matches the
+   * intersection's. An unannotated component matches a non-nullable intersection without supplying
+   * an explicit non-null annotation.
+   */
+  static List<Type> nullabilityMatchingComponents(
+      Type.IntersectionClassType intersection, Config config) {
+    boolean nullable = isAnnotatedAsNullable(intersection, config);
+    return intersection.getExplicitComponents().stream()
+        .filter(component -> isAnnotatedAsNullable(component, config) == nullable)
+        .toList();
+  }
+
+  /**
+   * Gets the value type of a receiver viewed as a {@code java.util.Map}, preserving type-use
+   * nullness through inherited type arguments. Returns {@code null} for unavailable or raw types.
+   */
+  static @Nullable Type getMapValueType(
+      @Nullable Type receiverType, VisitorState state, Config config) {
+    if (receiverType == null) {
+      return null;
+    }
+    Symbol.ClassSymbol mapSymbol = (Symbol.ClassSymbol) MAP_TYPE_SUPPLIER.get(state).tsym;
+    Type mapType = TypeSubstitutionUtils.asSuper(state.getTypes(), receiverType, mapSymbol, config);
+    if (mapType == null // diff-coverage: ignore -- Receiver is a Map.
+        || mapType.getTypeArguments().size() != 2) {
+      return null;
+    }
+    return mapType.getTypeArguments().get(1);
+  }
 
   enum MethodRefTypeRelationKind {
     RETURN,
@@ -71,6 +156,22 @@ public class GenericsUtils {
   }
 
   /**
+   * Returns the upper bound {@code formalTypeVariable} declares, with the nullness {@link
+   * #wildcardUpperBound} gives an unbounded wildcard that instantiates it.
+   */
+  static Type declaredUpperBound(
+      Type.TypeVar formalTypeVariable, VisitorState state, Config config, Handler handler) {
+    return applyDeclarationUpperBoundNullabilityIfApplicable(
+        formalTypeVariable.getUpperBound(), formalTypeVariable, state, config, handler);
+  }
+
+  /** Returns the effective upper bounds of the type arguments in a parameterized class. */
+  static java.util.List<Type> effectiveUpperBoundsForTypeArguments(
+      ClassType classType, VisitorState state, Config config, Handler handler) {
+    return effectiveUpperBoundsForTypeArguments(classType, state, config, handler, null);
+  }
+
+  /**
    * Returns the effective upper bound of each type argument of {@code classType}.
    *
    * <p>For a non-wildcard argument, the effective upper bound is the argument itself. For a
@@ -83,10 +184,16 @@ public class GenericsUtils {
    * @param state visitor state
    * @param config NullAway configuration
    * @param handler NullAway extension handler
+   * @param mismatches diagnostic recorder for captures created for written wildcards, or {@code
+   *     null} if the comparison is not being recorded
    * @return effective upper bounds aligned with {@link ClassType#getTypeArguments()}
    */
   static java.util.List<Type> effectiveUpperBoundsForTypeArguments(
-      ClassType classType, VisitorState state, Config config, Handler handler) {
+      ClassType classType,
+      VisitorState state,
+      Config config,
+      Handler handler,
+      @Nullable NullabilityMismatches mismatches) {
     List<Type> typeArguments = classType.getTypeArguments();
     List<Type> correspondingTypeVariables = classType.tsym.type.getTypeArguments();
     Verify.verify(
@@ -120,8 +227,14 @@ public class GenericsUtils {
     for (int i = 0; i < typeArguments.size(); i++) {
       Type typeArgument = typeArguments.get(i);
       if (typeArgument instanceof CapturedType || typeArgument instanceof WildcardType) {
-        captureToFormalTypeVar.put(
-            capturedTypeArguments.get(i), (Type.TypeVar) correspondingTypeVariables.get(i));
+        Type captured = capturedTypeArguments.get(i);
+        Type.TypeVar formal = (Type.TypeVar) correspondingTypeVariables.get(i);
+        captureToFormalTypeVar.put(captured, formal);
+        if (mismatches != null
+            && typeArgument instanceof WildcardType
+            && captured instanceof CapturedType capture) {
+          mismatches.recordCapture(capture, formal);
+        }
       }
     }
 
@@ -198,7 +311,7 @@ public class GenericsUtils {
         // formal stored in WildcardType.bound is mutable.
         upperBound =
             TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
-                capturedType.wildcard.getExtendsBound(), upperBound, config);
+                capturedType.wildcard.getExtendsBound(), upperBound, state.getTypes(), config);
       } else {
         // An explicit annotation on the capture is a use-site projection and takes precedence over
         // both the capture's structural bound and declaration-level fallback information.
@@ -206,7 +319,7 @@ public class GenericsUtils {
         if (captureHasDirectNullnessAnnotation) {
           upperBound =
               TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
-                  capturedType, upperBound, config);
+                  capturedType, upperBound, state.getTypes(), config);
         }
         if (formalTypeVariable == null && capturedType.wildcard != null) {
           // Without a containing-type formal, the backing formal is the only available source of
@@ -295,11 +408,11 @@ public class GenericsUtils {
     // An explicit @NonNull declaration bound narrows the computed bound. A nullable declaration
     // bound only permits nullable instantiations, so it is fallback information and must not widen
     // an already-qualified computed bound.
-    if (Nullness.hasNonNullAnnotation(declarationUpperBound.getAnnotationMirrors().stream(), config)
+    if (isAnnotatedAsNonNull(declarationUpperBound, config)
         || !upperBoundHasExplicitNullnessAnnotation) {
       upperBound =
           TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
-              declarationUpperBound, upperBound, config);
+              declarationUpperBound, upperBound, state.getTypes(), config);
       upperBoundHasExplicitNullnessAnnotation = hasNullnessAnnotation(upperBound, config);
     }
     if (upperBoundIsNullable(formalTypeVar.asElement(), config, handler, state)
@@ -310,9 +423,25 @@ public class GenericsUtils {
     return upperBound;
   }
 
-  private static boolean hasNullnessAnnotation(Type type, Config config) {
-    return Nullness.hasNonNullAnnotation(type.getAnnotationMirrors().stream(), config)
-        || Nullness.hasNullableAnnotation(type.getAnnotationMirrors().stream(), config);
+  /**
+   * Whether {@code type} is {@code @Nullable} at its top level by an annotation NullAway added
+   * rather than one written in the source, as {@link
+   * #applyDeclarationUpperBoundNullabilityIfApplicable} adds to the upper bound of a type variable
+   * of unannotated code that carries no nullness annotation of its own.
+   */
+  static boolean hasSyntheticNullable(Type type, VisitorState state) {
+    Symbol.TypeSymbol synthetic = GenericsChecks.getSyntheticNullableAnnotType(state).tsym;
+    for (Attribute.TypeCompound annotation : type.getAnnotationMirrors()) {
+      if (annotation.type.tsym.equals(synthetic)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Returns whether this use supplies its own nullness during substitution. */
+  static boolean hasNullnessAnnotation(Type type, Config config) {
+    return isAnnotatedAsNonNull(type, config) || isAnnotatedAsNullable(type, config);
   }
 
   /**
@@ -325,6 +454,28 @@ public class GenericsUtils {
    * upper bound.
    */
   static boolean upperBoundIsNullable(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    if (declaredUpperBoundIsNullable(typeVarElement, config, handler, state)) {
+      return true;
+    }
+    Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
+    if (isAnnotatedAsNonNull(upperBound, config)) {
+      return false;
+    }
+    if (upperBound.getKind() == TypeKind.TYPEVAR) {
+      return upperBoundIsNullable(upperBound.asElement(), config, handler, state);
+    }
+    return false;
+  }
+
+  /**
+   * Returns true if the upper bound of the given type variable is nullable by its own declaration:
+   * the enclosing method or class comes from unannotated code, a library model overrides the bound
+   * nullability for the type variable, or the declared upper bound has an explicit
+   * {@code @Nullable} annotation. Unlike {@link #upperBoundIsNullable}, this does not follow a
+   * bound that is itself a type variable to that type variable's own bound.
+   */
+  static boolean declaredUpperBoundIsNullable(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
     if (fromUnannotatedMethodOrClass(typeVarElement, config, handler, state)) {
       return true;
@@ -355,19 +506,14 @@ public class GenericsUtils {
       }
     }
     Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
-    if (Nullness.hasNullableAnnotation(upperBound.getAnnotationMirrors().stream(), config)) {
-      return true;
-    }
-    if (Nullness.hasNonNullAnnotation(upperBound.getAnnotationMirrors().stream(), config)) {
-      return false;
-    }
-    if (upperBound.getKind() == TypeKind.TYPEVAR) {
-      return upperBoundIsNullable(upperBound.asElement(), config, handler, state);
-    }
-    return false;
+    return isAnnotatedAsNullable(upperBound, config);
   }
 
-  private static boolean fromUnannotatedMethodOrClass(
+  /**
+   * Returns true if {@code typeVarElement} is declared by a method or class that NullAway treats as
+   * unannotated code.
+   */
+  static boolean fromUnannotatedMethodOrClass(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
     Element enclosingElement = typeVarElement.getEnclosingElement();
     if (!(enclosingElement instanceof Symbol.MethodSymbol)
@@ -453,9 +599,7 @@ public class GenericsUtils {
   }
 
   /**
-   * Handler for method reference type relations, used by {{@link
-   * #processMethodRefTypeRelations(GenericsChecks, Type, MemberReferenceTree, VisitorState,
-   * MethodRefTypeRelationHandler)}}
+   * Handler for method reference type relations, used by {@link #processMethodRefTypeRelations}.
    */
   @FunctionalInterface
   interface MethodRefTypeRelationHandler {
@@ -471,6 +615,8 @@ public class GenericsUtils {
    * @param targetType type to which method reference is being assigned
    * @param memberReferenceTree the method reference tree
    * @param state visitor state whose current path ends at {@code memberReferenceTree}
+   * @param calledFromDataflow whether to treat qualifier type inference as part of dataflow
+   *     analysis
    * @param relationHandler handler to invoke for each type relation
    */
   @SuppressWarnings("ReferenceEquality") // deliberate reference equality check
@@ -479,72 +625,74 @@ public class GenericsUtils {
       Type targetType,
       MemberReferenceTree memberReferenceTree,
       VisitorState state,
+      boolean calledFromDataflow,
       MethodRefTypeRelationHandler relationHandler) {
     Verify.verify(
         state.getPath().getLeaf() == memberReferenceTree,
         "Expected current path to end at member reference %s, but found %s",
         memberReferenceTree,
         state.getPath().getLeaf());
-    if (targetType.isRaw()) {
-      return;
-    }
     Types types = state.getTypes();
 
     // First, resolve the referenced method and its qualifier type.
     Symbol.MethodSymbol referencedMethod = ASTHelpers.getSymbol(memberReferenceTree);
-    if (referencedMethod == null || referencedMethod.isConstructor()) {
-      // TODO handle constructor references like Foo::new;
-      //  https://github.com/uber/NullAway/issues/1468
+    if (referencedMethod == null) { // diff-coverage: ignore -- Unattributed javac tree.
       return;
     }
-    GenericsChecks.ResolvedMethodReference resolvedMethodReference =
+    ResolvedMethodReference resolvedMethodReference =
         genericsChecks.resolveMemberReference(
-            memberReferenceTree, referencedMethod, targetType, state);
+            memberReferenceTree, referencedMethod, targetType, state, calledFromDataflow);
     if (resolvedMethodReference == null) {
       return;
     }
     Type qualifierType = resolvedMethodReference.qualifierType();
     Type.MethodType referencedMethodType = resolvedMethodReference.methodType();
 
-    // Get the type of the corresponding functional interface method as a member of targetType.
-    Symbol.MethodSymbol fiMethod =
-        NullabilityUtil.getFunctionalInterfaceMethod(memberReferenceTree, types);
-    Type.MethodType fiMethodTypeAsMember =
-        TypeSubstitutionUtils.memberType(types, targetType, fiMethod, genericsChecks.getConfig())
-            .asMethodType();
-    com.sun.tools.javac.util.List<Type> fiParamTypes = fiMethodTypeAsMember.getParameterTypes();
-    boolean unbound = ((JCTree.JCMemberReference) memberReferenceTree).kind.isUnbound();
+    Type.MethodType functionalInterfaceMethodTypeAsMember =
+        resolvedMethodReference.functionalInterfaceMethodType();
+    List<Type> functionalInterfaceParamTypes =
+        functionalInterfaceMethodTypeAsMember.getParameterTypes();
+    boolean unbound = resolvedMethodReference.isUnbound();
 
     // method reference return type <: functional interface return type
-    Type fiReturnType = fiMethodTypeAsMember.getReturnType();
+    Type functionalInterfaceReturnType = functionalInterfaceMethodTypeAsMember.getReturnType();
     Type referencedReturnType = referencedMethodType.getReturnType();
-    if (fiReturnType.getKind() != TypeKind.VOID
+    Handler.NullnessHint returnNullnessHint = resolvedMethodReference.returnNullnessHint();
+    if (!returnNullnessHint.equals(Handler.NullnessHint.UNKNOWN)) {
+      referencedReturnType =
+          genericsChecks.updateTypeWithNullness(
+              state, referencedReturnType, returnNullnessHint.toNullness());
+    }
+    if (functionalInterfaceReturnType.getKind() != TypeKind.VOID
         && referencedReturnType.getKind() != TypeKind.VOID) {
-      relationHandler.handle(referencedReturnType, fiReturnType, MethodRefTypeRelationKind.RETURN);
+      relationHandler.handle(
+          referencedReturnType, functionalInterfaceReturnType, MethodRefTypeRelationKind.RETURN);
     }
 
     //  i^{th} functional interface parameter type <: i^{th} method reference parameter type,
     //  aligned appropriately in the case of unbound method references
-    com.sun.tools.javac.util.List<Type> referencedParamTypes =
-        referencedMethodType.getParameterTypes();
-    int fiStartIndex = 0;
+    List<Type> referencedParamTypes = referencedMethodType.getParameterTypes();
+    int functionalInterfaceStartIndex = 0;
     if (unbound) {
       if (qualifierType != null) {
         relationHandler.handle(
-            fiParamTypes.get(0), qualifierType, MethodRefTypeRelationKind.PARAMETER);
+            functionalInterfaceParamTypes.get(0),
+            qualifierType,
+            MethodRefTypeRelationKind.PARAMETER);
       }
-      fiStartIndex = 1;
+      functionalInterfaceStartIndex = 1;
     }
 
     // first, handle the non-varargs case
-    int fiParamCount = fiParamTypes.size() - fiStartIndex;
+    int functionalInterfaceParamCount =
+        functionalInterfaceParamTypes.size() - functionalInterfaceStartIndex;
     int nonVarargsParamCount =
         referencedMethod.isVarArgs()
-            ? Math.min(fiParamCount, referencedParamTypes.size() - 1)
+            ? Math.min(functionalInterfaceParamCount, referencedParamTypes.size() - 1)
             : referencedParamTypes.size();
     for (int i = 0; i < nonVarargsParamCount; i++) {
       relationHandler.handle(
-          fiParamTypes.get(fiStartIndex + i),
+          functionalInterfaceParamTypes.get(functionalInterfaceStartIndex + i),
           referencedParamTypes.get(i),
           MethodRefTypeRelationKind.PARAMETER);
     }
@@ -555,7 +703,7 @@ public class GenericsUtils {
     // For varargs references, the functional interface can map to fixed-arity form (single array
     // argument at the varargs position) or variable-arity form (zero or more element arguments).
     int varargsParamPosition = referencedParamTypes.size() - 1;
-    if (fiParamCount == varargsParamPosition) {
+    if (functionalInterfaceParamCount == varargsParamPosition) {
       // No varargs arguments; this is the variable-arity case, passing zero arguments
       return;
     }
@@ -566,20 +714,20 @@ public class GenericsUtils {
         memberReferenceTree,
         varargsArrayType);
     JCTree.JCMemberReference javacMemberRef = (JCTree.JCMemberReference) memberReferenceTree;
-    int firstVarargsFiParamIndex = fiStartIndex + varargsParamPosition;
+    int firstVarargsFiParamIndex = functionalInterfaceStartIndex + varargsParamPosition;
     if (javacMemberRef.varargsElement == null) {
       // javac resolved this member reference using non-varargs (fixed-arity) adaptation.
       relationHandler.handle(
-          fiParamTypes.get(firstVarargsFiParamIndex),
+          functionalInterfaceParamTypes.get(firstVarargsFiParamIndex),
           varargsArrayType,
           MethodRefTypeRelationKind.PARAMETER);
     } else {
       // javac resolved this member reference using varargs (variable-arity) adaptation.
       // Use the element type from the referenced varargs array type
       Type varargsElementType = types.elemtype(varargsArrayType);
-      for (int i = varargsParamPosition; i < fiParamCount; i++) {
+      for (int i = varargsParamPosition; i < functionalInterfaceParamCount; i++) {
         relationHandler.handle(
-            fiParamTypes.get(fiStartIndex + i),
+            functionalInterfaceParamTypes.get(functionalInterfaceStartIndex + i),
             varargsElementType,
             MethodRefTypeRelationKind.PARAMETER);
       }
