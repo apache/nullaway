@@ -191,7 +191,8 @@ final class ErrorProneCLIFlagsConfig implements Config {
           "org.junit.jupiter.api.io.TempDir",
           "org.assertj.core.api.junit.jupiter.InjectSoftAssertions");
 
-  private static final String DEFAULT_URL = "http://t.uber.com/nullaway";
+  private static final String DEFAULT_URL =
+      "https://github.com/apache/nullaway/wiki/Error-Messages";
 
   /**
    * Packages that we assume have appropriate nullability annotations.

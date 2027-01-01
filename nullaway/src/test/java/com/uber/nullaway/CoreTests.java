@@ -2131,7 +2131,7 @@ public class CoreTests extends NullAwayTestsBase {
             package com.uber;
             class Test {
               static void foo() {
-                // BUG: Diagnostic contains: t.uber.com/nullaway
+                // BUG: Diagnostic contains: https://github.com/apache/nullaway/wiki/Error-Messages
                 Object x = null; x.toString();
               }
             }

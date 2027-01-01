@@ -538,7 +538,8 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
       implements Predicate<String> {
 
     private static final String PREFIX = "[NullAway] ";
-    private static final String LINK_LINE = "    (see http://t.uber.com/nullaway )";
+    private static final String LINK_LINE =
+        "    (see https://github.com/apache/nullaway/wiki/Error-Messages )";
 
     @Override
     public boolean test(String diagnostic) {
