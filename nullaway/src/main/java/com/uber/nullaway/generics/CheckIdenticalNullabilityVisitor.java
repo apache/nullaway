@@ -34,6 +34,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import javax.lang.model.type.NullType;
 import javax.lang.model.type.TypeKind;
@@ -63,15 +64,15 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * @param uninferredTypeVariables type variables of the constructor or method whose call or method
    *     reference is being checked, where NullAway does not instantiate them; a bare one is
    *     compared by its annotation rather than by its bounds
-   * @param actualFromCallInference whether the actual type is the type of a generic method call or
-   *     a diamond constructor call that needs inference, directly or through a {@code var} local it
-   *     initializes; that type is built from javac's types, whose captured wildcards carry no
-   *     type-use annotation on their bounds, written or not
+   * @param typesAreWritten whether both types are written, as {@link WrittenTypes} defines it.
+   *     Otherwise a missing annotation has unspecified nullness, and the comparison rejects only an
+   *     annotation that it sees. It is asked only about a type variable without an annotation that
+   *     the declared bounds reject.
    */
   record ComparisonContext(
-      ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariables, boolean actualFromCallInference) {
-    /** A context with no uninferred type variables and an actual type taken from the code. */
-    static final ComparisonContext NONE = new ComparisonContext(ImmutableSet.of(), false);
+      ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariables, BooleanSupplier typesAreWritten) {
+    /** A context with no uninferred type variables and two written types. */
+    static final ComparisonContext WRITTEN = new ComparisonContext(ImmutableSet.of(), () -> true);
   }
 
   /** Where to record each rejected comparison, or {@code null} to return at the first one. */
@@ -617,9 +618,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
                 rhsUpperBound);
     try {
       return typeArgumentSubtype(
-          lhsUpperBound,
-          rhsUpperBound,
-          actualOperator(formalTypeVariable, rhsTypeArgument, rhsUpperBound));
+          lhsUpperBound, rhsUpperBound, actualOperator(formalTypeVariable, rhsUpperBound));
     } finally {
       restore(saved);
     }
@@ -637,10 +636,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     /** The usage carries no nullness annotation and takes the nullness of its base type. */
     NO_CHANGE,
     /**
-     * The check does not decide the usage's nullness: inference removed its annotations, or another
-     * check owns the question. {@link #actualOperator} assigns it to an actual type argument, and
-     * {@link #isNullExclusive} reads it as excluding null, which is the specification's "some
-     * world" rule.
+     * The comparison does not decide the usage's nullness, since another check owns the question.
+     * {@link #actualOperator} assigns it to an actual type argument, and {@link #isNullExclusive}
+     * reads it as excluding null: the specification's "some world" rule accepts a subtype where any
+     * choice for an unspecified operator does, and {@link #MINUS_NULL} is always one that does.
      */
     UNSPECIFIED
   }
@@ -659,28 +658,13 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * Returns the operator of an actual type argument's effective upper bound against a formal {@code
    * ?} or {@code ? extends}: the operator written on that bound, which for a capture is the one
    * written on the wildcard it captures. The operator is {@link NullnessOperator#UNSPECIFIED} where
-   * the bound carries none and either of these holds:
-   *
-   * <ul>
-   *   <li>The actual is a capture in the type of a generic call that needs inference, as {@link
-   *       ComparisonContext#actualFromCallInference} says, so its bound may have lost a written
-   *       {@code @NonNull}. A bound written bare is accepted too: a false negative until NullAway
-   *       infers the full types of a call (#1585, #2195).
-   *   <li>The bound is a type variable and the bound of {@code formalTypeVariable} is not nullable,
-   *       as {@link GenericsUtils#upperBoundIsNullable} decides. Whether such an actual fits is
-   *       whether it is a well-formed instantiation of {@code formalTypeVariable}, a check of its
-   *       own (#1946), and the answer is the same for {@code ?} and for any {@code ? extends} on
-   *       that type variable.
-   * </ul>
+   * that bound is a type variable without an annotation and the bound of {@code formalTypeVariable}
+   * is not nullable, as {@link GenericsUtils#upperBoundIsNullable} decides. Whether such an actual
+   * fits is whether it is a well-formed instantiation of {@code formalTypeVariable}, a check of its
+   * own (#1946).
    */
-  private NullnessOperator actualOperator(
-      Type.TypeVar formalTypeVariable, Type rhsTypeArgument, Type rhsUpperBound) {
+  private NullnessOperator actualOperator(Type.TypeVar formalTypeVariable, Type rhsUpperBound) {
     NullnessOperator operator = operatorOf(rhsUpperBound);
-    if (operator == NullnessOperator.NO_CHANGE
-        && rhsTypeArgument instanceof Type.CapturedType
-        && context.actualFromCallInference()) {
-      return NullnessOperator.UNSPECIFIED;
-    }
     if (operator == NullnessOperator.NO_CHANGE
         && rhsUpperBound instanceof Type.TypeVar
         && !GenericsUtils.upperBoundIsNullable(
@@ -767,7 +751,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    *
    * <p>Where either side is a bare type variable that NullAway does not infer at the call or method
    * reference being checked (see {@link ComparisonContext#uninferredTypeVariables}), its bounds are
-   * not read, and only a {@code subtype} annotated {@code @Nullable} fails.
+   * not read, and only a {@code subtype} annotated {@code @Nullable} fails. The same holds for
+   * every type where {@link ComparisonContext#typesAreWritten} is false.
    */
   private boolean isNullnessSubtype(
       Type subtype,
@@ -782,9 +767,13 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         || isNullExclusive(subtype, subtypeOperator)) {
       return true;
     }
-    return supertype instanceof Type.TypeVar target
+    if (supertype instanceof Type.TypeVar target
         && supertypeOperator != NullnessOperator.MINUS_NULL
-        && hasSubtypeEstablishingPath(subtype, subtypeOperator, target);
+        && hasSubtypeEstablishingPath(subtype, subtypeOperator, target)) {
+      return true;
+    }
+    return subtypeOperator != NullnessOperator.UNION_NULL
+        && !context.typesAreWritten().getAsBoolean();
   }
 
   /**

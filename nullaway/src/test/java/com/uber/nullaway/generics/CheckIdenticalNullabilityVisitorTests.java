@@ -610,7 +610,7 @@ public class CheckIdenticalNullabilityVisitorTests {
           nullAway.getGenericsChecks(),
           nullAway.getConfig(),
           nullAway.getHandler(),
-          ComparisonContext.NONE);
+          ComparisonContext.WRITTEN);
       this.budget = budget;
     }
 

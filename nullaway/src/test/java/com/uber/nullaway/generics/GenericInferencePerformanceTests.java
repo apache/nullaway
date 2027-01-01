@@ -30,9 +30,11 @@ import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
 import com.google.errorprone.util.ASTHelpers;
 import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.ReturnTree;
+import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.tools.javac.code.Symbol;
@@ -42,6 +44,7 @@ import com.uber.nullaway.LibraryModels.PolyNullLocation;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.Nullness;
 import com.uber.nullaway.handlers.Handler;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.lang.model.element.Element;
@@ -120,6 +123,29 @@ public class GenericInferencePerformanceTests {
             class Test<
                 A extends @Nullable Object, B extends A, C extends B, D extends C, E extends D> {
               void nullableBounds(A a, B b, C c, D d, E e) {}
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void repeatedQueriesExamineTheOriginOfEachTypeInAChainOnce() {
+    CompilationTestHelper.newInstance(WrittenTypeWorkChecker.class, getClass())
+        .setArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked
+            class Test {
+              Test self() { return this; }
+              void chains(Test t) {
+                var a = t.self().self().self();
+                var b = a.self().self();
+                var c = b.self();
+              }
             }
             """)
         .doTest();
@@ -300,6 +326,47 @@ public class GenericInferencePerformanceTests {
       assertWithMessage("links visited with %s", queriedWith)
           .that(visitedLinks.get())
           .isEqualTo(typeVariables.size() + (typeVariables.size() - 1));
+    }
+  }
+
+  /**
+   * Counts the expressions that {@link WrittenTypes} examines for queries about every expression of
+   * a method.
+   */
+  @BugPattern(summary = "Checks reuse of the origin of types", severity = SUGGESTION)
+  public static final class WrittenTypeWorkChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      if (!tree.getName().contentEquals("chains")) {
+        return NO_MATCH;
+      }
+      NullAway analysis = new NullAway(state.errorProneOptions().getFlags());
+      List<ExpressionTree> examined = new ArrayList<>();
+      WrittenTypes writtenTypes =
+          new WrittenTypes(analysis.getConfig(), analysis.getHandler()) {
+            @Override
+            boolean computeIsWritten(ExpressionTree expression, VisitorState state) {
+              examined.add(expression);
+              return super.computeIsWritten(expression, state);
+            }
+          };
+      List<ExpressionTree> initializers =
+          tree.getBody().getStatements().stream()
+              .map(statement -> ((VariableTree) statement).getInitializer())
+              .toList();
+      for (int query = 1; query <= 3; query++) {
+        for (ExpressionTree initializer : initializers) {
+          assertWithMessage("type of %s is written, query %s", initializer, query)
+              .that(writtenTypes.isWritten(initializer, state))
+              .isTrue();
+        }
+      }
+      // six calls of self(), and the identifiers t, a, and b
+      assertWithMessage("examined expressions").that(examined).hasSize(9);
+      assertWithMessage("examined expressions").that(examined).containsNoDuplicates();
+      return NO_MATCH;
     }
   }
 

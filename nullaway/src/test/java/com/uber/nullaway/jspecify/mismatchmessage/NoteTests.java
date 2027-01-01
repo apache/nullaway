@@ -2742,4 +2742,49 @@ public class NoteTests extends MismatchMessageTestBase {
         }
         """);
   }
+
+  @Test
+  public void theMessageLeavesOutAnUninferredTypeVariableThatTheCheckAccepts() {
+    assertMessage(
+        """
+        incompatible nullability in type argument for B of Pair: source has @Nullable String where target requires String
+            source: Pair<T, @Nullable String>
+                            ^^^^^^^^^^^^^^^^
+            target: Pair<? extends U, String>
+                                      ^^^^^^
+        """,
+        """
+        static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        static class Consumer {
+          <U extends @Nullable Object> Consumer(Pair<? extends U, String> p) {}
+        }
+        static <T extends @Nullable Object> void test(Pair<T, @Nullable String> p) {
+          // BUG: Diagnostic matches: MESSAGE
+          new Consumer(p);
+        }
+        """);
+  }
+
+  @Test
+  public void theMessageLeavesOutATypeVariableThatTheCheckAcceptsFromInference() {
+    assertMessage(
+        """
+        incompatible nullability in type argument for B of Pair: source has @Nullable String where target requires String
+            source: Pair<T, @Nullable String>
+                            ^^^^^^^^^^^^^^^^
+            target: Pair<? extends Object, String>
+                                           ^^^^^^
+        """,
+        """
+        static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        static <Q extends @Nullable Object> Q id(Q q) {
+          return q;
+        }
+        static <T extends @Nullable Object> Pair<? extends Object, String> test(
+            Pair<T, @Nullable String> p) {
+          // BUG: Diagnostic matches: MESSAGE
+          return id(p);
+        }
+        """);
+  }
 }
