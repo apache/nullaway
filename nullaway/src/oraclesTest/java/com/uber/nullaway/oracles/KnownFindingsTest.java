@@ -136,6 +136,35 @@ public class KnownFindingsTest {
     assertThrows(IllegalArgumentException.class, () -> of("growth\tback-edge\tnone\t#2093"));
   }
 
+  /** Returns the message with which a growth entry of {@code words} is rejected on line 2. */
+  private static String growthRejection(String words) {
+    String line = "growth\t" + words.replace(' ', '\t') + "\t#3";
+    return assertThrows(IllegalArgumentException.class, () -> of("# comment", line)).getMessage();
+  }
+
+  @Test
+  public void aGrowthEntryWithAMisspelledShapeIsRejectedWithTheShapesThatExist() {
+    assertThat(growthRejection("back-egde none assignment"))
+        .isEqualTo(
+            "line 2: shape must be back-edge, cyclic-leaf, subtype, or *, found 'back-egde'");
+  }
+
+  @Test
+  public void aGrowthEntryWithItsWordsInTheWrongOrderIsRejected() {
+    assertThat(growthRejection("none back-edge assignment")).startsWith("line 2: shape must be ");
+  }
+
+  @Test
+  public void aGrowthEntryWithAnUnknownNullnessIsRejected() {
+    assertThat(growthRejection("back-edge some assignment"))
+        .isEqualTo("line 2: nullness must be none, all, mixed, or *, found 'some'");
+  }
+
+  @Test
+  public void aGrowthEntryWithAnUnknownUseIsRejected() {
+    assertThat(growthRejection("back-edge none assign")).endsWith(", or *, found 'assign'");
+  }
+
   @Test
   public void commentsAndBlankLinesAreNotEntries() {
     KnownFindings known = of("# crash\t" + NPE + "\t#1991", "", "crash\t" + NPE + "\t#1990");

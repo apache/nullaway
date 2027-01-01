@@ -101,11 +101,7 @@ final class BoundGraphGenerator {
 
     /** Returns the family's name, such as {@code back-edge none assignment}. */
     String name() {
-      return String.join(" ", name(shape), name(nullness), name(use));
-    }
-
-    private static String name(Enum<?> constant) {
-      return constant.name().toLowerCase(Locale.ROOT).replace('_', '-');
+      return String.join(" ", word(shape), word(nullness), word(use));
     }
 
     /**
@@ -181,6 +177,14 @@ final class BoundGraphGenerator {
       }
       text.append(" {}\n");
     }
+  }
+
+  /**
+   * Returns the word a {@link Family#name()} has for a {@link Shape}, a {@link Nullness}, or a
+   * {@link Use}, such as {@code back-edge}.
+   */
+  static String word(Enum<?> constant) {
+    return constant.name().toLowerCase(Locale.ROOT).replace('_', '-');
   }
 
   /** Returns every combination of a shape, a nullness, and a use, in declaration order. */

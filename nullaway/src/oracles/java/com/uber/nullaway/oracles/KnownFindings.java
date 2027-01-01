@@ -18,10 +18,14 @@
 package com.uber.nullaway.oracles;
 
 import com.google.common.collect.ImmutableList;
+import com.uber.nullaway.oracles.BoundGraphGenerator.Nullness;
+import com.uber.nullaway.oracles.BoundGraphGenerator.Shape;
+import com.uber.nullaway.oracles.BoundGraphGenerator.Use;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -110,8 +114,8 @@ final class KnownFindings {
    * Parses the lines of a file in the format the class comment describes.
    *
    * @throws IllegalArgumentException if a line has the wrong number of fields, an unknown kind or
-   *     side, an unknown verdict, a {@code pending} or {@code noise} verdict with no note, or the
-   *     key of an earlier line
+   *     side, a word that no growth family has in its place, an unknown verdict, a {@code pending}
+   *     or {@code noise} verdict with no note, or the key of an earlier line
    */
   static KnownFindings parse(List<String> lines) {
     ImmutableList.Builder<Entry> entries = ImmutableList.builder();
@@ -144,6 +148,11 @@ final class KnownFindings {
       if (keyFields == 5 && !fields.get(3).equals("left") && !fields.get(3).equals("right")) {
         throw invalid(number, "side must be left or right, found '" + fields.get(3) + "'");
       }
+      if (fields.get(0).equals("growth")) {
+        checkWord(number, "shape", fields.get(1), Shape.values());
+        checkWord(number, "nullness", fields.get(2), Nullness.values());
+        checkWord(number, "use", fields.get(3), Use.values());
+      }
       String verdict = fields.get(keyFields);
       String note = fields.size() > keyFields + 1 ? fields.get(keyFields + 1).strip() : "";
       if (!ISSUE.matcher(verdict).matches()
@@ -162,6 +171,21 @@ final class KnownFindings {
       entries.add(new Entry(key, new Verdict(verdict, note), number));
     }
     return new KnownFindings(entries.build());
+  }
+
+  /**
+   * Checks that {@code word} is {@code *} or the word for one of {@code constants} in the name of a
+   * family.
+   *
+   * @param field what the word stands for, for the message
+   * @throws IllegalArgumentException if it is neither
+   */
+  private static void checkWord(int line, String field, String word, Enum<?>[] constants) {
+    List<String> words = Arrays.stream(constants).map(BoundGraphGenerator::word).toList();
+    if (!word.equals("*") && !words.contains(word)) {
+      throw invalid(
+          line, field + " must be " + String.join(", ", words) + ", or *, found '" + word + "'");
+    }
   }
 
   private static IllegalArgumentException invalid(int line, String problem) {
