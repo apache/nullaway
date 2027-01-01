@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import static com.uber.nullaway.generics.ClassDeclarationNullnessAnnotUtils.getAnnotatedSupertype;
@@ -162,10 +179,10 @@ public class TypeSubstitutionUtils {
   /**
    * Returns a copy of an unbounded wildcard with a new implicit upper bound.
    *
-   * <p>Under JSpecify, an unbounded wildcard uses the upper bound of the formal type variable to
-   * which it is passed. javac stores that formal type variable in {@link Type.WildcardType#bound}.
-   * This method copies both the wildcard and that type variable before updating the latter's upper
-   * bound, so the wildcard remains unbounded and shared javac types are not mutated.
+   * <p>The copy stores {@code upperBound} on a copy of the formal type variable to which the
+   * wildcard is passed, which javac records in {@link Type.WildcardType#bound}. Both the wildcard
+   * and that type variable are copied, so the wildcard remains unbounded and shared javac types are
+   * not mutated.
    *
    * @param wildcard the unbounded wildcard to copy
    * @param upperBound the new implicit upper bound
@@ -344,7 +361,9 @@ public class TypeSubstitutionUtils {
   }
 
   /**
-   * Substitutes inferred nullability for type variables in the given target type.
+   * Substitutes inferred nullability for type variables in the given target type. A variable
+   * inferred as {@code TYPE_VARIABLE_OR_NULLABLE} or {@code TYPE_VARIABLE_OR_NONNULL} stays as it
+   * is in {@code targetType}.
    *
    * @param targetType type to which to apply substitutions
    * @param typeVarNullability a map from type variable elements to their inferred nullability
@@ -365,7 +384,7 @@ public class TypeSubstitutionUtils {
           switch (entry.getValue()) {
             case NULLABLE -> GenericsChecks.getSyntheticNullableAnnotType(state);
             case NONNULL -> GenericsChecks.getSyntheticNonNullAnnotType(state);
-            // step 3 resolves these against the type javac inferred
+            // updateTypeWithInferredNullability resolves these against the type javac inferred
             case TYPE_VARIABLE_OR_NULLABLE, TYPE_VARIABLE_OR_NONNULL -> null;
           };
       if (annotType == null) {
@@ -625,11 +644,11 @@ public class TypeSubstitutionUtils {
      * ConstraintSolver.InferredNullability#TYPE_VARIABLE_OR_NONNULL} variables this visitor
      * resolves against the visited type, or {@code null} to resolve none. Set only in the step that
      * copies inferred nullness onto the destination type, which is the type javac inferred wherever
-     * one is available; that step alone can tell whether javac inferred a type variable or a class
-     * type. A generic method reference keeps its declared type as the destination where {@link
-     * Config#isNullableBoundInferenceEnabled} is false or javac's type for the referenced method
-     * has another number of parameters. Where that predicate is false, the solver produces none of
-     * these variables.
+     * one is available; that step alone sees the type javac inferred, which decides the annotation
+     * ({@link GenericsUtils#inferredNullnessAnnotation}). A generic method reference keeps its
+     * declared type as the destination where {@link Config#isNullableBoundInferenceEnabled} is
+     * false or javac's type for the referenced method has another number of parameters. Where that
+     * predicate is false, the solver produces none of these variables.
      */
     private final @Nullable InferredTypeVariableNullness inferredNullness;
 

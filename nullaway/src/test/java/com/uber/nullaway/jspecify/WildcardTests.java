@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.google.errorprone.CompilationTestHelper;
@@ -320,7 +337,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               void testPositive(Foo<@Nullable String> f, Foo<String> f2) {
                 // not legal since the wildcard upper bound is non-null
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable String where target requires String
                 String s = nonnullWildcard(f);
                 // legal
                 String s2 = nonnullWildcard(f2);
@@ -349,7 +366,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               void testPositive(Foo<@Nullable String> f) {
                 // not legal since the wildcard upper bound is non-null
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable String where target requires String
                 String s = nonnullWildcard(f);
                 s.hashCode();
               }
@@ -380,7 +397,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 s.hashCode();
               }
               void testPositive(Foo<Bar<@Nullable String>> f) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Bar: source has @Nullable String where target requires String
                 String s = nonnullWildcard(f);
                 s.hashCode();
               }
@@ -412,7 +429,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 s.hashCode();
               }
               void testPositive(Foo<Bar<Baz<@Nullable String>>> f) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Baz: source has @Nullable String where target requires String
                 String s = nonnullWildcard(f);
                 s.hashCode();
               }
@@ -444,7 +461,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 s.hashCode();
               }
               void testPositive(Foo<@Nullable Bar<Baz<String>>> f) {
-                // BUG: Diagnostic contains: incompatible nullability: found Test.@Nullable Bar<Test.Baz<String>>, required Test.Bar<Test.Baz<String>>
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has Test.@Nullable Bar<Test.Baz<String>> where target requires Test.Bar<Test.Baz<String>>
                 String s = nonnullWildcard(f);
                 s.hashCode();
               }
@@ -474,7 +491,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 s.hashCode();
               }
               void testPositive(Foo<? extends @Nullable String> f) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable String where target requires String
                 String s = nonnullWildcard(f);
                 s.hashCode();
               }
@@ -497,22 +514,22 @@ public class WildcardTests extends NullAwayTestsBase {
               Foo<? extends @Nullable String> nullableField;
               Test(Foo<? extends @Nullable String> f) {
                 nullableField = f;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable String where target requires String
                 nonnullField = f;
               }
               Foo<? extends @Nullable String> nullableReturn(Foo<? extends @Nullable String> f) {
                 return f;
               }
               Foo<? extends String> nonnullReturn(Foo<? extends @Nullable String> f) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable String where target requires String
                 return f;
               }
               void testLocal(Foo<? extends @Nullable String> f) {
                 Foo<? extends @Nullable String> ok = f;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable String where target requires String
                 Foo<? extends String> bad = f;
                 var f2 = f;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable String where target requires String
                 Foo<? extends String> bad2 = f2;
               }
             }
@@ -539,10 +556,10 @@ public class WildcardTests extends NullAwayTestsBase {
                 Foo<? super String> nonnullSuperLocal = nullableObjectFoo;
                 Foo<? super @Nullable String> nullableSuperLocal = nullableObjectFoo;
                 Foo<? super @Nullable String> nullableSuperLocal2 = nullableStringFoo;
-                // BUG: Diagnostic contains: incompatible types: Test.Foo<Object> cannot be converted to Test.Foo<? super @Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for T of Foo: source has Object where target requires a supertype of @Nullable String
                 Foo<? super @Nullable String> nullableSuperLocal3 = objectFoo;
                 Foo<? super String> nonnullSuperFromNullableSuper = nullableSuperFoo;
-                // BUG: Diagnostic contains: incompatible types: Test.Foo<? super String> cannot be converted to Test.Foo<? super @Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for T of Foo: source has String where target requires a supertype of @Nullable String
                 Foo<? super @Nullable String> nullableSuperFromNonnullSuper = nonnullSuperFoo;
               }
             }
@@ -567,11 +584,11 @@ public class WildcardTests extends NullAwayTestsBase {
                 Foo<? extends @Nullable Object> fromNonnullSuper = nonnullSuperFoo;
                 Foo<? extends @Nullable Object> fromNullableSuper = nullableSuperFoo;
                 Foo<? extends @Nullable Object> fromUnbounded = unboundedFoo;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable Object where target requires Object
                 Foo<? extends Object> badFromNonnullSuper = nonnullSuperFoo;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable Object where target requires Object
                 Foo<? extends Object> badFromNullableSuper = nullableSuperFoo;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Foo: source has @Nullable Object where target requires Object
                 Foo<? extends Object> badFromUnbounded = unboundedFoo;
               }
             }
@@ -596,7 +613,7 @@ public class WildcardTests extends NullAwayTestsBase {
                   NonNullBoundFoo<? super String> nonnullSuperStringFoo) {
                 NonNullBoundFoo<?> fromNonnull = nonnullObjectFoo;
                 NonNullBoundFoo<?> fromNonnullExtends = nonnullExtendsObjectFoo;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of NonNullBoundFoo: source has @Nullable Object where target requires Object
                 NonNullBoundFoo<?> fromNullableExtends = nullableExtendsObjectWithNonnullBoundFoo;
                 NonNullBoundFoo<?> fromSuper = nonnullSuperStringFoo;
               }
@@ -622,13 +639,13 @@ public class WildcardTests extends NullAwayTestsBase {
 
               static void nullableFirstArgument(Pair<@Nullable String, ?> pair) {
                 Pair<@Nullable String, ? extends @Nullable String> target = pair;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for U of Pair: source has @Nullable String where target requires String
                 Pair<@Nullable String, ? extends String> invalid = pair;
               }
 
               static void capturedFirstArgument(Pair<?, ?> pair) {
                 Pair<?, ? extends @Nullable Object> target = pair;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for U of Pair: source has @Nullable Object where target requires Object
                 Pair<?, ? extends Object> invalid = pair;
               }
 
@@ -637,7 +654,7 @@ public class WildcardTests extends NullAwayTestsBase {
 
               static void capturedFirstArgumentFromUnmarkedCode(UnmarkedPair<?, ?> pair) {
                 UnmarkedPair<?, ? extends @Nullable Object> target = pair;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for U of UnmarkedPair: source has @Nullable Object where target requires Object
                 UnmarkedPair<?, ? extends Object> invalid = pair;
               }
             }
@@ -701,7 +718,8 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'null'
                 f.set(null);
               }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -734,7 +752,8 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: dereferenced expression 'f.get()' is @Nullable
                 f.get().hashCode();
               }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -755,7 +774,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 }
               }
               static void test(Holder<? extends Box<@Nullable String>> holder) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of Box: source has @Nullable String where target requires String
                 Box<String> box = holder.get();
               }
             }
@@ -881,7 +900,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: dereferenced expression 'box.get()' is @Nullable
                 box.get().length();
                 Box<@Nullable String> compatible = holder.nonNullValue();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of Box: source has @Nullable String where target requires String
                 Box<String> incompatible = holder.nonNullValue();
                 // BUG: Diagnostic contains: dereferenced expression 'holder.value()' is @Nullable
                 holder.value().hashCode();
@@ -916,18 +935,18 @@ public class WildcardTests extends NullAwayTestsBase {
               }
 
               Nested<? extends String> testDirect(Nested<? extends String> receiver) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Nested: source has @Nullable String where target requires String
                 return receiver.wildcardUpperTypeVariable();
               }
 
               Nested<? extends String> testWithSelf(Nested<? extends String> receiver) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Nested: source has @Nullable String where target requires String
                 return receiver.self().wildcardUpperTypeVariable();
               }
 
               Nested<? extends String> testWithVar(Nested<? extends String> receiver) {
                 var local = receiver;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Nested: source has @Nullable String where target requires String
                 return local.wildcardUpperTypeVariable();
               }
 
@@ -961,18 +980,18 @@ public class WildcardTests extends NullAwayTestsBase {
               }
 
               Nested<? extends Object> testDirect(Nested<?> receiver) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Nested: source has @Nullable Object where target requires Object
                 return receiver.wildcardUpperTypeVariable();
               }
 
               Nested<? extends Object> testWithSelf(Nested<?> receiver) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Nested: source has @Nullable Object where target requires Object
                 return receiver.self().wildcardUpperTypeVariable();
               }
 
               Nested<? extends Object> testWithVar(Nested<?> receiver) {
                 var local = receiver;
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of Nested: source has @Nullable Object where target requires Object
                 return local.wildcardUpperTypeVariable();
               }
 
@@ -1009,7 +1028,8 @@ public class WildcardTests extends NullAwayTestsBase {
                   f.get().hashCode();
                 }
               }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -1039,7 +1059,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               NullableI1<Object> incompatible(NullableI2<Object, ?> i2) {
                 var i2var = i2;
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of NullableI1: source has @Nullable Object where target requires Object
                 return i2var.get();
               }
             }
@@ -1080,7 +1100,8 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
                 x.hashCode();
               }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -1452,7 +1473,8 @@ public class WildcardTests extends NullAwayTestsBase {
                     list.stream().map(Test::mapToNull).forEach(Test::doNothing);
                     list.stream().map(Test::id).forEach(Test::callHashCode);
                 }
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -1480,7 +1502,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               // We report an error here since we do not infer Foo<@Nullable Void> as the type of the Foo.of call;
               // javac itself has a similar inference limitation, see https://godbolt.org/z/Y875ahYMx
-              // BUG: Diagnostic contains: incompatible nullability: a type argument must match exactly; found Void, required @Nullable Void
+              // BUG: Diagnostic contains: incompatible nullability in type argument for T of Foo: a non-wildcard type argument must have the same nullability in source and target; source has Void where target requires @Nullable Void
               static final Foo<@Nullable Void> FOO = Foo.of(new Foo<@Nullable Void>()).or(new Foo<@Nullable Void>());
 
               // This works due to the explicit type argument
@@ -1488,7 +1510,8 @@ public class WildcardTests extends NullAwayTestsBase {
 
               // This works since ofNoWildcard does not use a lower-bounded wildcard in its parameter type
               static final Foo<@Nullable Void> FOO3 = Foo.ofNoWildcard(new Foo<@Nullable Void>()).or(new Foo<@Nullable Void>());
-            }""")
+            }\
+            """)
         .doTest();
   }
 
@@ -1533,7 +1556,7 @@ public class WildcardTests extends NullAwayTestsBase {
                   Box<? super String> nonNullBoundBox,
                   Box<? super @Nullable String> nullableBoundBox) {
                 Box<? super String> ok = identity(nullableBoundBox);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for T of Box: source has String where target requires a supertype of @Nullable String
                 Box<? super @Nullable String> bad = identity(nonNullBoundBox);
               }
             }
@@ -1557,7 +1580,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 return box;
               }
               void test(Box<? super Nested<String>> box) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of Nested: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 Box<? super Nested<@Nullable String>> bad = identity(box);
               }
             }
@@ -2080,7 +2103,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
 
               static void superBoundedNullableElements(ListNode<? super ArrayList<String>> node) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires String
                 takesList(node.get());
               }
             }
@@ -2147,7 +2170,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static void takeAny(Box<?> b) {}
               static void takeNonNullList(List<? extends Object> l) {}
               static <T extends @Nullable Object> void nullableBoundIntoNonNull(Box<T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 takeNonNull(b);
               }
               static <T> void nonNullBoundIntoNonNull(Box<T> b) {
@@ -2176,7 +2199,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               static <T extends @Nullable Object> void nullableBoundIntoUnannotatedNonNullRequirement(
                   List<T> l) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has T where target requires Object
                 takeNonNullList(l);
               }
               static <T extends @Nullable Object> boolean nullableBoundIntoClassOfAnything(
@@ -2203,7 +2226,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static void takeNonNull(Box<? extends Object> b) {}
               static void takeNullable(Box<? extends @Nullable Object> b) {}
               static <T> void nullableUseIntoNonNull(Box<@Nullable T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has @Nullable T where target requires Object
                 takeNonNull(b);
               }
               static <T> void nullableUseIntoNullable(Box<@Nullable T> b) {
@@ -2232,7 +2255,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static void takeNonNull(Box<? extends Object> b) {}
               static <T extends @Nullable Object, S extends T> void variableOverNullableBound(
                   Box<S> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has S where target requires Object
                 takeNonNull(b);
               }
               static <T, S extends T> void variableOverNonNullBound(Box<S> b) {
@@ -2243,7 +2266,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 takeNonNull(b);
               }
               static <T extends @Nullable Object> void wildcardOverNullableBound(Box<? extends T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 takeNonNull(b);
               }
               static <T> void wildcardOverNonNullBound(Box<? extends T> b) {
@@ -2283,12 +2306,12 @@ public class WildcardTests extends NullAwayTestsBase {
               static class UnannotatedNullableBound<T extends @Nullable Object> {
                 @NullMarked
                 void explicitNullableBoundIntoNonNull(Box<T> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                   takeNonNull(b);
                 }
                 @NullMarked
                 <U extends T> void variableOverAnExplicitNullableBound(Box<U> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required Object
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has U where target requires Object
                   takeNonNull(b);
                 }
               }
@@ -2331,11 +2354,11 @@ public class WildcardTests extends NullAwayTestsBase {
                   b.set(t);
                 }
                 void nonNullArgument(Box<Object> b, T t) {
-                  // BUG: Diagnostic contains: incompatible types: Box<Object> cannot be converted to Box<? super T>
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of T
                   takeSuperT(b, t);
                 }
                 void nonNullLowerBound(Box<? super Object> b, T t) {
-                  // BUG: Diagnostic contains: incompatible types: Box<? super Object> cannot be converted to Box<? super T>
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of T
                   takeSuperT(b, t);
                 }
                 void sameVariable(Box<T> b, T t) {
@@ -2378,7 +2401,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static class Box<E extends @Nullable Object> {}
               static void takeNonNullElements(Box<? extends List<String>> b) {}
               static <S extends List<@Nullable String>> void nullableElements(Box<S> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required String
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
                 takeNonNullElements(b);
               }
               static <S extends List<String>> void nonNullElements(Box<S> b) {
@@ -2407,7 +2430,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static void takeNonNull(Box<? extends Object> b) {}
               static <T extends @Nullable Object & @Nullable Serializable> void everyElementNullable(
                   Box<T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object & @Nullable Serializable, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 takeNonNull(b);
               }
               static <T extends @Nullable Object & Serializable> void oneElementNonNull(Box<T> b) {
@@ -2423,7 +2446,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 @NullMarked
                 static <T extends @Nullable Object & @Nullable Serializable> void everyElementNullable(
                     Box<T> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object & @Nullable Serializable, required Object
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                   takeNonNull(b);
                 }
                 @NullMarked
@@ -2463,16 +2486,16 @@ public class WildcardTests extends NullAwayTestsBase {
                   takeExtendsT(b);
                 }
                 void nullableUse(Box<@Nullable T> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has @Nullable T where target requires T
                   takeExtendsT(b);
                 }
                 <S extends @Nullable T> void variableThatAdmitsNullBeyondIt(Box<S> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has S where target requires T
                   takeExtendsT(b);
                 }
                 <S extends @Nullable T, R extends S> void variableReachingItThroughANullableLink(
                     Box<R> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable S, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has R where target requires T
                   takeExtendsT(b);
                 }
                 <S extends @NonNull T> void variableReachingItThroughANonNullLink(Box<S> b) {
@@ -2483,7 +2506,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 }
                 <S extends @NonNull T, R extends @Nullable S> void nullableLinkAboveANonNullLink(
                     Box<R> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable S, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has R where target requires T
                   takeExtendsT(b);
                 }
                 void takeExtendsNullableT(Box<? extends @Nullable T> b) {}
@@ -2501,7 +2524,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 class UnannotatedNullableLink<S extends @Nullable T> {
                   @NullMarked
                   void explicitNullableLinkDeclaredInUnannotatedCode(Box<S> b) {
-                    // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required T
+                    // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has S where target requires T
                     takeExtendsT(b);
                   }
                 }
@@ -2516,7 +2539,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static class NonNullBound<T> {
                 void takeExtendsT(Box<? extends T> b) {}
                 <S extends @Nullable T> void variableThatAdmitsNull(Box<S> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has S where target requires T
                   takeExtendsT(b);
                 }
                 <S extends T> void variableThatAdmitsNoNull(Box<S> b) {
@@ -2524,7 +2547,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 }
                 <S extends @NonNull T, R extends @Nullable S> void nullableLinkAboveANonNullLink(
                     Box<R> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable S, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has R where target requires T
                   takeExtendsT(b);
                 }
               }
@@ -2549,11 +2572,11 @@ public class WildcardTests extends NullAwayTestsBase {
               static class NullableBound<T extends @Nullable Object> {
                 void takeExtendsNonNullT(Box<? extends @NonNull T> b) {}
                 void bareUse(Box<T> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires @NonNull T
                   takeExtendsNonNullT(b);
                 }
                 void wildcardUse(Box<? extends T> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires @NonNull T
                   takeExtendsNonNullT(b);
                 }
               }
@@ -2574,7 +2597,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static class UnannotatedNullableBound<T extends @Nullable Object> {
                 @NullMarked
                 Box<? extends @NonNull T> bareUse(Box<T> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required T
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires @NonNull T
                   return b;
                 }
               }
@@ -2611,7 +2634,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 return CompletableFuture.supplyAsync(() -> load());
               }
               default CompletableFuture<? extends Object> nonNullFuture() {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of CompletableFuture: source has V where target requires Object
                 return loadFuture();
               }
             }
@@ -2647,7 +2670,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 List<T> copy = copyOf(in);
               }
               void writtenNonNullProjection(List<T> in) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required T
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires @NonNull T
                 List<T> copy = copyNonNull(in);
               }
               void diamond(List<T> in) {
@@ -2696,7 +2719,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 return id(nonNullElements());
               }
               List<? extends Object> noCaptureThroughGenericMethod() {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has V where target requires Object
                 return id(elements());
               }
               Box<? extends List<? extends Object>> captureThroughDiamond() {
@@ -2738,7 +2761,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 throw new UnsupportedOperationException();
               }
               static <T extends @Nullable Object> Object variableFixedByTheReturnTarget(Box<T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required T
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires @NonNull T
                 return first(b);
               }
               static <T extends @Nullable Object> void variableLeftToTheArgumentThenDereferenced(
@@ -2746,7 +2769,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 first(b).toString();
               }
               static <T extends @Nullable Object> void variableFixedByTheTarget(List<T> in) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires Object
                 List<Object> copy = new ArrayList<>(in);
               }
               static <T extends @Nullable Object> void variableLeftToTheArgument(List<T> in) {
@@ -2782,21 +2805,21 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               static void leastSolutionOfANonNullArgument() {
                 var inferred = wrap(new Object());
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of @Nullable String
                 Box<? super @Nullable String> sink = inferred;
                 sink.set(null);
                 inferred.get().toString();
               }
               static void fixedByTheArgument(Box<Object> original) {
                 var inferred = id(original);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of @Nullable String
                 Box<? super @Nullable String> sink = inferred;
                 sink.set(null);
                 original.get().toString();
               }
               void fixedByAProjection(Box<@NonNull T> original) {
                 var inferred = id(original);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has @NonNull T where target requires a supertype of @Nullable T
                 Box<? super @Nullable T> sink = inferred;
               }
             }
@@ -2838,25 +2861,25 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               void intoANullableLowerBound(Box<T> original) {
                 var inferred = id(original);
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has T where target requires a supertype of @Nullable T
                 Box<? super @Nullable T> sink = inferred;
                 sink.set(null);
               }
               void intoANonNullUpperBound(Box<T> original) {
                 var inferred = id(original);
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 Box<? extends Object> source = inferred;
               }
               void throughADiamond(List<T> original) {
                 var inferred = new ArrayList<>(original);
                 List<? super T> sink = inferred;
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has T where target requires a supertype of @Nullable T
                 List<? super @Nullable T> nullableSink = inferred;
               }
               void inANestedTypeArgument(Box<T> original) {
                 var inferred = nest(original);
                 Box<? extends Box<? super T>> sink = inferred;
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard lower bound for E of Box: source has T where target requires a supertype of @Nullable T
                 Box<? extends Box<? super @Nullable T>> nullableSink = inferred;
               }
               void ofACapturedWildcard(Box<? super @Nullable String> original) {
@@ -2906,11 +2929,11 @@ public class WildcardTests extends NullAwayTestsBase {
                 var inferred = of(t, "x");
                 List<? super @Nullable Object> sink = inferred;
                 sink.add(null);
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has @Nullable Object where target requires Object
                 List<? extends Object> source = inferred;
                 // BUG: Diagnostic contains: dereferenced expression 'inferred.get(0)' is @Nullable
                 inferred.get(0).toString();
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable Object where target requires Object
                 takeObjects(inferred);
               }
               void throughTheCall(T t) {
@@ -2988,7 +3011,7 @@ public class WildcardTests extends NullAwayTestsBase {
   /**
    * The {@code @Nullable} inferred for a class-type result reaches a wildcard in the result type
    * and a wildcard that a member of a diamond's class returns, where javac's type carries a capture
-   * or a wildcard bound that the inferred nullness was never substituted into.
+   * or a wildcard bound that the inferred nullness has to be copied into.
    */
   @Test
   public void aClassTypeResultIsNullableInsideAWildcard() {
@@ -3027,7 +3050,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: dereferenced expression 'box.self().get()' is @Nullable
                 box.self().get().toString();
                 box.sink().set(null);
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has @Nullable Object where target requires Object
                 Box<? extends Object> nonNull = box.self();
               }
             }
@@ -3103,7 +3126,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 Lib.unannotatedOf(t, "x").get(0).toString();
                 var inferred = Lib.nonNullOf(t, "x");
                 inferred.get(0).toString();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has Object where target requires a supertype of @Nullable Object
                 List<? super @Nullable Object> sink = inferred;
               }
               @NullUnmarked
@@ -3112,7 +3135,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 void unannotatedTypeVariable(T t) {
                   var inferred = of(t, "x");
                   inferred.get(0).toString();
-                  // BUG: Diagnostic contains: incompatible types
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has Object where target requires a supertype of @Nullable Object
                   List<? super @Nullable Object> sink = inferred;
                 }
                 @NullMarked
@@ -3239,6 +3262,13 @@ public class WildcardTests extends NullAwayTestsBase {
               Object explicitNullThroughANonNullAnnotatedBound() {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'null'
                 return viaNonNullAnnotatedBound(null);
+              }
+              static <R extends @Nullable Object, U extends @NonNull R> R viaNonNullAnnotatedBoundOfTwo(
+                  U a, U b) {
+                return a;
+              }
+              void throughANonNullAnnotatedBound(T t) {
+                viaNonNullAnnotatedBoundOfTwo(t, "x").hashCode();
               }
               static <R extends @Nullable Object, U extends List<? extends R>> R nestedBound(
                   U u, R r) {
@@ -3373,8 +3403,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 var c =
                     new ListAndElement<>(
                         l,
-                        // a false positive: W of a generic constructor at a diamond is not inferred
-                        // (#1825)
+                        // a false positive: the check of a null argument ignores the nullness inferred for W (#1825)
                         // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                         null,
                         "x");
@@ -3382,8 +3411,7 @@ public class WildcardTests extends NullAwayTestsBase {
               void constructorTakingAGenericMethodReference(@Nullable String s) {
                 var c =
                     new Mapped<>(
-                        // a false positive: W of a generic constructor at a diamond is not inferred
-                        // (#1825)
+                        // a false positive: the check of a null argument ignores the nullness inferred for W (#1825)
                         // BUG: Diagnostic contains: passing @Nullable parameter 's' where @NonNull is required
                         s,
                         Test::identity);
@@ -3400,7 +3428,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               <X> void takeFn(X x, Function<List<T>, List<@Nullable T>> f) {}
               void genericConstructorAtADiamondTakingTwoLists(List<T> a, List<@Nullable T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required T
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable T where target requires T
                 var c = new TwoLists<>(a, b);
               }
               void genericMethodReferenceUnderAGenericCall() {
@@ -3694,6 +3722,7 @@ public class WildcardTests extends NullAwayTestsBase {
             "Test.java",
             """
             import java.util.List;
+            import java.util.function.Consumer;
             import java.util.function.Function;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
@@ -3773,6 +3802,16 @@ public class WildcardTests extends NullAwayTestsBase {
               void readByAMemberCall(Box<? extends T> b) {
                 accept(b.get());
               }
+              static class Cell<X extends @Nullable Object> {
+                X get() {
+                  throw new UnsupportedOperationException();
+                }
+                void set(X x) {}
+                void each(Consumer<Cell<X>> f) {}
+              }
+              void readByAMemberCallIntoItsOwnContainer(Cell<? extends T> c) {
+                c.each(k -> k.set(k.get()));
+              }
               void intoAVariableWhoseBoundExcludesNull(List<? extends T> list) {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'first(list)'
                 acceptNonNull(first(list));
@@ -3844,7 +3883,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 return u;
               }
               static <T extends @Nullable Object> void intoNonNullVariable(Box<T> b) {
-                // BUG: Diagnostic contains: inference failure: type variable U of Test.nonNullVariable is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument T passed for ? extends U admits null, since T of Test.intoNonNullVariable has a @Nullable upper bound
+                // BUG: Diagnostic contains: inference failure: type variable U of Test.nonNullVariable is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument T for ? extends U admits null, since T of Test.intoNonNullVariable has a @Nullable upper bound
                 Object o = nonNullVariable(b);
               }
               static <T extends @Nullable Object> void intoNonNullVariableThroughAWildcard(
@@ -3877,7 +3916,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               static class Set {
                 <E extends @Nullable Object> void copyOf(java.util.Collection<E> in) {
-                  // BUG: Diagnostic contains: type variable E of java.util.Set.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument E passed for ? extends E admits null, since E of Test$Set.copyOf has a @Nullable upper bound
+                  // BUG: Diagnostic contains: type variable E of java.util.Set.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument E for ? extends E admits null, since E of Test$Set.copyOf has a @Nullable upper bound
                   java.util.Set<E> copy = java.util.Set.copyOf(in);
                 }
               }
@@ -3901,7 +3940,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static <U> void intoSelfPair(Pair<U, ? extends U> p) {}
               static <S, X extends @Nullable S> void wildcardOfAPairWhoseSiblingIsNonNull(
                   Pair<S, ? extends X> p) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable S, required S
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for B of Pair: source has X where target requires @NonNull S
                 intoSelfPair(p);
               }
               static <X extends @Nullable Object> void wildcardOfAPairWhoseSiblingAdmitsNull(
@@ -3933,7 +3972,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 List<T> copy = apply(in, l -> List.copyOf(l));
               }
               static <T extends @Nullable Object> void bareTypeVariableIntoJdkListOf(T t) {
-                // a false negative: only a ? extends U formal constrains U against a T that admits null (#1932)
+                // a false negative: only a ? extends U formal makes inference fail for a T that admits null (#2196)
                 List<T> list = List.of(t);
               }
               static <U extends @Nullable Object> List<U> copy(Box<? extends U> b) {
@@ -3941,7 +3980,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               static <T extends @Nullable Object> void intoNullableVariableThatTheContextMakesNonNull(
                   Box<T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 List<Object> c = copy(b);
               }
               static <T extends @Nullable Object> void intoNonNullVariableByAnExplicitTypeArgument(
@@ -3992,15 +4031,15 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               static <T extends @Nullable Object> void intoNonNullVariableFixedByAnotherArgument(
                   Box<T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 Object o = nonNullVariableWithValue(b, new Object());
               }
               static <T extends @Nullable Object> void intoJdkCopyOf(List<T> in) {
-                // BUG: Diagnostic contains: inference failure: type variable E of List.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument T passed for ? extends E admits null, since T of Test.intoJdkCopyOf has a @Nullable upper bound
+                // BUG: Diagnostic contains: inference failure: type variable E of List.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument T for ? extends E admits null, since T of Test.intoJdkCopyOf has a @Nullable upper bound
                 List<T> copy = List.copyOf(in);
               }
               static <E extends @Nullable Object> void sameNameAsTheVariableOfCopyOf(List<E> in) {
-                // BUG: Diagnostic contains: type variable E of List.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument E passed for ? extends E admits null, since E of Test.sameNameAsTheVariableOfCopyOf has a @Nullable upper bound
+                // BUG: Diagnostic contains: type variable E of List.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument E for ? extends E admits null, since E of Test.sameNameAsTheVariableOfCopyOf has a @Nullable upper bound
                 List<E> copy = List.copyOf(in);
               }
               static void genericMethodOfAnAnonymousClass() {
@@ -4017,6 +4056,14 @@ public class WildcardTests extends NullAwayTestsBase {
               static <T extends @Nullable Object> void intoAGenericConstructor(Box<T> b) {
                 // BUG: Diagnostic contains: type variable W of the constructor of GenericConstructor is constrained to be @Nullable
                 GenericConstructor<String> c = new GenericConstructor<>(b);
+              }
+              static class NonGenericClass {
+                <W> NonGenericClass(Box<? extends W> b) {}
+              }
+              static <T extends @Nullable Object> void intoAGenericConstructorWithoutADiamond(
+                  Box<T> b) {
+                // a false negative: W is not inferred without a diamond (#2191)
+                new NonGenericClass(b);
               }
             }
             """)
@@ -4036,12 +4083,12 @@ public class WildcardTests extends NullAwayTestsBase {
             @NullMarked
             class Test<T extends @Nullable Object> {
               void classTypeVariable(List<T> in) {
-                // BUG: Diagnostic contains: the type argument T passed for ? extends E admits null, since T of Test has a @Nullable upper bound
+                // BUG: Diagnostic contains: the type argument T for ? extends E admits null, since T of Test has a @Nullable upper bound
                 List<T> copy = List.copyOf(in);
               }
               static <R extends @Nullable Object, S extends R> void boundedByATypeVariable(
                   List<S> in) {
-                // BUG: Diagnostic contains: the type argument S passed for ? extends E admits null, since S of Test.boundedByATypeVariable extends R of Test.boundedByATypeVariable, which has a @Nullable upper bound
+                // BUG: Diagnostic contains: the type argument S for ? extends E admits null, since S of Test.boundedByATypeVariable extends R of Test.boundedByATypeVariable, which has a @Nullable upper bound
                 List<S> copy = List.copyOf(in);
               }
               static <Q extends @Nullable Object, R extends Q, S extends R>
@@ -4067,7 +4114,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static class Target {
                 static class Box {
                   static <R extends @Nullable Object, U extends R> void copy(List<U> in) {
-                    // BUG: Diagnostic contains: type variable U of Test$Source$Box.copy is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument U passed for ? extends U admits null, since U of Test$Target$Box.copy extends R of Test$Target$Box.copy, which has a @Nullable upper bound
+                    // BUG: Diagnostic contains: type variable U of Test$Source$Box.copy is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument U for ? extends U admits null, since U of Test$Target$Box.copy extends R of Test$Target$Box.copy, which has a @Nullable upper bound
                     List<U> copy = Source.Box.copy(in);
                   }
                 }
@@ -4075,10 +4122,1369 @@ public class WildcardTests extends NullAwayTestsBase {
               static class Witness {
                 static class Box {
                   static <U extends @Nullable Object, S extends U> void copy(List<S> in) {
-                    // BUG: Diagnostic contains: type variable U of Test$Source$Box.copy is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument S passed for ? extends U admits null, since S of Test$Witness$Box.copy extends U of Test$Witness$Box.copy, which has a @Nullable upper bound
+                    // BUG: Diagnostic contains: type variable U of Test$Source$Box.copy is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument S for ? extends U admits null, since S of Test$Witness$Box.copy extends U of Test$Witness$Box.copy, which has a @Nullable upper bound
                     List<S> copy = Source.Box.copy(in);
                   }
                 }
+              }
+              static class Overloads {
+                interface Box<V extends @Nullable Object> {}
+                static <U> void copy(Box<? extends U> in) {}
+                static <U extends @Nullable Object> void copy(Box<U> in, int unused) {
+                  // BUG: Diagnostic contains: type variable U of Test$Overloads.copy(Box<? extends U>) is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument U for ? extends U admits null, since U of Test$Overloads.copy(Box<U>, int) has a @Nullable upper bound
+                  copy(in);
+                }
+                static <U extends @Nullable Object, S extends U> void copy(Box<S> in, long unused) {
+                  // BUG: Diagnostic contains: type variable U of Test$Overloads.copy(Box<? extends U>) is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument S for ? extends U admits null, since S of Test$Overloads.copy(Box<S>, long) extends U of Test$Overloads.copy(Box<S>, long), which has a @Nullable upper bound
+                  copy(in);
+                }
+              }
+              static class Constructors<E> {
+                interface Box<V extends @Nullable Object> {}
+                <W> Constructors(Box<? extends W> in, E e) {}
+                <W extends @Nullable Object> Constructors(Box<W> in, E e, int unused) {
+                  // BUG: Diagnostic contains: type variable W of the constructor of Test$Constructors(Box<? extends W>, E) is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument W for ? extends W admits null, since W of the constructor of Test$Constructors(Box<W>, E, int) has a @Nullable upper bound
+                  new Constructors<>(in, "x");
+                }
+              }
+              static class FromTheTarget<X extends @Nullable Object> {
+                interface Box<V extends @Nullable Object> {}
+                static <U> Box<? super Box<? extends U>> make() {
+                  throw new UnsupportedOperationException();
+                }
+                void assigned() {
+                  // BUG: Diagnostic contains: the type argument X for ? extends U admits null, since X of FromTheTarget has a @Nullable upper bound
+                  Box<? super Box<X>> box = make();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aTypeVariableUnderInferenceInAnEnclosingCallDoesNotCountAsAdmittingNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.AbstractMap;
+            import java.util.List;
+            import java.util.Map;
+            import java.util.PriorityQueue;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <A extends @Nullable Object, B extends @Nullable Object> B apply(A a, Function<A, B> f) {
+                return f.apply(a);
+              }
+              static <E extends @Nullable Object, R extends @Nullable Object> R withList(
+                  List<E> list, Function<List<E>, R> f) {
+                return f.apply(list);
+              }
+              static <E extends @Nullable Object, R extends @Nullable Object> R withWildcardList(
+                  List<? extends E> list, Function<List<? extends E>, R> f) {
+                return f.apply(list);
+              }
+              static <K, V extends @Nullable Object, R extends @Nullable Object> R withMap(
+                  Map<K, V> map, Function<Map<K, V>, R> f) {
+                return f.apply(map);
+              }
+              static <U extends @Nullable Object> U identity(U u) {
+                return u;
+              }
+              static int typeArgumentIntoACopy(List<String> list) {
+                return withList(list, l -> List.copyOf(l).size());
+              }
+              static int wildcardTypeArgumentIntoACopy(List<String> list) {
+                return withWildcardList(list, l -> List.copyOf(l).size());
+              }
+              static int typeArgumentIntoAMapCopy(Map<String, String> map) {
+                return withMap(map, m -> Map.copyOf(m).size());
+              }
+              static int typeArgumentIntoADiamond(List<String> list) {
+                return withList(list, l -> new PriorityQueue<>(l).size());
+              }
+              static int valueThroughACall(String s) {
+                return apply(s, x -> List.of(x).get(0)).length();
+              }
+              static int valueThroughADiamond(String s) {
+                return apply(s, x -> new AbstractMap.SimpleEntry<>(x, 1).getKey()).length();
+              }
+              static int valueThroughALocal(String s) {
+                return apply(s, x -> {
+                  var y = identity(x);
+                  return y;
+                }).length();
+              }
+              static <U extends @Nullable Object> U pick(U a, U b) {
+                return a;
+              }
+              static int valueJoinedWithAnotherType(String s) {
+                return apply(s, x -> pick(x, 1).hashCode());
+              }
+              static int valueOfAWildcardTypeJoinedWithAnotherType(List<String> list) {
+                return withWildcardList(list, l -> pick(l.get(0), 1).hashCode());
+              }
+              static int nullableTypeArgumentIntoACopy(List<@Nullable String> list) {
+                // BUG: Diagnostic contains: inference failure
+                return withList(list, l -> List.copyOf(l).size());
+              }
+              void declaredTypeVariableIntoACopy(List<T> list) {
+                // BUG: Diagnostic contains: inference failure
+                List.copyOf(list);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void anInferredSelfReferentialWildcardArgumentIsCheckedOnce() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface Node<V extends @Nullable Object, N extends Node<?, ?>> {}
+              static class Holder<E> {
+                <W> Holder(List<W> list, E e) {}
+              }
+              static class NullableHolder<E extends @Nullable Object> {
+                <W> NullableHolder(List<W> list, E e) {}
+              }
+              Object listOfNodes(List<Node<?, ?>> list) {
+                return new Holder<>(list, "x");
+              }
+              Object listOfListsOfNodes(List<List<Node<?, ?>>> list) {
+                return new Holder<>(list, "x");
+              }
+              Object listOfNullableNodes(List<@Nullable Node<?, ?>> list) {
+                // BUG: Diagnostic contains: inference failure
+                return new Holder<>(list, "x");
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void
+      anEnhancedForOverAnInferredContainerWhoseElementTypeExcludesNullReadsANonNullElement() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.List;
+            import java.util.Map;
+            import java.util.Objects;
+            import java.util.Set;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <E extends @Nullable Object> List<E> nullableListOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> nonNullListOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<? extends E> nonNullWildcardListOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              void callResult(T t) {
+                if (t != null) {
+                  for (var x : nonNullListOf(t)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultWithAWildcard(T t) {
+                if (t != null) {
+                  for (var x : nonNullWildcardListOf(t)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultWithADeclaredLoopVariable(T t) {
+                if (t != null) {
+                  for (T x : List.of(t)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultAfterRequireNonNull(T t) {
+                T checked = Objects.requireNonNull(t);
+                for (var x : Set.of(checked)) {
+                  x.hashCode();
+                }
+              }
+              void memberOfACallResult(T t) {
+                if (t != null) {
+                  for (var x : Map.of("k", t).values()) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void inferredLocal(T t) {
+                if (t != null) {
+                  var list = List.of(t);
+                  for (var x : list) {
+                    x.hashCode();
+                  }
+                }
+              }
+              static <I extends @Nullable Integer> int unboxed(I i) {
+                int sum = 0;
+                if (i != null) {
+                  for (int x : List.of(i)) {
+                    sum += x;
+                  }
+                }
+                return sum;
+              }
+              static class Holder<E> {
+                List<E> elements() {
+                  throw new UnsupportedOperationException();
+                }
+                List<@Nullable E> nullableElements() {
+                  throw new UnsupportedOperationException();
+                }
+              }
+              static <E> Holder<E> holderOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              @NullUnmarked
+              static class Legacy {
+                static <E> List<E> listOf(E e) {
+                  throw new UnsupportedOperationException();
+                }
+              }
+              void inferredLocalPassedToAnotherCall(T t) {
+                if (t != null) {
+                  var list = List.of(t);
+                  // a false positive: the type of the local does not tell that it holds no null
+                  // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                  List.copyOf(list);
+                }
+              }
+              void declaredLocalPassedToAnotherCall(T t) {
+                if (t != null) {
+                  List<T> list = List.of(t);
+                  // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                  List.copyOf(list);
+                }
+              }
+              void copyThatAdmitsNull(T t, T other) {
+                if (t != null) {
+                  var list = new ArrayList<>(List.of(t));
+                  list.add(other);
+                  for (var x : list) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultOfUnmarkedCode(T t) {
+                if (t != null) {
+                  for (var x : Legacy.listOf(t)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void memberOfACallResultWithAnAnnotatedElementType(T t) {
+                if (t != null) {
+                  for (var x : holderOf(t).elements()) {
+                    x.hashCode();
+                  }
+                  for (var x : holderOf(t).nullableElements()) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultWhoseElementTypeAdmitsNull(T t) {
+                if (t != null) {
+                  for (var x : nullableListOf(t)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void declaredLocal(T t) {
+                if (t != null) {
+                  List<T> list = List.of(t);
+                  for (var x : list) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void parameter(List<T> list) {
+                for (var x : list) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aLoopOverACallResultReadsANonNullElementOnlyWhereNoArgumentCanHideANull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Collection;
+            import java.util.Comparator;
+            import java.util.List;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<E> {
+                Box(E e) {}
+                Box(List<E> list, int size) {}
+                Box(Collection<? extends E> c, String name) {}
+                List<E> all() {
+                  throw new UnsupportedOperationException();
+                }
+                List<E> plus(List<E> list) {
+                  throw new UnsupportedOperationException();
+                }
+                List<E> plusAll(Collection<? extends E> c) {
+                  throw new UnsupportedOperationException();
+                }
+                List<E> plusAllNullable(Collection<? extends @Nullable E> c) {
+                  throw new UnsupportedOperationException();
+                }
+                List<E> sortedBy(Comparator<? super E> c) {
+                  throw new UnsupportedOperationException();
+                }
+              }
+              List<T> values = List.of();
+              static <E> List<E> sameList(List<E> list) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> copy(Collection<? extends E> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> withoutNulls(E e, Collection<? extends @Nullable E> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> supplied(Supplier<? extends E> s) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> sorted(E e, Comparator<? super E> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> listOfArray(E[] array) {
+                throw new UnsupportedOperationException();
+              }
+              @SafeVarargs
+              static <E> List<E> listOfAll(E... values) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> listWithOptional(E e, @Nullable Collection<? extends E> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <E, F extends @Nullable Object> List<E> listBesideAnother(E e, List<F> other) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> flatten(List<? extends List<E>> lists) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<@Nullable E> listOfNullable(E e) {
+                throw new UnsupportedOperationException();
+              }
+              @SafeVarargs
+              static <E> List<E> join(List<E> first, E... rest) {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object> List<U> nullableSameList(List<U> list) {
+                throw new UnsupportedOperationException();
+              }
+              void nestedCallThatExcludesNull(T t) {
+                if (t != null) {
+                  for (var x : copy(List.of(t))) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nestedCallsInAConditional(T t, boolean b) {
+                if (t != null) {
+                  for (var x : copy(b ? List.of(t) : (List.of(t, t)))) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nestedCallThatAdmitsNull(List<T> list) {
+                for (var x : copy(nullableSameList(list))) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void oneBranchOfAConditionalThatAdmitsNull(T t, List<T> list, boolean b) {
+                if (t != null) {
+                  for (var x : copy(b ? List.of(t) : nullableSameList(list))) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void listOfTheTypeVariable(List<T> list) {
+                // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                for (var x : copy(list)) {
+                  x.hashCode();
+                }
+              }
+              void listOfAWildcard(List<? extends T> list) {
+                for (var x : copy(list)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void listOfANonNullWildcard(List<? extends @NonNull T> list) {
+                for (var x : copy(list)) {
+                  x.hashCode();
+                }
+              }
+              void castToAListOfAWildcard(Object o) {
+                for (var x : copy((List<? extends T>) o)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              @SuppressWarnings("rawtypes")
+              void rawArgument(T t, List list) {
+                if (t != null) {
+                  for (Object x : listWithOptional(t, list)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nullLiteral(T t) {
+                if (t != null) {
+                  for (var x : listWithOptional(t, null)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void listForATypeVariableThatTheResultDoesNotMention(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : listBesideAnother(t, list)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nestedListForAWildcardParameter(List<List<T>> lists) {
+                for (var x : flatten(lists)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void nestedCallWithANullableElement(T t) {
+                if (t != null) {
+                  // BUG: Diagnostic contains: inference failure
+                  for (var x : copy(listOfNullable(t))) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void listForAListParameter(List<T> list) {
+                for (var x : sameList(list)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void lambda(T t) {
+                for (var x : supplied(() -> t)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              T value() {
+                throw new UnsupportedOperationException();
+              }
+              void methodReference() {
+                for (var x : supplied(this::value)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void consumerOfTheElementType(T t, Comparator<T> c) {
+                if (t != null) {
+                  for (var x : sorted(t, c)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void lambdaThatConsumesTheElementType(T t) {
+                if (t != null) {
+                  for (var x : sorted(t, (a, b) -> 0)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void consumerPassedToAMember(T t, Comparator<T> c) {
+                if (t != null) {
+                  for (var x : new Box<>(t).sortedBy(c)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void consumerOfAWildcard(T t, Comparator<? super T> c) {
+                if (t != null) {
+                  for (var x : sorted(t, c)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void listBeforeVariableArguments(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : join(list, t, t)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void variableArguments(T t) {
+                if (t != null) {
+                  for (var x : listOfAll(t, t)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void arrayForVariableArguments(T[] array) {
+                for (var x : listOfAll(array)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void array(T[] array) {
+                for (var x : listOfArray(array)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void explicitTypeArgument(T t) {
+                for (var x : List.<T>of(t)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void diamond(T t) {
+                if (t != null) {
+                  for (var x : new Box<>(t).all()) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void anonymousDiamond(T t) {
+                if (t != null) {
+                  for (var x : new Box<>(t) {}.all()) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void field() {
+                for (var x : this.values) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void listPassedToAMember(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plus(list)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void listPassedToAWildcardOfAMember(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plusAll(list)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void nonNullListPassedToAWildcardOfAMember(T t, List<@NonNull T> list) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plusAll(list)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nullableListPassedToAWildcardOfAMember(T t, List<@Nullable T> list) {
+                if (t != null) {
+                  // BUG: Diagnostic contains: source has @Nullable T where target requires T
+                  for (var x : new Box<>(t).plusAll(list)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void nullableListForAWildcardWithANullableBound(T t, List<@Nullable T> list) {
+                if (t != null) {
+                  for (var x : withoutNulls(t, list)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void listForAWildcardWithANullableBound(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : withoutNulls(t, list)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void listForAWildcardWithANullableBoundOfAMember(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plusAllNullable(list)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void nestedCallPassedToAWildcardOfAMember(T t) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plusAll(List.of(t))) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void diamondTakingAWildcard(List<T> list) {
+                // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                for (var x : new Box<>(list, "x").all()) {
+                  x.hashCode();
+                }
+              }
+              void diamondTakingAList(List<T> list) {
+                for (var x : new Box<>(list, 1).all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void explicitClassTypeArgument(T t) {
+                for (var x : new Box<T>(t).all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aMemberOfACallResultExcludesNullOnlyWhereTheTypeBeforeInferenceIsOfItsClass() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.Objects;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<E> {
+                Box(E e) {}
+                List<E> all() {
+                  throw new UnsupportedOperationException();
+                }
+                Box<E> self() {
+                  return this;
+                }
+              }
+              interface NonNullList<E> extends List<E> {
+                NonNullList<E> tail();
+              }
+              static <E> E same(E e) {
+                return e;
+              }
+              static <E, B extends Box<E>> B boxOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              void constructedBox(T t) {
+                if (t != null) {
+                  for (var x : new Box<>(t).all()) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void typeVariableBoundedByTheClass(T t) {
+                if (t != null) {
+                  for (var x : boxOf(t).all()) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void argumentReturnedAsATypeVariable(Box<T> box) {
+                for (var x : same(box).all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void argumentOfRequireNonNull(Box<T> box) {
+                for (var x : Objects.requireNonNull(box).all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void chainedMember(Box<T> box) {
+                for (var x : same(box).self().all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void elementOfACallResult(Box<T> box) {
+                for (var x : List.of(box).get(0).all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void varLocal(Box<T> box) {
+                var held = same(box);
+                for (var x : held.all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void listReturnedAsATypeVariable(List<T> list) {
+                for (var x : same(list)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void memberThatReturnsItsClass(NonNullList<T> list) {
+                for (var x : same(list).tail()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aLoopOverACallResultReadsANullableElementWhereInferenceFailuresAreNotReported() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of(
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:WarnOnGenericInferenceFailure=false")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              void listOfTheTypeVariable(List<T> list) {
+                for (var x : List.copyOf(list)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void nestedCallThatExcludesNull(T t) {
+                if (t != null) {
+                  for (var x : List.copyOf(List.of(t))) {
+                    x.hashCode();
+                  }
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aLoopOverAVarLocalReadsANonNullElementOnlyWhereTheLocalIsNeverAssignedAgain() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <E> List<E> nonNullListOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> sameList(List<E> list) {
+                throw new UnsupportedOperationException();
+              }
+              void neverAssignedAgain(T t) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  for (var x : list) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void memberOfACopy(T t) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  var copy = list;
+                  for (var x : copy.subList(0, 1)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void loopVariable(List<List<T>> lists) {
+                for (var inner : lists) {
+                  for (var x : inner) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void assignedAgain(T t, List<T> other, boolean b) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  if (b) {
+                    list = other;
+                  }
+                  for (var x : list) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                  // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                  List.copyOf(list);
+                }
+              }
+              void initializedWithAListThatAdmitsNull(List<T> other) {
+                var list = sameList(other);
+                for (var x : list) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void elementAddedLater(T t, T other) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  // a false negative: passing a T for an E that excludes null is not reported (#2196)
+                  list.add(other);
+                  for (var x : list) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void elementsAddedLater(T t, List<T> other) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  // a false negative: passing a List<T> for a Collection<? extends E> is not reported (#2196)
+                  list.addAll(other);
+                  for (var x : list) {
+                    x.hashCode();
+                  }
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aValueOfANonNullTypeArgumentKeepsNoInferredNullnessOutsideItsLoop() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <E> E nonNullFirst(List<E> list) {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object> U pick(U a, U b) {
+                return a;
+              }
+              static <E> List<E> nonNullListOf(E a, E b) {
+                throw new UnsupportedOperationException();
+              }
+              void valueReadFromAWildcard(List<? extends T> list) {
+                var first = nonNullFirst(list);
+                var picked = pick(first, "x");
+              }
+              static <R, S extends @Nullable R> void listUnderASuperWildcard(S s, R r) {
+                var list = nonNullListOf(s, r);
+                // BUG: Diagnostic contains: source has @NonNull R where target requires a supertype of @Nullable R
+                List<? super @Nullable R> sink = list;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aGenericMethodReferenceKeepsTheNestedAnnotationsOfTheFunctionalInterface() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Collection;
+            import java.util.List;
+            import java.util.Map;
+            import java.util.function.BiFunction;
+            import java.util.function.Consumer;
+            import java.util.function.Function;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <V> V identity(V v) {
+                return v;
+              }
+              static <V extends @Nullable Object> V nullableIdentity(V v) {
+                return v;
+              }
+              static <V> List<V> wrap(V v) {
+                throw new UnsupportedOperationException();
+              }
+              static <V> V make() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> V second(V a, V b) {
+                return b;
+              }
+              @SafeVarargs
+              static <V> List<V> many(V... vs) {
+                throw new UnsupportedOperationException();
+              }
+              static <V, W> Map<V, W> two(V v, W w) {
+                throw new UnsupportedOperationException();
+              }
+              static <V> @Nullable V orNull(@Nullable V a, V b) {
+                return a;
+              }
+              <V> V member(V v) {
+                return v;
+              }
+              <X> void function(X x, Function<List<@Nullable T>, List<@Nullable T>> f) {}
+              <X> void wrapping(X x, Function<List<@Nullable T>, List<List<@Nullable T>>> f) {}
+              <X> void supplying(X x, Supplier<List<@Nullable T>> f) {}
+              <X> void supplyingLists(X x, Supplier<List<List<@Nullable T>>> f) {}
+              <X> void supplyingCollections(X x, Supplier<Collection<List<@Nullable T>>> f) {}
+              <X> void consuming(X x, Consumer<List<@Nullable T>> f) {}
+              <X> void combining(X x, BiFunction<List<@Nullable T>, List<@Nullable T>, List<@Nullable T>> f) {}
+              <X> void collecting(
+                  X x,
+                  BiFunction<List<@Nullable T>, List<@Nullable T>, Collection<List<@Nullable T>>> f) {}
+              <X> void mapping(
+                  X x, BiFunction<List<T>, List<@Nullable T>, Map<List<T>, List<@Nullable T>>> f) {}
+              <X> void nullable(
+                  X x,
+                  BiFunction<@Nullable List<@Nullable T>, List<@Nullable T>, @Nullable List<@Nullable T>>
+                      f) {}
+              <X> void unbound(X x, BiFunction<Test<T>, List<@Nullable T>, List<@Nullable T>> f) {}
+              <X> void array(X x, Function<@Nullable T[], @Nullable T[]> f) {}
+              void nonGeneric(Function<List<@Nullable T>, List<@Nullable T>> f) {}
+              void oneAnnotationThroughout() {
+                function("x", Test::identity);
+                function("x", Test::nullableIdentity);
+                function("x", this::member);
+                wrapping("x", Test::wrap);
+                supplying("x", Test::make);
+                supplyingLists("x", Test::many);
+                supplyingCollections("x", Test::many);
+                consuming("x", Test::wrap);
+                combining("x", Test::second);
+                collecting("x", Test::many);
+                mapping("x", Test::two);
+                nullable("x", Test::orNull);
+                unbound("x", Test::member);
+                array("x", Test::identity);
+                nonGeneric(Test::identity);
+              }
+              <X> void adding(X x, Function<List<T>, List<@Nullable T>> f) {}
+              void nonGenericAdding(Function<List<T>, List<@Nullable T>> f) {}
+              <X> void mixing(X x, BiFunction<List<@Nullable T>, List<T>, List<@Nullable T>> f) {}
+              <X> void swapping(X x, BiFunction<List<T>, List<@Nullable T>, Map<List<T>, List<T>>> f) {}
+              void anAnnotationThatDiffersBetweenTwoUsesOfOneVariable() {
+                // BUG: Diagnostic contains: referenced method returns List<T>, but functional interface method returns List<@Nullable T>
+                adding("x", Test::identity);
+                // BUG: Diagnostic contains: referenced method returns List<T>, but functional interface method returns List<@Nullable T>
+                nonGenericAdding(Test::identity);
+                // BUG: Diagnostic contains: parameter type of referenced method is List<@Nullable T>, but parameter in functional interface method has type List<T>
+                mixing("x", Test::second);
+                // BUG: Diagnostic contains: referenced method returns Map<List<T>, List<@Nullable T>>, but functional interface method returns Map<List<T>, List<T>>
+                swapping("x", Test::two);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aGenericMethodReferenceIsCheckedAgainstTheNestedAnnotationsOfAWildcardTarget() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.function.Function;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <V> List<V> make() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<V> wrap(V v) {
+                throw new UnsupportedOperationException();
+              }
+              void producer(Supplier<List<? extends List<@Nullable T>>> s) {}
+              void consumer(Supplier<List<? super List<@Nullable T>>> s) {}
+              <X extends @Nullable Object> void genericProducer(
+                  X x, Supplier<List<? extends List<@Nullable X>>> s) {}
+              void wrapping(Function<List<@Nullable T>, List<? extends List<@Nullable T>>> f) {}
+              void dropping(Function<List<@Nullable T>, List<? extends List<T>>> f) {}
+              void references(T t) {
+                producer(Test::make);
+                consumer(Test::make);
+                genericProducer(t, Test::make);
+                wrapping(Test::wrap);
+                // BUG: Diagnostic contains: referenced method returns List<List<@Nullable T>>, but functional interface method returns List<? extends List<T>>
+                dropping(Test::wrap);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aTypeVariableNestedBelowAWildcardOfTheTargetTakesTheAnnotationsOfTheTarget() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.Collection;
+            import java.util.List;
+            import java.util.function.Function;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<E> {
+                class Inner {}
+              }
+              static <V> List<List<V>> lists() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<V[]> arrays() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<Box<V>> boxes() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<Box<V>.Inner> innerClasses() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<List<List<V>>> listsOfLists() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<List<V[]>> listsOfArrays() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<List<V>[]> arraysOfLists() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<List<V>> wrap(V v) {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<V[]> wrapInArray(V v) {
+                throw new UnsupportedOperationException();
+              }
+              void extendsList(Supplier<List<? extends List<List<@Nullable T>>>> s) {}
+              void superList(Supplier<List<? super List<List<@Nullable T>>>> s) {}
+              void extendsArray(Supplier<List<? extends List<@Nullable T>[]>> s) {}
+              void extendsBox(Supplier<List<? extends Box<List<@Nullable T>>>> s) {}
+              void extendsInner(Supplier<List<? extends Box<List<@Nullable T>>.Inner>> s) {}
+              void extendsListOfLists(Supplier<List<? extends List<List<List<@Nullable T>>>>> s) {}
+              void nestedWildcards(Supplier<List<? extends List<? extends List<List<@Nullable T>>>>> s) {}
+              void extendsListOfArrays(Supplier<List<? extends List<List<@Nullable T>[]>>> s) {}
+              void extendsArrayOfLists(Supplier<List<? extends List<List<@Nullable T>>[]>> s) {}
+              void extendsSupertype(Supplier<List<? extends Collection<List<@Nullable T>>>> s) {}
+              void superSubtype(Supplier<List<? super ArrayList<List<@Nullable T>>>> s) {}
+              void extendsObject(Supplier<List<? extends Object>> s) {}
+              void wrapping(Function<List<@Nullable T>, List<? extends List<List<@Nullable T>>>> f) {}
+              void dropping(Function<List<@Nullable T>, List<? extends List<List<T>>>> f) {}
+              void droppingInSuper(Function<List<@Nullable T>, List<? super List<List<T>>>> f) {}
+              void droppingInArray(Function<List<@Nullable T>, List<? extends List<T>[]>> f) {}
+              void references() {
+                extendsList(Test::lists);
+                superList(Test::lists);
+                extendsArray(Test::arrays);
+                extendsBox(Test::boxes);
+                extendsInner(Test::innerClasses);
+                extendsListOfLists(Test::listsOfLists);
+                nestedWildcards(Test::lists);
+                nestedWildcards(Test::listsOfLists);
+                extendsListOfArrays(Test::listsOfArrays);
+                extendsArrayOfLists(Test::arraysOfLists);
+                extendsSupertype(Test::lists);
+                superSubtype(Test::lists);
+                extendsObject(Test::arrays);
+                wrapping(Test::wrap);
+                // BUG: Diagnostic contains: referenced method returns List<List<List<@Nullable T>>>, but functional interface method returns List<? extends List<List<T>>>
+                dropping(Test::wrap);
+                // BUG: Diagnostic contains: referenced method returns List<List<List<@Nullable T>>>, but functional interface method returns List<? super List<List<T>>>
+                droppingInSuper(Test::wrap);
+                // BUG: Diagnostic contains: referenced method returns List<List<@Nullable T> []>, but functional interface method returns List<? extends List<T> []>
+                droppingInArray(Test::wrapInArray);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * The reports on {@code identity} show that the setup reports a mismatch where javac infers the
+   * class of the argument.
+   */
+  @Test
+  public void aGenericMethodReferenceIsAcceptedWhereJavacInfersAnotherClassThanThatOfTheArgument() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.LinkedList;
+            import java.util.List;
+            import java.util.function.BiConsumer;
+            import java.util.function.BiFunction;
+            import java.util.function.Function;
+            import java.util.function.ToIntFunction;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <V> V identity(V v) {
+                return v;
+              }
+              static <V> V second(V a, V b) {
+                return b;
+              }
+              static <V> V head(List<V> list) {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<V> same(List<V> list) {
+                return list;
+              }
+              static <V> int size(List<? extends V> list) {
+                return 0;
+              }
+              interface Base {}
+              interface Named {}
+              static class First implements Base, Named {}
+              static class Second implements Base, Named {}
+              interface ThreeArguments<A, B, C, R extends @Nullable Object> {
+                R apply(A a, B b, C c);
+              }
+              static <V> V besideStrings(V v, List<? extends List<String>> strings) {
+                return v;
+              }
+              static <V extends @Nullable Object, W> W besideCapture(List<V> list, W w) {
+                return w;
+              }
+              static <V, W> W besideLeastUpperBound(V a, V b, W w) {
+                return w;
+              }
+              void leastUpperBound(
+                  BiFunction<ArrayList<@Nullable T>, LinkedList<@Nullable T>, List<@Nullable T>> f) {}
+              void leastUpperBoundOfArguments(
+                  BiConsumer<ArrayList<@Nullable T>, LinkedList<@Nullable T>> f) {}
+              void leastUpperBoundWithoutATypeVariable(
+                  BiFunction<ArrayList<@Nullable String>, LinkedList<String>, List<? extends @Nullable String>> f) {}
+              void supertype(BiFunction<ArrayList<@Nullable T>, List<@Nullable T>, List<@Nullable T>> f) {}
+              void arrays(
+                  BiFunction<ArrayList<@Nullable T>[], List<@Nullable T>[], List<@Nullable T>[]> f) {}
+              void capture(Function<List<? extends List<@Nullable T>>, List<@Nullable T>> f) {}
+              void lowerBoundedCapture(
+                  Function<List<? super List<@Nullable T>>, List<? super List<@Nullable T>>> f) {}
+              void wildcardParameter(ToIntFunction<List<ArrayList<@Nullable T>>> f) {}
+              void subclass(Function<ArrayList<@Nullable T>, List<@Nullable T>> f) {}
+              void adding(Function<ArrayList<T>, List<@Nullable T>> f) {}
+              void dropping(Function<ArrayList<@Nullable T>, List<T>> f) {}
+              void droppingBesideStrings(
+                  BiFunction<ArrayList<@Nullable T>, List<? extends List<String>>, List<T>> f) {}
+              void droppingBesideACapture(
+                  BiFunction<List<? extends T>, ArrayList<@Nullable T>, List<T>> f) {}
+              void droppingBesideALeastUpperBound(
+                  ThreeArguments<First, Second, ArrayList<@Nullable T>, List<T>> f) {}
+              void references() {
+                leastUpperBound(Test::second);
+                leastUpperBoundOfArguments(Test::second);
+                leastUpperBoundWithoutATypeVariable(Test::second);
+                supertype(Test::second);
+                arrays(Test::second);
+                capture(Test::head);
+                lowerBoundedCapture(Test::same);
+                wildcardParameter(Test::size);
+                subclass(Test::identity);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<T>, but functional interface method returns List<@Nullable T>
+                adding(Test::identity);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<@Nullable T>, but functional interface method returns List<T>
+                dropping(Test::identity);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<@Nullable T>, but functional interface method returns List<T>
+                droppingBesideStrings(Test::besideStrings);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<@Nullable T>, but functional interface method returns List<T>
+                droppingBesideACapture(Test::besideCapture);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<@Nullable T>, but functional interface method returns List<T>
+                droppingBesideALeastUpperBound(Test::besideLeastUpperBound);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void
+      aGenericMethodReferenceWhoseVariableNestsANullableTypeIsRejectedUnderAnInferredFormal() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.Collections;
+            import java.util.List;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static <X extends @Nullable Object> X head(List<X> list) {
+                throw new UnsupportedOperationException();
+              }
+              static class Mapped<E extends @Nullable Object> {
+                <P extends @Nullable Object> Mapped(P p, Function<P, E> f) {}
+              }
+              static <P extends @Nullable Object, E extends @Nullable Object> void map(P p, Function<P, E> f) {}
+              void nullableElements(List<@Nullable String> list) {
+                // false positives: no nested annotation of P reaches the type variable of the reference
+                // BUG: Diagnostic contains: parameter type of referenced method is List<String>, but parameter in functional interface method has type List<@Nullable String>
+                new Mapped<>(list, Test::head);
+                // BUG: Diagnostic contains: parameter type of referenced method is List<? extends String>, but parameter in functional interface method has type List<@Nullable String>
+                new Mapped<>(list, Collections::unmodifiableList);
+                // BUG: Diagnostic contains: parameter type of referenced method is List<String>, but parameter in functional interface method has type List<@Nullable String>
+                map(list, Test::head);
+              }
+              void constructorReference(List<@Nullable String> list) {
+                new Mapped<>(list, ArrayList::new);
+              }
+              void nonNullElements(List<String> list) {
+                new Mapped<>(list, Test::head);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aValueReadFromACaptureIsRejectedByItsOwnContainerWhereItsUpperBoundAdmitsNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.Consumer;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              interface Cell<V extends @Nullable Object> {
+                V get();
+                void set(V v);
+              }
+              static <U extends @Nullable Object> void with(Cell<U> cell, Consumer<Cell<U>> consumer) {}
+              void superTypeVariable(Cell<? super T> cell) {
+                // a false positive: the value has the type of the parameter, but is read as @Nullable Object
+                // BUG: Diagnostic contains: passing @Nullable parameter 'c.get()' where @NonNull is required
+                with(cell, c -> c.set(c.get()));
+              }
+              void unbounded(Cell<?> cell) {
+                // a false positive, for the same reason
+                // BUG: Diagnostic contains: passing @Nullable parameter 'c.get()' where @NonNull is required
+                with(cell, c -> c.set(c.get()));
+              }
+              void extendsTypeVariable(Cell<? extends T> cell) {
+                with(cell, c -> c.set(c.get()));
+              }
+              void dereferenced(Cell<? super T> cell) {
+                // BUG: Diagnostic contains: dereferenced expression 'c.get()' is @Nullable
+                with(cell, c -> c.get().hashCode());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void argumentsWithDifferentTypeArgumentsAreRejectedEvenWhereAWildcardFitsBoth() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<V extends @Nullable Object> {}
+              static class Pair<E> {
+                <W> Pair(W a, W b, E e) {}
+              }
+              static <E extends @Nullable Object> List<E> listOf(E a, E b) {
+                throw new UnsupportedOperationException();
+              }
+              static <W> void pair(W a, W b) {}
+              void nestedCallFirst(T t, List<String> strings) {
+                // a false positive: List<? extends @Nullable Object> fits both arguments (#1932)
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable Object
+                listOf(listOf(t, "a"), strings).size();
+              }
+              void nestedCallLast(T t, List<String> strings) {
+                // a false positive: List<? extends @Nullable Object> fits both arguments (#1932)
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable Object where target requires String
+                listOf(strings, listOf(t, "a")).size();
+              }
+              void genericConstructor(Box<?> any, Box<String> string) {
+                // a false positive: Box<? extends @Nullable Object> fits both arguments (#1932)
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for V of Box: source has @Nullable Object where target requires Object
+                new Pair<>(any, string, "x");
+              }
+              void genericMethod(Box<?> any, Box<String> string) {
+                pair(any, string);
+              }
+              void nestedCallWithoutATypeVariable(List<String> strings) {
+                listOf(listOf(1, "a"), strings).size();
               }
             }
             """)
@@ -4158,7 +5564,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 var c = new C<>(a, b);
               }
               void genericMethod(List<T> a, List<@Nullable T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable T, required T
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable T where target requires T
                 m(a, b);
               }
               void genericMethodReferenceUnderAGenericCall() {
@@ -4171,10 +5577,9 @@ public class WildcardTests extends NullAwayTestsBase {
                 var c =
                     new ListAndElement<>(
                         // a false positive that JSpecifyExperimental removes
-                        // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required W
+                        // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires W
                         l,
-                        // a false positive: W of a generic constructor at a diamond is not inferred
-                        // (#1825)
+                        // a false positive: the check of a null argument ignores the nullness inferred for W (#1825)
                         // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                         null,
                         "x");
@@ -4182,12 +5587,9 @@ public class WildcardTests extends NullAwayTestsBase {
               void genericMethodReferenceUnderADiamond(@Nullable String s) {
                 var mapped =
                     new Mapped<>(
-                        // a false positive: W of a generic constructor at a diamond is not inferred
-                        // (#1825)
+                        // a false positive: the check of a null argument ignores the nullness inferred for W (#1825)
                         // BUG: Diagnostic contains: passing @Nullable parameter 's' where @NonNull is required
                         s,
-                        // a false positive that JSpecifyExperimental removes
-                        // BUG: Diagnostic contains: parameter u of referenced method is @NonNull
                         Test::nullableIdentity);
               }
             }
@@ -4196,8 +5598,7 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
-  public void
-      aCaptureOfAWildcardBoundedByATypeVariableChangesNoReportWithoutJSpecifyExperimental() {
+  public void aCaptureOfAWildcardBoundedByATypeVariableIsReadWithoutJSpecifyExperimental() {
     makeTestHelperWithArgs(
             List.of(
                 "-XepOpt:NullAway:OnlyNullMarked=true",
@@ -4208,6 +5609,7 @@ public class WildcardTests extends NullAwayTestsBase {
             "Test.java",
             """
             import java.util.List;
+            import java.util.function.Consumer;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
@@ -4239,6 +5641,16 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               T memberCallResultReturnedAsTheTypeVariable(Box<? extends T> b) {
                 return ret(b.get());
+              }
+              static class Cell<X extends @Nullable Object> {
+                X get() {
+                  throw new UnsupportedOperationException();
+                }
+                void set(X x) {}
+                void each(Consumer<Cell<X>> f) {}
+              }
+              void memberCallResultIntoItsOwnContainer(Cell<? extends T> c) {
+                c.each(k -> k.set(k.get()));
               }
               void memberCallResultIntoANonNullParameter(Box<? extends T> b) {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'b.get()'
@@ -4286,7 +5698,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 var s = new Sink<>(new java.util.ArrayList<Object>());
               }
               void typeVariable(Box<T> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required T
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires @NonNull T
                 Object o = nonNullVariable(b);
               }
               void typeVariableIntoADiamond(Box<T> b) {
@@ -4295,7 +5707,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 var c = new GenericConstructor<>(b);
               }
               void nullableTypeArgumentIntoADiamond(Box<@Nullable String> b) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required W
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has @Nullable String where target requires W
                 var c = new GenericConstructor<>(b);
               }
               static <R extends @Nullable Object, U extends R> R viaBound(U a, U b) {
@@ -4344,15 +5756,15 @@ public class WildcardTests extends NullAwayTestsBase {
                 Box<? extends T> get();
                 Box<? extends @NonNull T> getNonNull();
                 default Box<? extends Object> passCall() {
-                  // BUG: Diagnostic contains: found:    Box<capture of ? extends T>
+                  // BUG: Diagnostic contains: source: Box<capture of ? extends T>
                   return get();
                 }
                 default Box<? extends Object> passVariable(Box<? extends T> b) {
-                  // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                   return b;
                 }
                 default void assignCall() {
-                  // BUG: Diagnostic contains: found:    Box<capture of ? extends T>
+                  // BUG: Diagnostic contains: source: Box<capture of ? extends T>
                   Box<? extends Object> x = get();
                 }
                 default Box<? extends Object> passNonNullCall() {
@@ -4387,7 +5799,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 RunnableBox<? extends V> loadAll();
                 // the capture's bound is V & @Nullable Runnable, and neither element excludes null
                 default RunnableBox<? extends @NonNull Runnable> pass() {
-                  // BUG: Diagnostic contains: found:    RunnableBox<capture of ? extends V>
+                  // BUG: Diagnostic contains: source: RunnableBox<capture of ? extends V>
                   return loadAll();
                 }
               }
@@ -4403,7 +5815,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 // the capture's bound @Nullable AutoCloseable & @Nullable Runnable has no element
                 // that excludes null; javac adds an implicit Object element that is not written
                 default RunnableBox<? extends @NonNull Runnable> pass() {
-                  // BUG: Diagnostic contains: found:    RunnableBox<capture of ? extends @Nullable AutoCloseable>
+                  // BUG: Diagnostic contains: source: RunnableBox<capture of ? extends @Nullable AutoCloseable>
                   return load();
                 }
               }
@@ -4412,7 +5824,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 RunnableBox<? extends V> loadAll();
                 // V reaches W only through the nullable link V extends @Nullable W
                 default RunnableBox<? extends W> pass() {
-                  // BUG: Diagnostic contains: found:    RunnableBox<capture of ? extends V>
+                  // BUG: Diagnostic contains: source: RunnableBox<capture of ? extends V>
                   return loadAll();
                 }
               }
@@ -4554,11 +5966,11 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               void anExplicitlyNullableTypeArgument(
                   Box<@Nullable String> nullable, List<@Nullable String> source, List<String> target) {
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable String, required U
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has @Nullable String where target requires U
                 new StrictConsumer(nullable);
-                // BUG: Diagnostic contains: found:    List<@Nullable String>
+                // BUG: Diagnostic contains: source: List<@Nullable String>
                 new Copier(source, target);
-                // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends U>
+                // BUG: Diagnostic contains: inference failure: type variable U is constrained to be @Nullable, but its upper bound requires it to be @NonNull
                 useBoxes(Test::take);
               }
               void explicitMethodReferenceTypeArguments() {
@@ -4571,7 +5983,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 useSink(Test::takeNonNull);
               }
               <U extends @Nullable Object> void aTypeVariableInScope(Box<U> box) {
-                // BUG: Diagnostic contains: found:    Box<U>
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has U where target requires Object
                 Box<? extends Object> nonNull = box;
               }
               void referencedBeforeItsDeclaration() {
@@ -4579,7 +5991,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               static <U extends @Nullable Object> List<U> boxed(U value) {
                 Box<U> box = new Box<>();
-                // BUG: Diagnostic contains: found:    Box<U>
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has U where target requires Object
                 Box<? extends Object> nonNull = box;
                 throw new UnsupportedOperationException();
               }
@@ -4589,9 +6001,56 @@ public class WildcardTests extends NullAwayTestsBase {
               static class Checked {
                 <U extends @Nullable Object> Checked(Box<? extends U> input) {
                   Box<U> box = new Box<>();
-                  // BUG: Diagnostic contains: found:    Box<U>
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has U where target requires Object
                   Box<? extends Object> nonNull = box;
                 }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aTypeVariableInScopeIsJudgedByItsBoundWhereItsOwnDeclarationRefersToItself() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.Consumer;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static class Taker<X extends @Nullable Object> {
+                void take(Consumer<Box<X>> c) {}
+              }
+              static class Recursive {
+                <U extends @Nullable Object, S extends @Nullable U> Recursive(Box<? extends U> u, Box<S> s) {
+                  new <U, U>Recursive(u(), u());
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has S where target requires U
+                  new <U, S>Recursive(s, s);
+                  // not reported, a known false negative: NullAway infers no U for a generic
+                  // constructor called without a diamond (#2191)
+                  new Recursive(s, s);
+                }
+              }
+              static class RecursiveDiamond<E extends @Nullable Object> {
+                <U extends @Nullable Object, S extends @Nullable U> RecursiveDiamond(
+                    Box<U> fixed, Box<? extends U> u, Box<S> s) {
+                  new RecursiveDiamond<>(fixed, fixed, s);
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has S where target requires U
+                  new RecursiveDiamond<>(fixed, s, s);
+                }
+              }
+              static <B extends @Nullable Object> Box<B> u() {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object, S extends @Nullable U> void method(Box<? extends U> u) {
+                new Taker<U>().take(Test::<U, S>method);
+                // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends U>
+                new Taker<S>().take(Test::<U, S>method);
+                new Taker<S>().take(Test::method);
               }
             }
             """)

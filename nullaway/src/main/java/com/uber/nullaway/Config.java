@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2017 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway;
@@ -320,8 +315,8 @@ public interface Config {
    * included, whose bound admits null, and read a declared bound {@code U extends R} between two
    * type variables of a call as {@code U <: R}? True where both JSpecifyMode and
    * JSpecifyExperimental are set. Where it is false, every inference variable that no constraint
-   * fixes is {@code @NonNull}, and the checks of a generic constructor at a diamond and of a
-   * generic method reference use the declared types.
+   * fixes is {@code @NonNull}, and a generic constructor at a diamond or a generic method reference
+   * is not checked against the types javac inferred for it.
    *
    * <p>Where it is true, an inference variable that no constraint fixes and that such a type
    * variable flows into is {@link
@@ -330,10 +325,13 @@ public interface Config {
    * and {@link
    * com.uber.nullaway.generics.ConstraintSolver.InferredNullability#TYPE_VARIABLE_OR_NONNULL}
    * otherwise. {@code GenericsUtils.typeVariableWithNullableBound} decides which bounds are
-   * explicitly nullable. With HandleWildcardGenerics also set, inference fails where an uncaptured
-   * type variable whose bound is explicitly nullable is passed for {@code ? extends U} and the
-   * bound of {@code U} excludes null. A generic constructor at a diamond and a generic method
-   * reference are checked against the types javac inferred for them.
+   * explicitly nullable. With HandleWildcardGenerics also set, inference fails where an
+   * unannotated, uncaptured type variable whose bound is explicitly nullable is passed for {@code ?
+   * extends U} and the bound of {@code U} excludes null. Where inference succeeds, a generic
+   * constructor at a diamond and a generic method reference that omits its type arguments are
+   * checked against the types javac inferred for them. A method reference for which the nested
+   * nullness annotations of those types cannot be restored is checked against the declared type of
+   * the method.
    *
    * <p>Where it is true, inference also reads a declared bound {@code U extends R} between two type
    * variables of one call, where the use of {@code R} carries no nullness annotation, as {@code U

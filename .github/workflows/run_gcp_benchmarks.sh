@@ -1,5 +1,20 @@
 #!/bin/bash
 
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#      https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 # This script is responsible for running benchmarks for a GitHub pull request and the main branch on Google Cloud Compute Engine (GCCE).
 
 set -euo pipefail
@@ -56,14 +71,14 @@ bash "$SCRIPT_DIR/gcloud_ssh.sh" "export BENCHMARK_DIR='$REMOTE_DIR' PR_HEAD_SHA
 
 # Copying the benchmark results from GCCE back to the Github runner for the PR branch
 gcloud compute scp \
-  "$USER@$INSTANCE:$REMOTE_DIR/pr/NullAway/jmh/build/results/jmh/results.txt" \
+  "$USER@$INSTANCE:$REMOTE_DIR/pr/nullaway/jmh/build/results/jmh/results.txt" \
   ./pr_text.txt \
   --project="$PROJECT_ID" \
   --zone="$ZONE"
 
 # Copying the benchmark results from GCCE back to the Github runner for the main branch
 gcloud compute scp \
-  "$USER@$INSTANCE:$REMOTE_DIR/main/NullAway/jmh/build/results/jmh/results.txt" \
+  "$USER@$INSTANCE:$REMOTE_DIR/main/nullaway/jmh/build/results/jmh/results.txt" \
   ./main_text.txt \
   --project="$PROJECT_ID" \
   --zone="$ZONE"

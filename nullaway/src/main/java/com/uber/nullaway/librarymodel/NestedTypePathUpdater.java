@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.librarymodel;
 
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
@@ -59,10 +76,11 @@ public final class NestedTypePathUpdater extends Types.MapVisitor<Integer> {
   /**
    * Adds the annotation type that {@code annotationFor} returns for the type at {@code typePath} to
    * that type, as {@link #addAnnotation(Type, ImmutableList, Type)} adds a fixed one; where {@code
-   * annotationFor} returns {@code null}, the type stays unchanged. A wildcard or a captured type
-   * variable at {@code typePath} is passed to {@code annotationFor} itself, and the annotation it
-   * returns is added to its upper bound: the bound of {@code ? extends}, the upper bound of the
-   * corresponding type parameter for another wildcard, or the upper bound of the capture.
+   * annotationFor} returns {@code null}, the type stays unchanged. For a wildcard or a captured
+   * type variable at {@code typePath}, {@code annotationFor} receives that type itself, and the
+   * annotation it returns is added to its upper bound: the bound of {@code ? extends}, the upper
+   * bound of the corresponding type parameter for another wildcard, or the upper bounds of both the
+   * capture and its wildcard.
    *
    * @return the updated type, or the original {@code type} instance if no change was made
    */

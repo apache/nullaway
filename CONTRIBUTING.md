@@ -1,7 +1,7 @@
 Contributing to NullAway
 =======================
 
-Uber welcomes contributions of all kinds and sizes. This includes everything from simple bug reports to large features.
+We welcome contributions of all kinds and sizes. This includes everything from simple bug reports to large features.
 
 Workflow
 --------
@@ -17,17 +17,17 @@ Small pull requests for things like typos, bug fixes, etc are always welcome.
 Reporting bugs
 --------------
 
-Before filing, search [existing issues, including closed ones](https://github.com/uber/NullAway/issues?q=is%3Aissue). The web UI provides a [bug report form](https://github.com/uber/NullAway/issues/new?template=bug_report.yml). Issues created through `gh` or an API do not automatically inherit the form's required fields or labels, so include these sections in the issue body:
+Before filing, search [existing issues, including closed ones](https://github.com/apache/nullaway/issues?q=is%3Aissue). The web UI provides a [bug report form](https://github.com/apache/nullaway/issues/new?template=bug_report.yml). Issues created through `gh` or an API do not automatically inherit the form's required fields or labels, so include these sections in the issue body:
 
 
-* `### Kind of problem`: false positive, false negative, crash, or other. Before reporting a false negative, confirm the affected code is in scope for your configuration (`AnnotatedPackages` or `OnlyNullMarked`/`@NullMarked`). Check [Deliberate unsoundness](https://github.com/uber/NullAway/wiki/Deliberate-Unsoundness) for errors intentionally not reported and [Error messages](https://github.com/uber/NullAway/wiki/Error-Messages) for diagnostic explanations.
+* `### Kind of problem`: false positive, false negative, crash, or other. Before reporting a false negative, confirm the affected code is in scope for your configuration (`AnnotatedPackages` or `OnlyNullMarked`/`@NullMarked`). Check [Deliberate unsoundness](https://github.com/apache/nullaway/wiki/Deliberate-Unsoundness) for errors intentionally not reported and [Error messages](https://github.com/apache/nullaway/wiki/Error-Messages) for diagnostic explanations.
 * `### Minimal reproducer`: a small Java sample or test case with imports and nullness annotations, or a small reproducer repository with the command to run it. Compile the sample again after the last edit. Name any third-party library needed and its version. If you cannot reduce the code, include the method around the reported line and say so. If the problem does not depend on code, give the build command that shows it.
 * `### Actual behavior`: diagnostics or a stack trace as text, not screenshots. For a false negative, write "no error reported"; for other problems, describe what happens.
 * `### Expected behavior`: which diagnostics should or should not appear, and on which expressions, for example "no error on `x.foo()`". For a crash, write "no crash". Link the relevant JSpecify specification or NullAway documentation section when applicable.
-* `### NullAway configuration`: compiler options, especially JSpecifyMode, AnnotatedPackages or OnlyNullMarked, custom nullness annotations, and library models if used. See [Configuration](https://github.com/uber/NullAway/wiki/Configuration) for the options. Remove secrets and unrelated build configuration; internal package names may be replaced.
+* `### NullAway configuration`: compiler options, especially JSpecifyMode, AnnotatedPackages or OnlyNullMarked, custom nullness annotations, and library models if used. See [Configuration](https://github.com/apache/nullaway/wiki/Configuration) for the options. Remove secrets and unrelated build configuration; internal package names may be replaced.
 * `### NullAway version`: the version of `com.uber.nullaway:nullaway`, or the commit if using an unreleased build.
 * `### Error Prone version`: the version of `com.google.errorprone:error_prone_core` used by your build, not the Gradle or Maven plugin version.
-* `### JDK version`: the JDK version used to compile the affected code, and the Java source or release level if different. See [Compatibility](https://github.com/uber/NullAway/wiki/Compatibility) for supported JDK and Error Prone versions.
+* `### JDK version`: the JDK version used to compile the affected code, and the Java source or release level if different. See [Compatibility](https://github.com/apache/nullaway/wiki/Compatibility) for supported JDK and Error Prone versions.
 
 
 Put Java samples in fenced `java` blocks, and configuration and compiler output in fenced `text` blocks. Unlike the web form's fields configured with `render: text`, CLI/API submissions need those fences supplied explicitly. Put inline code and annotations such as `@Nullable` in backticks to prevent markup loss and unintended mentions.
@@ -44,9 +44,9 @@ Requesting features
 -------------------
 
 > [!NOTE]
-> Before filing, search [existing issues, including closed ones](https://github.com/uber/NullAway/issues?q=is%3Aissue). Before requesting support for an annotation or a JSpecify feature, check [Supported annotations](https://github.com/uber/NullAway/wiki/Supported-Annotations) and [JSpecify support](https://github.com/uber/NullAway/wiki/JSpecify-Support).
+> Before filing, search [existing issues, including closed ones](https://github.com/apache/nullaway/issues?q=is%3Aissue). Before requesting support for an annotation or a JSpecify feature, check [Supported annotations](https://github.com/apache/nullaway/wiki/Supported-Annotations) and [JSpecify support](https://github.com/apache/nullaway/wiki/JSpecify-Support).
 
-The web UI provides a [feature request form](https://github.com/uber/NullAway/issues/new?template=feature_request.yml). For requests filed through `gh` or an API, include these required sections:
+The web UI provides a [feature request form](https://github.com/apache/nullaway/issues/new?template=feature_request.yml). For requests filed through `gh` or an API, include these required sections:
 
 * `### Problem or use case`: what you are trying to do and what NullAway does today that prevents it. If an existing option did not help, say what happened.
 * `### Example and expected behavior`: a small Java example with nullness annotations, what NullAway reports today, and what it should report instead. Use a fenced `java` block, and name the NullAway version and whether JSpecifyMode is on. For build integrations, include example configuration instead.
@@ -69,9 +69,26 @@ The build applies [cribro](https://github.com/cribro-dev/cribro) in `settings.gr
 
 `./gradlew :<module>:test` prints which of the lines your branch changed the run did not execute, and which changed branches it took only one way. The report covers only the tests the run executed, so run the module's whole suite before you read an uncovered line as a missing test. For a stacked pull request, set `-Pcribro.diffBase` to the parent branch or commit so that only the current layer counts. To acknowledge a line you decided not to test, end it with `// diff-coverage: ignore -- <reason>`. `-Pcribro.diffCoverageEnabled=false` runs `test` without JaCoCo and skips the report.
 
-`./gradlew :<module>:pitestDiff -Pcribro.pitestTargetTests=<test classes>` runs [PIT](https://pitest.org/) over the lines your branch changed in the module's main sources and prints each mutant no test detected. It is not part of `test` or `check`, and a surviving mutant never fails the build. PIT runs only the tests of the module whose code it mutates. The tests in `jdk-recent-unit-tests`, `guava-recent-unit-tests`, `jar-infer/nullaway-integration-test`, and `jdk-annotations/jdk-integration-test` exercise `nullaway/src/main`, and the tests of `jar-infer/jar-infer-lib` and `jdk-annotations/astubx-generator` exercise `StubxWriter` in `library-model/library-model-generator`; none of them runs under the `pitestDiff` of the module whose code they test. PIT mutates a line that calls `Verify` or `Preconditions` like any other, so a surviving mutant that removes such a call marks a check no test makes fail.
+`./gradlew :<module>:pitestDiff -Pcribro.pitestTargetTests=<test classes>` runs [PIT](https://pitest.org/) over the lines your branch changed in the module's main sources and prints each mutant no test detected. It is not part of `test` or `check`, and a surviving mutant never fails the build. PIT runs only the tests of the module whose code it mutates. The tests in `jdk-recent-unit-tests`, `guava-recent-unit-tests`, `jar-infer/nullaway-integration-test`, and `jdk-annotations/jdk-integration-test` exercise `nullaway/src/main`, and the tests of `jar-infer/jar-infer-lib` and `jdk-annotations/astubx-generator` exercise `StubxWriter` in `library-model/library-model-generator`; none of them runs under the `pitestDiff` of the module whose code they test. PIT mutates a line that calls `Verify` or `Preconditions` like any other, so a surviving mutant that removes such a call marks a check no test makes fail. If no caller can observe a surviving mutant, mark it on its line with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets after the mutant in the report, such as `MathMutator#2`. A line marked `// diff-coverage: ignore` needs no such marker: the report lists its surviving mutants apart.
 
 `-PenableJacoco=true` also instruments the `Test` tasks other than `test`, such as `testJdk*`, for `./gradlew codeCoverageReport`; the report gets data from `test` only while diff coverage is on. On CI, the Linux job sets it and the macOS and Windows jobs set `-Pcribro.diffCoverageEnabled=false`, so their tests run without JaCoCo.
+
+Testing with the Error Prone snapshot
+-----------------------------------
+
+To run the NullAway tests against the Error Prone snapshot from GitHub Packages, create a
+[classic personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-personal-access-token-classic)
+with the `read:packages` scope. Add your GitHub username and token to `~/.gradle/gradle.properties`.
+
+```properties
+errorProneSnapshotsUsername=YOUR_GITHUB_USERNAME
+errorProneSnapshotsPassword=YOUR_TOKEN
+```
+
+Run `./gradlew :nullaway:testErrorProneLatestSnapshot`. If GitHub Packages returns `401 Unauthorized`, check that both
+properties are set and that the token has the `read:packages` scope.
+
+The regular `:nullaway:test` task uses a released version of Error Prone and needs no GitHub credentials.
 
 Third-party projects in CI
 --------------------------
@@ -100,3 +117,19 @@ disclosures (taken from the [JabRef policy](https://github.com/JabRef/jabref/blo
 
 <!-- second example -->
 > I used ChatGPT to help me understand an error message and suggest debugging steps. I implemented the fix myself after verifying it.
+
+License checks
+---------------
+
+Follow the [ASF source-header policy](https://www.apache.org/legal/src-headers.html#headers)
+for new source code and preserve existing third-party notices.
+
+With Python 3, Git and Java 11 or newer available, add new files to Git and run:
+
+```bash
+python -B -m unittest discover -s scripts -p 'test_*license*.py'
+python scripts/check_licenses.py
+```
+
+Review any reported files in `build/license-check/rat-report.xml`.
+See `config/license-exclusions.txt` for the configured audit scope.

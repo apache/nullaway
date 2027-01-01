@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import com.google.common.collect.ImmutableList;
@@ -62,9 +79,9 @@ final class PolyNullInference {
    *
    * <p>Each location takes the annotation that {@link GenericsUtils#inferredNullnessAnnotation}
    * gives its type, as the type javac inferred for a method's own type variable does in {@link
-   * TypeSubstitutionUtils}. A type variable with a nullness annotation, such as an explicit type
-   * argument, takes {@code @Nullable} for {@code NULLABLE} and {@code TYPE_VARIABLE_OR_NULLABLE},
-   * and {@code @NonNull} otherwise.
+   * TypeSubstitutionUtils}, with one exception: a type variable annotated {@code @NonNull}, such as
+   * the explicit type argument {@code @NonNull T}, keeps that annotation for {@code
+   * TYPE_VARIABLE_OR_NULLABLE}, where no constraint requires {@code @Nullable}.
    */
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // deliberate reference equality checks
   static Type.MethodType applyToMethodType(
@@ -289,8 +306,12 @@ final class PolyNullInference {
                 updated,
                 location.typePath(),
                 leaf ->
-                    GenericsUtils.inferredNullnessAnnotation(
-                        leaf, inferred, config, handler, state));
+                    inferred == ConstraintSolver.InferredNullability.TYPE_VARIABLE_OR_NULLABLE
+                            && leaf instanceof Type.TypeVar
+                            && GenericsUtils.isAnnotatedAsNonNull(leaf, config)
+                        ? null
+                        : GenericsUtils.inferredNullnessAnnotation(
+                            leaf, inferred, config, handler, state));
       }
     }
     return updated;

@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2017 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway.handlers;
@@ -44,6 +39,7 @@ import com.google.common.collect.SetMultimap;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.util.ASTHelpers;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
@@ -301,7 +297,7 @@ public class LibraryModelsHandler implements Handler {
     if (isNullableFieldInLibraryModels(exprSymbol)) {
       return true;
     }
-    if (!(expr instanceof MethodInvocationTree
+    if (!(expr instanceof MethodInvocationTree invocation
         && exprSymbol instanceof Symbol.MethodSymbol methodSymbol)) {
       return exprMayBeNull;
     }
@@ -310,6 +306,11 @@ public class LibraryModelsHandler implements Handler {
     if (NullabilityUtil.isMapGetOrDefault(methodSymbol, state)) {
       return true;
     }
+
+    if (isCanonicalNameOfClassLiteral(invocation, methodSymbol, state)) {
+      return false;
+    }
+
     OptimizedLibraryModels optLibraryModels = getOptLibraryModels(state.context);
     // A model of a method's return nullness matches the exact signature when the method is
     // annotated: the overriding method carries its own annotations, and an inherited model must
@@ -396,6 +397,10 @@ public class LibraryModelsHandler implements Handler {
       }
       return anyNull ? NullnessHint.HINT_NULLABLE : NullnessHint.FORCE_NONNULL;
     }
+
+    if (isCanonicalNameOfClassLiteral(castToNonNull(node.getTree()), callee, state)) {
+      return NullnessHint.FORCE_NONNULL;
+    }
     if (optLibraryModels.hasNonNullReturn(callee, types, !isMethodAnnotated)) {
       return NullnessHint.FORCE_NONNULL;
     } else if (optLibraryModels.hasNullableReturn(callee, types, !isMethodAnnotated)) {
@@ -428,6 +433,42 @@ public class LibraryModelsHandler implements Handler {
       return libraryModels.nullableFields().contains(fieldRef(enclosingClassName, fieldName));
     }
     return false;
+  }
+
+  /**
+   * Checks whether {@code invocation} calls {@link Class#getCanonicalName()} directly on a
+   * (possibly parenthesized) class literal whose type has a canonical name, in which case the
+   * result is never {@code null}.
+   *
+   * <p>Per JLS 6.7, a class has no canonical name if it is local or anonymous, or if it is a member
+   * of a class without a canonical name; an array type has a canonical name iff its element type
+   * does. Anonymous classes have no class literal, so for a literal it suffices to check that the
+   * (element) type is not directly or indirectly local. Receivers that are not class literals, e.g.
+   * {@code clazz.getCanonicalName()} or {@code obj.getClass().getCanonicalName()}, never match.
+   *
+   * <p>No check on the owner of {@code callee} is needed: a class literal always has type {@code
+   * Class}, so the only {@code getCanonicalName} method it can invoke is {@code
+   * Class#getCanonicalName()}.
+   *
+   * @param invocation the method invocation to check
+   * @param callee the symbol of the invoked method
+   * @param state the visitor state
+   * @return true if the invocation is known to return a non-null value
+   */
+  private static boolean isCanonicalNameOfClassLiteral(
+      MethodInvocationTree invocation, Symbol.MethodSymbol callee, VisitorState state) {
+    if (!callee.name.contentEquals("getCanonicalName")
+        || !(ASTHelpers.stripParentheses(ASTHelpers.getReceiver(invocation))
+            instanceof MemberSelectTree literal)
+        || !literal.getIdentifier().contentEquals("class")) {
+      return false;
+    }
+    Types types = state.getTypes();
+    Type type = castToNonNull(ASTHelpers.getType(literal.getExpression()));
+    while (types.isArray(type)) {
+      type = types.elemtype(type);
+    }
+    return !type.tsym.isDirectlyOrIndirectlyLocal();
   }
 
   private void setConditionalArgumentNullness(
@@ -1969,7 +2010,7 @@ public class LibraryModelsHandler implements Handler {
 
     private NameIndexedMap<Boolean> makeOptimizedBoolLookup(
         Names names, ImmutableSet<MethodRef> refs) {
-      return makeOptimizedLookup(names, refs, (ref) -> true);
+      return makeOptimizedLookup(names, refs, ref -> true);
     }
 
     private NameIndexedMap<ImmutableSetMultimap<Integer, NestedAnnotationInfo>>

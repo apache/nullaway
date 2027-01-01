@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2022 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway;
@@ -611,7 +606,7 @@ public class CustomLibraryModelsTests {
             @NullMarked
             public class Test {
               void testPositive(NestedAnnots<NestedAnnots<String>> p) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of NestedAnnots: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable String
                 NestedAnnots.deeplyNested(p);
               }
               void testNegative(NestedAnnots<NestedAnnots<@Nullable String>> p) {
@@ -638,7 +633,7 @@ public class CustomLibraryModelsTests {
             @NullMarked
             public class Test {
               void testPositive() {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in nested type argument for T of NestedAnnots: source has @Nullable String where target requires String
                 NestedAnnots<NestedAnnots<String>[]> unused = NestedAnnots.nestedArray1();
               }
               void testNegative() {
@@ -665,7 +660,7 @@ public class CustomLibraryModelsTests {
             @NullMarked
             public class Test {
               void testPositive() {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in type argument for T of NestedAnnots: source has String @Nullable [] where target requires String []
                 NestedAnnots<String[]> unused = NestedAnnots.nestedArray2();
               }
               void testNegative() {
@@ -692,11 +687,11 @@ public class CustomLibraryModelsTests {
             @NullMarked
             public class Test {
               void testUpper(NestedAnnots<@Nullable String> t) {
-                // BUG: Diagnostic contains: incompatible types: NestedAnnots<@Nullable String> cannot be converted to NestedAnnots<? extends String>
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of NestedAnnots: source has @Nullable String where target requires String
                 NestedAnnots.wildcardUpper(t);
               }
               void testLower(NestedAnnots<String> t) {
-                // BUG: Diagnostic contains: incompatible types: NestedAnnots<String> cannot be converted to NestedAnnots<? super @Nullable String>
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for T of NestedAnnots: source has String where target requires a supertype of @Nullable String
                 NestedAnnots.wildcardLower(t);
               }
             }
@@ -725,7 +720,7 @@ public class CustomLibraryModelsTests {
                 // should reject since return type of wildcardUpperTypeVariable
                 // is modeled to be NestedAnnots<? extends @Nullable T>, which
                 // here is incompatible with the return type NestedAnnots<? extends String>
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of NestedAnnots: source has @Nullable String where target requires String
                 return receiver.wildcardUpperTypeVariable();
               }
 
@@ -734,7 +729,7 @@ public class CustomLibraryModelsTests {
                 // should reject since return type of wildcardUpperTypeVariable
                 // is modeled to be NestedAnnots<? extends @Nullable T>, which
                 // here is incompatible with the return type NestedAnnots<? extends String>
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of NestedAnnots: source has @Nullable String where target requires String
                 return receiver.self().wildcardUpperTypeVariable();
               }
 
@@ -745,7 +740,7 @@ public class CustomLibraryModelsTests {
                 // should reject since return type of wildcardUpperTypeVariable
                 // is modeled to be NestedAnnots<? extends @Nullable T>, which
                 // here is incompatible with the return type NestedAnnots<? extends String>
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of NestedAnnots: source has @Nullable String where target requires String
                 return foo.wildcardUpperTypeVariable();
               }
 
@@ -771,7 +766,7 @@ public class CustomLibraryModelsTests {
             public class Test {
 
               UnboundWildcards<? extends Object> testLiteral() {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of UnboundWildcards: source has @Nullable Object where target requires Object
                 return UnboundWildcards.literalWildcard();
               }
 
@@ -781,7 +776,7 @@ public class CustomLibraryModelsTests {
 
               UnboundWildcards<? extends Object> testCaptured(
                   UnboundWildcards<?> receiver) {
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for T of UnboundWildcards: source has @Nullable Object where target requires Object
                 return receiver.self().typeVariable();
               }
 
@@ -811,9 +806,9 @@ public class CustomLibraryModelsTests {
             public class Test {
               void testPositive() {
                 NestedAnnots.multipleArgs(
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of NestedAnnots: source has @Nullable String where target requires String
                     new NestedAnnots<@Nullable String>(),
-                    // BUG: Diagnostic contains: incompatible types
+                    // BUG: Diagnostic contains: incompatible nullability in type argument for T of NestedAnnots: a non-wildcard type argument must have the same nullability in source and target; source has Integer where target requires @Nullable Integer
                     new NestedAnnots<Integer>());
               }
               void testNegative() {

@@ -1,6 +1,21 @@
-package com.uber.nullaway.generics;
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
-import static java.util.stream.Collectors.joining;
+package com.uber.nullaway.generics;
 
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.util.ASTHelpers;
@@ -8,141 +23,144 @@ import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
+import com.uber.nullaway.Config;
+import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A visitor that pretty prints a generic type including its type-use nullability annotations, for
- * use in error messages.
- *
- * <p>Nodes named by {@link TypePath} may be marked, in which case each printed form is bracketed by
- * {@link #MARK_START}, the index of the path that matched, and {@link #MARK_END}, so that a caller
- * can find its columns and draw a caret under it. A path that the printed type does not reach
- * leaves no bracket, which is how a caller learns that the node it asked about is not printed: an
- * unbounded wildcard prints as {@code ?} and its upper bound appears nowhere.
- *
- * <p>This code is a modified and extended version of code in {@link
- * com.google.errorprone.util.Signatures}
+ * Prints a Java type and records the text ranges requested by the diagnostic. Class, variable,
+ * capture and array nodes retain nullable annotations. Type variables can also carry a non-null
+ * projection. Wildcards print their constraint, without annotations on the wildcard itself.
  */
 final class GenericTypePrettyPrintingVisitor
-    extends Types.DefaultTypeVisitor<String, @Nullable Void> {
+    extends Types.DefaultTypeVisitor<@Nullable Void, @Nullable Void> {
 
-  /**
-   * Opens the printed form of a marked node, followed by the digit naming which requested path
-   * matched. The characters cannot occur in a printed type, so the caller can locate the marked
-   * node's columns and then strip them.
-   */
-  static final char MARK_START = '\u0001';
-
-  static final char MARK_END = '\u0002';
+  /** UTF-16 offsets, nesting depth and one-based mismatch numbers for one printed node. */
+  record Range(int start, int end, int depth, List<Integer> indices) {}
 
   private final VisitorState state;
-
-  /**
-   * The positions whose printed form is bracketed, in the order the caller numbers them. At most
-   * ten, since the index is printed as one digit, and disjoint, since a node reported as a mismatch
-   * is never descended into. An entry is {@code null} where the caller has a position for the other
-   * side of the comparison and none here, which keeps the indices of the two sides aligned.
-   */
+  private final @Nullable Config config;
   private final List<@Nullable TypePath> markedPaths;
-
-  /** The position of the node being printed, maintained as the visitor descends. */
+  private final StringBuilder text = new StringBuilder();
+  private final List<Range> ranges = new ArrayList<>();
   private TypePath currentPath = TypePath.root();
+  private int depth;
 
-  GenericTypePrettyPrintingVisitor(VisitorState state) {
-    this(state, List.of());
-  }
-
-  GenericTypePrettyPrintingVisitor(VisitorState state, List<@Nullable TypePath> markedPaths) {
+  GenericTypePrettyPrintingVisitor(
+      VisitorState state, List<@Nullable TypePath> markedPaths, @Nullable Config config) {
     this.state = state;
     this.markedPaths = markedPaths;
+    this.config = config;
   }
 
-  /** Brackets {@code printed} when the node being printed sits at one of the requested paths. */
-  private String mark(String printed) {
+  /** Prints one type, collecting ranges for each requested position that appears in the text. */
+  String print(Type type) {
+    append(type);
+    return text.toString();
+  }
+
+  List<Range> ranges() {
+    return ranges;
+  }
+
+  /** Marks a node once even if several mismatches share it. */
+  private void append(Type type) {
+    List<Integer> indices = null;
     for (int i = 0; i < markedPaths.size(); i++) {
-      TypePath markedPath = markedPaths.get(i);
-      if (markedPath != null && markedPath.reachesSameNodeAs(currentPath)) {
-        return MARK_START + Integer.toString(i) + printed + MARK_END;
+      TypePath path = markedPaths.get(i);
+      if (path != null && path.reachesSameNodeAs(currentPath)) {
+        if (indices == null) {
+          indices = new ArrayList<>();
+        }
+        indices.add(i + 1);
       }
     }
-    return printed;
-  }
-
-  /** Strips the bracket around {@code printed}, where the whole of it is one marked node. */
-  private static String withoutOuterMark(String printed) {
-    return printed.length() > 2
-            && printed.charAt(0) == MARK_START
-            && printed.charAt(printed.length() - 1) == MARK_END
-        ? printed.substring(2, printed.length() - 1)
-        : printed;
-  }
-
-  /** Prints {@code child}, which {@code step} descends to from the node being printed. */
-  private String descend(TypePath.Step step, Type child) {
-    TypePath enclosingPath = currentPath;
-    currentPath = enclosingPath.then(step);
-    try {
-      return child.accept(this, null);
-    } finally {
-      currentPath = enclosingPath;
+    if (indices == null) {
+      type.accept(this, null);
+      return;
     }
+    int start = text.length();
+    depth++;
+    type.accept(this, null);
+    depth--;
+    ranges.add(new Range(start, text.length(), depth, indices));
+  }
+
+  /** Appends the child at the given step and restores the parent path for the next sibling. */
+  private void descend(TypePath.Step step, Type child) {
+    TypePath parent = currentPath;
+    currentPath = parent.then(step);
+    append(child);
+    currentPath = parent;
   }
 
   @Override
-  public String visitWildcardType(Type.WildcardType t, @Nullable Void unused) {
-    StringBuilder sb = new StringBuilder();
-    sb.append(t.kind);
+  public @Nullable Void visitWildcardType(Type.WildcardType t, @Nullable Void unused) {
+    text.append(t.kind);
     if (t.kind != BoundKind.UNBOUND) {
-      sb.append(descend(TypePath.Step.wildcardBound(), t.type));
+      descend(
+          t.kind == BoundKind.EXTENDS
+              ? TypePath.Step.wildcardUpperBound()
+              : TypePath.Step.wildcardLowerBound(),
+          t.type);
     }
-    return mark(sb.toString());
+    return null;
   }
 
   @Override
-  public String visitClassType(Type.ClassType t, @Nullable Void s) {
-    if (t.isIntersection()) {
-      return mark(prettyIntersectionType((Type.IntersectionClassType) t));
+  public @Nullable Void visitClassType(Type.ClassType t, @Nullable Void unused) {
+    if (t instanceof Type.IntersectionClassType intersection) {
+      String separator = "";
+      for (var component : intersection.getBounds()) {
+        text.append(separator);
+        ((Type) component).accept(this, null);
+        separator = " & ";
+      }
+      return null;
     }
     if (t.tsym.isAnonymous()) {
-      // eventually, we could probably do even better formatting here, but this provides all the
-      // needed information for now
-      return mark(t.toString());
+      appendNullness(t, text);
+      Types types = state.getTypes();
+      var interfaces = types.interfaces(t);
+      Type base = interfaces.isEmpty() ? types.supertype(t) : interfaces.head;
+      text.append("<anonymous ");
+      base.accept(this, null);
+      text.append('>');
+      return null;
     }
-    StringBuilder sb = new StringBuilder();
-    Type enclosingType = t.getEnclosingType();
-    if (!ASTHelpers.isSameType(enclosingType, Type.noType, state)) {
-      sb.append(descend(TypePath.Step.enclosingType(), enclosingType)).append('.');
+    Type enclosing = t.getEnclosingType();
+    if (!ASTHelpers.isSameType(enclosing, Type.noType, state)) {
+      descend(TypePath.Step.enclosingType(), enclosing);
+      text.append('.');
     }
-    appendNullableAnnotationIfPresent(t, sb);
-    sb.append(t.tsym.getSimpleName());
+    appendNullness(t, text);
+    text.append(t.tsym.getSimpleName());
     if (t.getTypeArguments().nonEmpty()) {
-      sb.append('<');
-      StringBuilder arguments = new StringBuilder();
-      for (int i = 0; i < t.getTypeArguments().size(); i++) {
-        if (i > 0) {
-          arguments.append(", ");
+      text.append('<');
+      int index = 0;
+      for (Type argument : t.getTypeArguments()) {
+        if (index > 0) {
+          text.append(", ");
         }
-        arguments.append(
-            descend(TypePath.Step.typeArgument(i, null, null), t.getTypeArguments().get(i)));
+        descend(TypePath.Step.typeArgument(index++, null), argument);
       }
-      sb.append(arguments);
-      sb.append(">");
+      text.append('>');
     }
-    return mark(sb.toString());
+    return null;
   }
 
-  /**
-   * Appends {@code "@Nullable "} to {@code sb} if {@code t} has a type-use {@code @Nullable}
-   * annotation. We ignore all other type use annotations, including {@code @NonNull} as it is the
-   * default
-   */
-  private void appendNullableAnnotationIfPresent(Type t, StringBuilder sb) {
+  /** Prints non-null projections on variables, where omitting the qualifier changes the type. */
+  private void appendNullness(Type t, StringBuilder sb) {
+    if (config != null
+        && t instanceof Type.TypeVar
+        && !(t instanceof Type.CapturedType)
+        && GenericsUtils.isAnnotatedAsNonNull(t, config)) {
+      sb.append("@NonNull ");
+      return;
+    }
     for (Attribute.TypeCompound compound : t.getAnnotationMirrors()) {
-      // the annotation type is printed by a visitor of its own, so that its own path bookkeeping
-      // does not place a mark inside an annotation name
-      String annotName = compound.type.accept(new GenericTypePrettyPrintingVisitor(state), null);
-      if ("Nullable".equals(annotName)) {
+      if (compound.type.tsym.getSimpleName().contentEquals("Nullable")) {
         sb.append("@Nullable ");
         break;
       }
@@ -150,48 +168,38 @@ final class GenericTypePrettyPrintingVisitor
   }
 
   @Override
-  public String visitTypeVar(Type.TypeVar t, @Nullable Void unused) {
-    StringBuilder sb = new StringBuilder();
-    appendNullableAnnotationIfPresent(t, sb);
-    sb.append(t.tsym.getSimpleName());
-    return mark(sb.toString());
-  }
-
-  private String prettyIntersectionType(Type.IntersectionClassType t) {
-    return t.getBounds().stream()
-        .map(type -> ((Type) type).accept(this, null))
-        .collect(joining(" & "));
+  public @Nullable Void visitTypeVar(Type.TypeVar t, @Nullable Void unused) {
+    appendNullness(t, text);
+    text.append(t.tsym.getSimpleName());
+    return null;
   }
 
   @Override
-  public String visitCapturedType(Type.CapturedType t, @Nullable Void s) {
-    StringBuilder sb = new StringBuilder();
-    appendNullableAnnotationIfPresent(t, sb);
-    sb.append("capture of ");
-    // no step: a captured wildcard and the wildcard it captured are one node, which is also how
-    // GenericsUtils.asWildcard reads them, so the two agree on what a path addresses. One node
-    // takes one bracket, and it is the outer one, which covers the annotation printed above
-    sb.append(withoutOuterMark(t.wildcard.accept(this, null)));
-    return mark(sb.toString());
+  public @Nullable Void visitCapturedType(Type.CapturedType t, @Nullable Void unused) {
+    appendNullness(t, text);
+    text.append("capture of ");
+    t.wildcard.accept(this, null);
+    return null;
   }
 
   @Override
-  public String visitArrayType(Type.ArrayType t, @Nullable Void unused) {
-    StringBuilder sb = new StringBuilder();
-    sb.append(descend(TypePath.Step.arrayElement(), t.elemtype)).append(' ');
-    appendNullableAnnotationIfPresent(t, sb);
-    return mark(sb.append("[]").toString());
+  public @Nullable Void visitArrayType(Type.ArrayType t, @Nullable Void unused) {
+    descend(TypePath.Step.arrayElement(), t.elemtype);
+    text.append(' ');
+    appendNullness(t, text);
+    text.append("[]");
+    return null;
   }
 
   @Override
-  public String visitErrorType(Type.ErrorType t, @Nullable Void unused) {
-    // this arises for our synthetic @Nullable and @NonNull annotations; we just return the simple
-    // name
-    return mark(t.tsym.getSimpleName().toString());
+  public @Nullable Void visitErrorType(Type.ErrorType t, @Nullable Void unused) {
+    text.append(t.tsym.getSimpleName());
+    return null;
   }
 
   @Override
-  public String visitType(Type t, @Nullable Void s) {
-    return mark(t.toString());
+  public @Nullable Void visitType(Type t, @Nullable Void unused) {
+    text.append(t);
+    return null;
   }
 }

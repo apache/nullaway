@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
@@ -8,6 +25,7 @@ import com.google.errorprone.suppliers.Supplier;
 import com.google.errorprone.suppliers.Suppliers;
 import com.google.errorprone.util.ASTHelpers;
 import com.sun.source.tree.MemberReferenceTree;
+import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symtab;
@@ -17,6 +35,7 @@ import com.sun.tools.javac.code.Type.ClassType;
 import com.sun.tools.javac.code.Type.WildcardType;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.ListBuffer;
 import com.uber.nullaway.CodeAnnotationInfo;
 import com.uber.nullaway.Config;
@@ -27,6 +46,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeVariable;
@@ -138,6 +158,22 @@ public class GenericsUtils {
   }
 
   /**
+   * Returns the upper bound {@code formalTypeVariable} declares, with the nullness {@link
+   * #wildcardUpperBound} gives an unbounded wildcard that instantiates it.
+   */
+  static Type declaredUpperBound(
+      Type.TypeVar formalTypeVariable, VisitorState state, Config config, Handler handler) {
+    return applyDeclarationUpperBoundNullabilityIfApplicable(
+        formalTypeVariable.getUpperBound(), formalTypeVariable, state, config, handler);
+  }
+
+  /** Returns the effective upper bounds of the type arguments in a parameterized class. */
+  static java.util.List<Type> effectiveUpperBoundsForTypeArguments(
+      ClassType classType, VisitorState state, Config config, Handler handler) {
+    return effectiveUpperBoundsForTypeArguments(classType, state, config, handler, null);
+  }
+
+  /**
    * Returns the effective upper bound of each type argument of {@code classType}.
    *
    * <p>For a non-wildcard argument, the effective upper bound is the argument itself. For a
@@ -150,10 +186,16 @@ public class GenericsUtils {
    * @param state visitor state
    * @param config NullAway configuration
    * @param handler NullAway extension handler
+   * @param mismatches diagnostic recorder for captures created for written wildcards, or {@code
+   *     null} if the comparison is not being recorded
    * @return effective upper bounds aligned with {@link ClassType#getTypeArguments()}
    */
   static java.util.List<Type> effectiveUpperBoundsForTypeArguments(
-      ClassType classType, VisitorState state, Config config, Handler handler) {
+      ClassType classType,
+      VisitorState state,
+      Config config,
+      Handler handler,
+      @Nullable NullabilityMismatches mismatches) {
     List<Type> typeArguments = classType.getTypeArguments();
     List<Type> correspondingTypeVariables = classType.tsym.type.getTypeArguments();
     Verify.verify(
@@ -187,8 +229,14 @@ public class GenericsUtils {
     for (int i = 0; i < typeArguments.size(); i++) {
       Type typeArgument = typeArguments.get(i);
       if (typeArgument instanceof CapturedType || typeArgument instanceof WildcardType) {
-        captureToFormalTypeVar.put(
-            capturedTypeArguments.get(i), (Type.TypeVar) correspondingTypeVariables.get(i));
+        Type captured = capturedTypeArguments.get(i);
+        Type.TypeVar formal = (Type.TypeVar) correspondingTypeVariables.get(i);
+        captureToFormalTypeVar.put(captured, formal);
+        if (mismatches != null
+            && typeArgument instanceof WildcardType
+            && captured instanceof CapturedType capture) {
+          mismatches.recordCapture(capture, formal);
+        }
       }
     }
 
@@ -377,6 +425,23 @@ public class GenericsUtils {
     return upperBound;
   }
 
+  /**
+   * Whether {@code type} is {@code @Nullable} at its top level by an annotation NullAway added
+   * rather than one written in the source, as {@link
+   * #applyDeclarationUpperBoundNullabilityIfApplicable} adds to the upper bound of a type variable
+   * of unannotated code that carries no nullness annotation of its own.
+   */
+  static boolean hasSyntheticNullable(Type type, VisitorState state) {
+    Symbol.TypeSymbol synthetic = GenericsChecks.getSyntheticNullableAnnotType(state).tsym;
+    for (Attribute.TypeCompound annotation : type.getAnnotationMirrors()) {
+      if (annotation.type.tsym.equals(synthetic)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Returns whether this use supplies its own nullness during substitution. */
   static boolean hasNullnessAnnotation(Type type, Config config) {
     return isAnnotatedAsNonNull(type, config) || isAnnotatedAsNullable(type, config);
   }
@@ -387,12 +452,13 @@ public class GenericsUtils {
    * that type takes no synthetic annotation.
    *
    * <p>{@code NULLABLE} and {@code NONNULL} annotate every type. {@code TYPE_VARIABLE_OR_NULLABLE}
-   * and {@code TYPE_VARIABLE_OR_NONNULL} add no annotation to an {@code inferredType} that has
-   * parametric nullness, the test ({@link #hasParametricNullness}) the solver also applies to a
-   * type that flows into the variable, or to an intersection type, whose nullness comes from its
-   * elements and stays non-null where they exclude null. Any other type, including a wildcard and a
-   * type variable with a nullness annotation, takes {@code @Nullable} for {@code
-   * TYPE_VARIABLE_OR_NULLABLE} and {@code @NonNull} for {@code TYPE_VARIABLE_OR_NONNULL}.
+   * and {@code TYPE_VARIABLE_OR_NONNULL} add no annotation to two kinds of {@code inferredType}: an
+   * intersection type, whose nullness comes from its elements and stays non-null where they exclude
+   * null, and a type with parametric nullness. {@link #hasParametricNullness} decides the second
+   * kind, and the solver applies the same test to a type that flows into the variable. Any other
+   * type, including a wildcard and a type variable with a nullness annotation, takes
+   * {@code @Nullable} for {@code TYPE_VARIABLE_OR_NULLABLE} and {@code @NonNull} for {@code
+   * TYPE_VARIABLE_OR_NONNULL}.
    */
   static @Nullable Type inferredNullnessAnnotation(
       Type inferredType,
@@ -419,9 +485,10 @@ public class GenericsUtils {
    * variable, a captured one included, that carries no nullness annotation at this use and whose
    * bound admits null by {@link #upperBoundIsNullable}, which counts the default for a type
    * variable declared in unannotated code. Such a use includes null exactly where the type argument
-   * substituted for it does. The closest JSpecify notion is the {@code NO_CHANGE} nullness
-   * operator, which also covers an unannotated type variable whose bound excludes null and does not
-   * cover one declared in null-unmarked code.
+   * substituted for it does. JSpecify calls this <a
+   * href="https://jspecify.dev/docs/user-guide/">parametric nullness</a>. Unlike JSpecify, this
+   * test does not look at the scope of the use, and counts a type variable declared in unannotated
+   * code as one whose bound admits null.
    *
    * @see <a href="https://jspecify.dev/docs/spec/#nullness-operator">JSpecify: nullness
    *     operator</a>
@@ -443,6 +510,21 @@ public class GenericsUtils {
    * upper bound.
    */
   static boolean upperBoundIsNullable(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, config, handler, state);
+    Boolean cached = cache == null ? null : cache.nullable.get(typeVarElement);
+    if (cached != null) {
+      return cached;
+    }
+    boolean nullable = computeUpperBoundIsNullable(typeVarElement, config, handler, state);
+    if (cache != null) {
+      cache.nullable.put(typeVarElement, nullable);
+    }
+    return nullable;
+  }
+
+  /** Computes the result of {@link #upperBoundIsNullable} for one link of a chain of bounds. */
+  private static boolean computeUpperBoundIsNullable(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
     if (declaredUpperBoundIsNullable(typeVarElement, config, handler, state)) {
       return true;
@@ -499,6 +581,24 @@ public class GenericsUtils {
    */
   static @Nullable Element typeVariableWithNullableBound(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, config, handler, state);
+    Optional<Element> cached = cache == null ? null : cache.withNullableBound.get(typeVarElement);
+    if (cached != null) {
+      return cached.orElse(null);
+    }
+    Element result = computeTypeVariableWithNullableBound(typeVarElement, config, handler, state);
+    if (cache != null) {
+      cache.withNullableBound.put(typeVarElement, Optional.ofNullable(result));
+    }
+    return result;
+  }
+
+  /**
+   * Computes the result of {@link #typeVariableWithNullableBound} for one link of a chain of
+   * bounds.
+   */
+  private static @Nullable Element computeTypeVariableWithNullableBound(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
     if (declaredBoundIsExplicitlyNullable(typeVarElement, config, handler, state)) {
       return typeVarElement;
     }
@@ -506,6 +606,61 @@ public class GenericsUtils {
     return !hasNullnessAnnotation(upperBound, config) && upperBound.getKind() == TypeKind.TYPEVAR
         ? typeVariableWithNullableBound(upperBound.asElement(), config, handler, state)
         : null;
+  }
+
+  /**
+   * The bound nullness of each declared type variable, computed once per compiler context, since
+   * the code being checked can pass values of the same type variable to any number of calls.
+   */
+  private static final class BoundNullness {
+    private static final Context.Key<BoundNullness> KEY = new Context.Key<>();
+
+    /** The configuration that the results depend on. */
+    private Config config;
+
+    /** The handler whose models the results depend on. */
+    private Handler handler;
+
+    /** Results of {@link #upperBoundIsNullable}. */
+    private final IdentityHashMap<Element, Boolean> nullable = new IdentityHashMap<>();
+
+    /** Results of {@link #typeVariableWithNullableBound}. */
+    private final IdentityHashMap<Element, Optional<Element>> withNullableBound =
+        new IdentityHashMap<>();
+
+    private BoundNullness(Config config, Handler handler) {
+      this.config = config;
+      this.handler = handler;
+    }
+
+    /**
+     * Returns the results computed with {@code config} and {@code handler}, or {@code null} where
+     * {@code typeVarElement} is a capture or an inference variable of one call, which no later
+     * lookup would find.
+     */
+    static @Nullable BoundNullness forDeclaration(
+        Element typeVarElement, Config config, Handler handler, VisitorState state) {
+      // javac makes a new symbol for each capture and each fresh variable. Caching one only grows
+      // the map; the answer is the same either way.
+      if (typeVarElement // mutant: equivalent RemoveConditionalMutator_EQUAL_IF -- see above
+              instanceof FreshTypeVariableSymbol
+          || typeVarElement
+                  .asType() // mutant: equivalent RemoveConditionalMutator_EQUAL_ELSE -- above
+              instanceof CapturedType) {
+        return null;
+      }
+      BoundNullness cache = state.context.get(KEY);
+      if (cache == null) {
+        cache = new BoundNullness(config, handler);
+        state.context.put(KEY, cache);
+      } else if (!cache.config.equals(config) || !cache.handler.equals(handler)) {
+        cache.config = config;
+        cache.handler = handler;
+        cache.nullable.clear();
+        cache.withNullableBound.clear();
+      }
+      return cache;
+    }
   }
 
   /**
@@ -520,24 +675,6 @@ public class GenericsUtils {
     Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
     return isAnnotatedAsNullable(upperBound, config)
         || libraryModelMakesBoundNullable(typeVarElement, handler, state);
-  }
-
-  /**
-   * Returns the declared upper bound of {@code typeVariable}, annotated {@code @Nullable} where
-   * {@link #boundIsExplicitlyNullable} holds and the bound does not carry the annotation itself.
-   *
-   * <p>This describes the declaration and not a use of it: a {@code @Nullable T} carries its own
-   * nullness where it is written, and a caller that replaced it with this bound would discard it.
-   */
-  static Type typeVariableUpperBound(
-      Type.TypeVar typeVariable, VisitorState state, Config config, Handler handler) {
-    Type upperBound = typeVariable.getUpperBound();
-    if (boundIsExplicitlyNullable(typeVariable.asElement(), config, handler, state)
-        && !Nullness.hasNullableAnnotation(upperBound.getAnnotationMirrors().stream(), config)) {
-      return TypeSubstitutionUtils.typeWithAnnot(
-          upperBound, GenericsChecks.getSyntheticNullableAnnotType(state));
-    }
-    return upperBound;
   }
 
   /** Returns true if a library model overrides the upper bound of the given type variable. */
@@ -661,9 +798,7 @@ public class GenericsUtils {
   }
 
   /**
-   * Handler for method reference type relations, used by {{@link
-   * #processMethodRefTypeRelations(GenericsChecks, Type, MemberReferenceTree, VisitorState,
-   * MethodRefTypeRelationHandler)}}
+   * Handler for method reference type relations, used by {@link #processMethodRefTypeRelations}.
    */
   @FunctionalInterface
   interface MethodRefTypeRelationHandler {
@@ -679,6 +814,8 @@ public class GenericsUtils {
    * @param targetType type to which method reference is being assigned
    * @param memberReferenceTree the method reference tree
    * @param state visitor state whose current path ends at {@code memberReferenceTree}
+   * @param calledFromDataflow whether to treat qualifier type inference as part of dataflow
+   *     analysis
    * @param relationHandler handler to invoke for each type relation
    */
   @SuppressWarnings("ReferenceEquality") // deliberate reference equality check
@@ -687,6 +824,7 @@ public class GenericsUtils {
       Type targetType,
       MemberReferenceTree memberReferenceTree,
       VisitorState state,
+      boolean calledFromDataflow,
       MethodRefTypeRelationHandler relationHandler) {
     Verify.verify(
         state.getPath().getLeaf() == memberReferenceTree,
@@ -702,7 +840,7 @@ public class GenericsUtils {
     }
     ResolvedMethodReference resolvedMethodReference =
         genericsChecks.resolveMemberReference(
-            memberReferenceTree, referencedMethod, targetType, state);
+            memberReferenceTree, referencedMethod, targetType, state, calledFromDataflow);
     if (resolvedMethodReference == null) {
       return;
     }

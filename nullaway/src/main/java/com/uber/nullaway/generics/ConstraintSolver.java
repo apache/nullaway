@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import com.sun.source.tree.Tree;
@@ -48,6 +65,13 @@ public interface ConstraintSolver {
    */
   Map<Element, Type.TypeVar> registerInferenceVariables(
       Tree site, List<? extends Element> typeVariables);
+
+  /**
+   * Returns whether {@code type}, including its nested types and bounds, mentions a fresh type
+   * variable registered with this solver. Fresh variables from other inference problems are fixed
+   * types for this query.
+   */
+  boolean containsInferenceVariable(Type type);
 
   /**
    * Exception thrown when the constraints added to the solver are determined to be unsatisfiable.
@@ -133,15 +157,21 @@ public interface ConstraintSolver {
    * must appear in the types as the fresh type variables returned by {@link
    * #registerInferenceVariables(Tree, List)}.
    *
+   * <p>The solver records the first contradiction detected while adding constraints and ignores
+   * subsequent constraints. {@link #solve()} throws the recorded contradiction.
+   *
    * @param subtype the subtype
    * @param supertype the supertype
    * @param localVariableType whether this constraint arises from assigning to a local variable. In
    *     such a case, the top-level types are not constrained to be subtypes (as local variable
    *     types are separately inferred), but the nested types are still constrained.
-   * @throws UnsatisfiableConstraintsException if the constraints are determined to be unsatisfiable
    */
-  void addSubtypeConstraint(Type subtype, Type supertype, boolean localVariableType)
-      throws UnsatisfiableConstraintsException;
+  void addSubtypeConstraint(Type subtype, Type supertype, boolean localVariableType);
+
+  /**
+   * Returns whether adding a constraint detected a contradiction that {@link #solve()} will report.
+   */
+  boolean hasDeferredFailure();
 
   /** The nullness the solver found for an inference variable. */
   enum InferredNullability {
@@ -156,15 +186,16 @@ public interface ConstraintSolver {
     /** A constraint fixed the variable to be nullable. */
     NULLABLE,
     /**
-     * No constraint fixed the variable, a type variable {@code T} whose bound is explicitly
-     * nullable flowed into it, and the variable's own bound is explicitly nullable, as {@link
-     * GenericsUtils#typeVariableWithNullableBound} decides it. Where javac inferred a type with
-     * parametric nullness ({@link GenericsUtils#hasParametricNullness}), a capture included, the
-     * variable is that type with no synthetic annotation; where javac inferred an intersection
-     * type, it carries no annotation; where javac inferred any other type, such as the least upper
-     * bound of {@code T} and {@code String}, or a type variable {@code R} whose bound excludes null
-     * for {@code T extends @Nullable R}, the variable is {@code @Nullable}, the least type that
-     * holds a null {@code T}.
+     * No constraint fixed the variable, an unannotated type variable {@code T} that is not under
+     * inference and whose bound is explicitly nullable flowed into it, and the variable's own bound
+     * is explicitly nullable, as {@link GenericsUtils#typeVariableWithNullableBound} decides it.
+     * Where javac inferred a type with parametric nullness ({@link
+     * GenericsUtils#hasParametricNullness}), a capture included, the variable is that type with no
+     * synthetic annotation; where javac inferred an intersection type, it carries no annotation;
+     * where javac inferred any other type, such as the least upper bound of {@code T} and {@code
+     * String}, or a type variable {@code R} whose bound excludes null for {@code T
+     * extends @Nullable R}, the variable is {@code @Nullable}, the least type that holds a null
+     * {@code T}.
      */
     TYPE_VARIABLE_OR_NULLABLE,
     /**

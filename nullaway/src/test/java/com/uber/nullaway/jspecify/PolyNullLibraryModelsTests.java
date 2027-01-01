@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.jspecify;
 
 import com.google.errorprone.CompilationTestHelper;
@@ -103,7 +120,7 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
                 PolyNullMethods.first(nonNull, nonNull).hashCode();
 
                 // Without PolyNull, both parameters retain their declared List<Object> types.
-                // BUG: Diagnostic contains: incompatible nullability: found @Nullable Object, required Object
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable Object where target requires Object
                 PolyNullMethods.first(nullable, nullable);
               }
             }
@@ -299,6 +316,40 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
                 identity(optional).orElseGet(() -> null).hashCode();
                 optional.get().hashCode();
                 identity(optional).orElseGet(() -> "value").hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void optionalFallbackThroughBoundReferenceAfterLoopBackEdge() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Optional;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked class Test {
+              static class Box<T extends @Nullable Object> {
+                T get() { throw new AssertionError(); }
+              }
+              static <T extends @Nullable Object> Box<T> box(T value) { return new Box<>(); }
+              void nullableFallback(boolean again, Optional<String> optional) {
+                String value = "initial";
+                while (again) {
+                  // BUG: Diagnostic contains: dereferenced expression 'optional.orElseGet(box(value)::get)' is @Nullable
+                  optional.orElseGet(box(value)::get).length();
+                  value = null;
+                }
+              }
+              void nonNullFallback(boolean again, Optional<String> optional) {
+                String value = "initial";
+                while (again) {
+                  optional.orElseGet(box(value)::get).length();
+                  value = "again";
+                }
               }
             }
             """)
@@ -762,6 +813,49 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void mapComputationThroughBoundReferenceAfterLoopBackEdge() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Map;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked class Test {
+              static class Box<T extends @Nullable Object> {
+                T get(String key) { throw new AssertionError(); }
+              }
+              static <T extends @Nullable Object> Box<T> box(T value) { return new Box<>(); }
+              void nullableComputation(boolean again, Map<String, String> map, String key) {
+                String value = "initial";
+                while (again) {
+                  map.remove(key);
+                  // BUG: Diagnostic contains: dereferenced expression 'map.computeIfAbsent(key, box(value)::get)' is @Nullable
+                  map.computeIfAbsent(key, box(value)::get).length();
+                  value = null;
+                }
+              }
+              void nullableComputationWithUnusedResult(boolean again, Map<String, String> map, String key) {
+                String value = "initial";
+                while (again) {
+                  map.computeIfAbsent(key, box(value)::get);
+                  value = null;
+                }
+              }
+              void nonNullComputation(boolean again, Map<String, String> map, String key) {
+                String value = "initial";
+                while (again) {
+                  map.remove(key);
+                  map.computeIfAbsent(key, box(value)::get).length();
+                  value = "again";
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void mapComputeIfAbsentEstablishesNonNullEntryForNullableValueType() {
     makeHelper()
         .addSourceLines(
@@ -956,6 +1050,40 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
 
                 // BUG: Diagnostic contains: dereferenced expression 'PolyNullMethods.genericFirst(nullable, () -> nonNull)' is @Nullable
                 PolyNullMethods.genericFirst(nullable, () -> nonNull).hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void optionalFallbackThroughInferredLambdaParameter() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Optional;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked class Test {
+              static <T extends @Nullable Object> void consume(T value, Function<T, @Nullable Object> use) {
+                use.apply(value);
+              }
+              void nullableFallback(@Nullable String seed, Optional<String> optional) {
+                consume(seed, supplied -> {
+                  var result = optional.orElseGet(() -> supplied);
+                  // BUG: Diagnostic contains: dereferenced expression 'result' is @Nullable
+                  result.length();
+                  return result;
+                });
+              }
+              void nonNullFallback(String seed, Optional<String> optional) {
+                consume(seed, supplied -> {
+                  var result = optional.orElseGet(() -> supplied);
+                  result.length();
+                  return result;
+                });
               }
             }
             """)
@@ -1527,6 +1655,75 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
               void classTypeResult(List<? extends T> list) {
                 // BUG: Diagnostic contains: dereferenced expression 'PolyNullMethods.genericObject(first(list), () -> "x")' is @Nullable
                 PolyNullMethods.genericObject(first(list), () -> "x").hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aNonNullTypeArgumentStaysNonNullAtAPolyNullLocation() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import java.util.Optional;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              void explicitTypeArgument(T t) {
+                PolyNullMethods.<@NonNull T, String>genericFirst(t, () -> "x").hashCode();
+              }
+              void typeArgumentOfTheReceiver(Optional<@NonNull T> optional, T t) {
+                optional.orElseGet(() -> t).hashCode();
+              }
+              void nullArgument() {
+                // BUG: Diagnostic contains: dereferenced expression
+                PolyNullMethods.<@NonNull T, String>genericFirst(null, () -> "x").hashCode();
+              }
+              void nullableTypeArgument(T t) {
+                // BUG: Diagnostic contains: dereferenced expression
+                PolyNullMethods.<@Nullable T, String>genericFirst(t, () -> "x").hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aLambdaParameterUnderInferenceTakesItsNullnessFromTheEnclosingCall() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import java.util.Optional;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static <P extends @Nullable Object, Q extends @Nullable Object> Q applyTo(Function<P, Q> f, P p) {
+                return f.apply(p);
+              }
+              static String supplier(Optional<Object> optional, String s) {
+                return applyTo(x -> optional.orElseGet(() -> x).toString(), s);
+              }
+              static String supplierThroughALocal(Optional<Object> optional, String s) {
+                return applyTo(x -> {
+                  var y = optional.orElseGet(() -> x);
+                  return y.toString();
+                }, s);
+              }
+              static String mapper(String s) {
+                return applyTo(x -> PolyNullMethods.<Object>withMapper(x, v -> v.toString()), s);
+              }
+              static String mapperOfANullableValue(@Nullable String s) {
+                // BUG: Diagnostic contains: dereferenced expression 'v' is @Nullable
+                return applyTo(x -> PolyNullMethods.<@Nullable Object>withMapper(x, v -> v.toString()), s);
               }
             }
             """)
