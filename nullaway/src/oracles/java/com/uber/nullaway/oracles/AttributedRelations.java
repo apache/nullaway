@@ -303,7 +303,7 @@ final class AttributedRelations {
               }.scan(parsed.unit(), null));
 
   /**
-   * The unit that declares {@link #IDENTITY_CALL}, added to every variant of {@link
+   * The unit that declares the method {@code oracles__.Id__.id__}, added to every variant of {@link
    * #GENERIC_IDENTITY}.
    */
   static final Source IDENTITY_UNIT =
@@ -674,8 +674,8 @@ final class AttributedRelations {
     }
 
     /**
-     * Returns whether the current tree, a call or a field read, yields a primitive or nothing, so
-     * no nullness fact about its result depends on its receiver.
+     * Returns whether the current tree, a call or a field access, has a primitive type or is a
+     * {@code void} call, so that no nullness fact about its result depends on its receiver.
      */
     private boolean yieldsNoReference() {
       Type type = ((JCTree.JCExpression) getCurrentPath().getLeaf()).type;

@@ -370,8 +370,8 @@ public class OracleRunnerReportTest {
   }
 
   /**
-   * Adds a dereference of {@code null} to {@link #SEED}, so that only the rewrite gets a warning,
-   * and is compared only under {@code jspecify-nullmarked}.
+   * Rewrites any seed to a null-marked class that dereferences {@code null}, so that only the
+   * rewrite gets a warning, and is compared only under {@code jspecify-nullmarked}.
    */
   private static final Relation NULL_MARKED_ONLY =
       new Relation() {

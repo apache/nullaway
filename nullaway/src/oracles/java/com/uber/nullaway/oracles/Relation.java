@@ -24,11 +24,13 @@ import java.util.List;
 
 /**
  * A rewrite of a seed that Java gives no meaning to, so NullAway must report the same warnings on
- * the rewritten seed.
+ * the rewritten seed, under every configuration the relation {@linkplain #appliesUnder applies
+ * under}.
  *
  * <p>Every rewrite keeps each line of every unit on the same line number, so warnings compare by
- * unit, line, and message. A rewrite may add a unit; a warning in it has no counterpart and shows
- * as a divergence.
+ * unit, line, and message, or by unit and line alone for a relation that {@linkplain
+ * #comparesLinesOnly compares lines only}. A rewrite may add a unit; a warning in it has no
+ * counterpart and shows as a divergence.
  */
 interface Relation {
 
@@ -42,28 +44,28 @@ interface Relation {
   ImmutableList<ImmutableList<Source>> variants(Seed seed);
 
   /**
-   * Returns whether NullAway must report the same warnings, or warnings on the same lines for a
-   * relation that {@linkplain #comparesLinesOnly compares lines only}, on the seed and on a rewrite
-   * when it runs with {@code options}. A relation whose rewrite means the same only under some
-   * options, such as one that relies on how NullAway infers the type arguments of a generic call,
-   * is not compared under the others.
+   * Returns whether the oracle compares a seed with its rewrite when NullAway runs with {@code
+   * options}. A relation that relies on an analysis which only some options turn on, such as the
+   * inference of type arguments in JSpecify mode, returns false for the others.
    */
   default boolean appliesUnder(List<String> options) {
     return true;
   }
 
   /**
-   * Returns whether the pair compares only which lines carry a warning, for a relation whose
-   * rewrite may move a warning to another message on the same line. A warning then counts as only
-   * on one side when the other side has no warning on its line.
+   * Returns whether the oracle compares only which lines of which unit carry a warning, for a
+   * relation whose rewrite may change the message of a warning. A warning then counts as only on
+   * one side if the other side has no warning on that line. A line that has two warnings on one
+   * side and one on the other counts as agreement, so the loss of one of them goes unseen.
    */
   default boolean comparesLinesOnly() {
     return false;
   }
 
   /**
-   * Returns what a warning that only one compilation of the pair reported says about NullAway, for
-   * the report, or the empty string if the relation tells the two sides apart no further.
+   * Returns what a warning on {@code side} alone means for this relation, or the empty string if
+   * the side says it all. The report prints the text in parentheses, so it is a phrase without a
+   * capital letter or a period.
    *
    * @param side {@code left} for a warning only the seed got, {@code right} for one only the
    *     rewrite got
