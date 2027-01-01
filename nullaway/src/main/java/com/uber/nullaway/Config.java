@@ -327,9 +327,11 @@ public interface Config {
    * otherwise. {@code GenericsUtils.typeVariableWithNullableBound} decides which bounds are
    * explicitly nullable. With HandleWildcardGenerics also set, inference fails where an
    * unannotated, uncaptured type variable whose bound is explicitly nullable is passed for {@code ?
-   * extends U} and the bound of {@code U} excludes null. A generic constructor at a diamond, and a
-   * generic method reference passed to a generic call, are checked against the types javac inferred
-   * for them where inference of that call succeeds.
+   * extends U} and the bound of {@code U} excludes null. Where inference succeeds, a generic
+   * constructor at a diamond and a generic method reference that omits its type arguments are
+   * checked against the types javac inferred for them. A method reference for which the nested
+   * nullness annotations of those types cannot be restored is checked against the declared type of
+   * the method.
    *
    * <p>Where it is true, inference also reads a declared bound {@code U extends R} between two type
    * variables of one call, where the use of {@code R} carries no nullness annotation, as {@code U

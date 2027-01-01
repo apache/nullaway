@@ -64,6 +64,12 @@ final class NestedTypeVarSubstitutionRepairVisitor
   private final Map<Symbol.TypeVariableSymbol, Type> repairedSubstitutions = new HashMap<>();
 
   /**
+   * Whether the result keeps nested types that javac inferred, and that can lack nullness
+   * annotations, for a type variable of the method
+   */
+  private boolean lacksNestedAnnotations;
+
+  /**
    * Repairs nested nullability annotations in the inferred call-site method type for a generic
    * method invocation. In narrow cases, javac drops or misplaces nested type-use nullability
    * annotations on type variables in its inferred type for a generic method at a call site. See <a
@@ -134,9 +140,11 @@ final class NestedTypeVarSubstitutionRepairVisitor
    * @param state the visitor state
    * @param config the NullAway configuration
    * @return a method type based on {@code referentType}, with nested nullability annotations on
-   *     method type-variable substitutions restored where possible
+   *     method type-variable substitutions restored, or {@code null} where they cannot be restored
+   *     for an occurrence of a type variable, such as one inferred as the least upper bound of
+   *     {@code ArrayList<@Nullable T>} and {@code LinkedList<@Nullable T>}
    */
-  static Type.MethodType repairReferentType(
+  static Type.@Nullable MethodType repairReferentType(
       JCTree.JCMemberReference methodReference,
       Type.MethodType origMethodType,
       Type.MethodType referentType,
@@ -162,11 +170,14 @@ final class NestedTypeVarSubstitutionRepairVisitor
               ? new Type.ArrayType(argumentType, state.getSymtab().arrayClass)
               : argumentType;
         });
-    return new Type.MethodType(
-        parametersRepaired.getParameterTypes(),
-        visitor.repairReturnType(functionalInterfaceMethodType.getReturnType()),
-        referentType.getThrownTypes(),
-        referentType.tsym);
+    Type returnType = visitor.repairReturnType(functionalInterfaceMethodType.getReturnType());
+    return visitor.lacksNestedAnnotations
+        ? null
+        : new Type.MethodType(
+            parametersRepaired.getParameterTypes(),
+            returnType,
+            referentType.getThrownTypes(),
+            referentType.tsym);
   }
 
   private NestedTypeVarSubstitutionRepairVisitor(
@@ -355,6 +366,19 @@ final class NestedTypeVarSubstitutionRepairVisitor
         : context.callSiteType();
   }
 
+  /**
+   * Leaves the wildcard as javac inferred it, such as {@code ? extends List<T>} for a {@code ?
+   * extends V}.
+   */
+  @Override
+  public Type visitWildcardType(Type.WildcardType genericWildcard, RepairContext context) {
+    lacksNestedAnnotations |=
+        genericWildcard.containsAny(methodSymbol.type.getTypeArguments())
+            && context.callSiteType() instanceof Type.WildcardType callSiteWildcard
+            && hasNestedTypes(callSiteWildcard.type);
+    return context.callSiteType();
+  }
+
   @Override
   public Type visitType(Type type, RepairContext context) {
     return context.callSiteType();
@@ -402,8 +426,15 @@ final class NestedTypeVarSubstitutionRepairVisitor
    * callSiteType} is {@code Foo @Nullable []}, we return {@code @Nullable Foo @Nullable []}.
    */
   private Type repairNestedTypeVarSubstitutionFromActual(Type actualArgType, Type callSiteType) {
-    // only handle cases where base types are identical for now
-    if (!ASTHelpers.isSameType(actualArgType, callSiteType, state)) {
+    // javac infers List<T> for a target of ? extends List<T> or ? super List<T>
+    if (actualArgType instanceof Type.WildcardType wildcard) {
+      actualArgType = wildcard.type;
+    }
+    // only handle cases where base types are identical for now; javac also reports a capture as the
+    // same type as its bound
+    if (callSiteType instanceof Type.CapturedType
+        || !ASTHelpers.isSameType(actualArgType, callSiteType, state)) {
+      lacksNestedAnnotations |= hasNestedTypes(callSiteType);
       return callSiteType;
     }
     if (actualArgType instanceof Type.ClassType actualClassType
@@ -423,6 +454,21 @@ final class NestedTypeVarSubstitutionRepairVisitor
           callSiteArrayType, actualArrayType.getComponentType());
     }
     return callSiteType;
+  }
+
+  /**
+   * Returns whether {@code type} nests other types, so that javac can have dropped annotations from
+   * it. The bound of a type variable counts only for a capture, since any other type variable takes
+   * the annotations of its declaration.
+   */
+  private static boolean hasNestedTypes(Type type) {
+    if (type instanceof Type.CapturedType capture) {
+      return hasNestedTypes(capture.getUpperBound()) || hasNestedTypes(capture.getLowerBound());
+    }
+    return type instanceof Type.ArrayType
+        || type.isParameterized()
+        || (type instanceof Type.IntersectionClassType intersection
+            && intersection.getExplicitComponents().stream().anyMatch(Type::isParameterized));
   }
 
   /**

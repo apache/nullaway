@@ -3142,8 +3142,9 @@ public final class GenericsChecks {
    *     state.getPath()})
    * @return the type javac inferred for the referenced method at the reference, with the inferred
    *     nullability copied onto it; {@code methodType} with that nullability where javac's type has
-   *     another number of parameters or {@link Config#isNullableBoundInferenceEnabled} is false;
-   *     {@code methodType} unchanged when no successful result is cached
+   *     another number of parameters or nested annotations that cannot be restored, or where {@link
+   *     Config#isNullableBoundInferenceEnabled} is false; {@code methodType} unchanged when no
+   *     successful result is cached
    */
   private Type.MethodType getInferredMethodTypeForGenericMethodReference(
       MemberReferenceTree memberReferenceTree,
@@ -3160,7 +3161,7 @@ public final class GenericsChecks {
       // the inferred nullness is copied parameter by parameter, so a referent type of another
       // arity falls back to the declared type; no call shape is known to produce a different arity,
       // even for a varargs method referenced with two arguments
-      Type.MethodType typeToUpdate =
+      Type.MethodType typeForReference =
           config.isNullableBoundInferenceEnabled()
                   && referentType instanceof Type.MethodType referentMethodType
                   // diff-coverage: ignore -- defensive guard, no known call shape reaches it
@@ -3175,9 +3176,9 @@ public final class GenericsChecks {
                       functionalInterfaceMethodType,
                       state,
                       config)
-              : methodType;
+              : null;
       return TypeSubstitutionUtils.updateMethodTypeWithInferredNullability(
-          typeToUpdate,
+          typeForReference == null ? methodType : typeForReference,
           methodType,
           successResult.typeVarNullabilityForSite(memberReferenceTree),
           state,

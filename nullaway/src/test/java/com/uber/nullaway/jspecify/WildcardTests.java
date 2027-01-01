@@ -4309,6 +4309,141 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void aGenericMethodReferenceIsCheckedAgainstTheNestedAnnotationsOfAWildcardTarget() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.function.Function;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <V> List<V> make() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<V> wrap(V v) {
+                throw new UnsupportedOperationException();
+              }
+              void producer(Supplier<List<? extends List<@Nullable T>>> s) {}
+              void consumer(Supplier<List<? super List<@Nullable T>>> s) {}
+              <X extends @Nullable Object> void genericProducer(
+                  X x, Supplier<List<? extends List<@Nullable X>>> s) {}
+              void wrapping(Function<List<@Nullable T>, List<? extends List<@Nullable T>>> f) {}
+              void dropping(Function<List<@Nullable T>, List<? extends List<T>>> f) {}
+              void references(T t) {
+                producer(Test::make);
+                consumer(Test::make);
+                genericProducer(t, Test::make);
+                wrapping(Test::wrap);
+                // BUG: Diagnostic contains: referenced method returns List<List<@Nullable T>>, but functional interface method returns List<? extends List<T>>
+                dropping(Test::wrap);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * The reports on {@code identity} show that the setup reports a mismatch where javac infers the
+   * class of the argument.
+   */
+  @Test
+  public void aGenericMethodReferenceIsAcceptedWhereJavacInfersAnotherClassThanThatOfTheArgument() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.LinkedList;
+            import java.util.List;
+            import java.util.function.BiConsumer;
+            import java.util.function.BiFunction;
+            import java.util.function.Function;
+            import java.util.function.ToIntFunction;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <V> V identity(V v) {
+                return v;
+              }
+              static <V> V second(V a, V b) {
+                return b;
+              }
+              static <V> V head(List<V> list) {
+                throw new UnsupportedOperationException();
+              }
+              static <V> List<V> same(List<V> list) {
+                return list;
+              }
+              static <V> int size(List<? extends V> list) {
+                return 0;
+              }
+              interface Base {}
+              interface Named {}
+              static class First implements Base, Named {}
+              static class Second implements Base, Named {}
+              interface ThreeArguments<A, B, C, R extends @Nullable Object> {
+                R apply(A a, B b, C c);
+              }
+              static <V> V besideStrings(V v, List<? extends List<String>> strings) {
+                return v;
+              }
+              static <V extends @Nullable Object, W> W besideCapture(List<V> list, W w) {
+                return w;
+              }
+              static <V, W> W besideLeastUpperBound(V a, V b, W w) {
+                return w;
+              }
+              void leastUpperBound(
+                  BiFunction<ArrayList<@Nullable T>, LinkedList<@Nullable T>, List<@Nullable T>> f) {}
+              void leastUpperBoundOfArguments(
+                  BiConsumer<ArrayList<@Nullable T>, LinkedList<@Nullable T>> f) {}
+              void supertype(BiFunction<ArrayList<@Nullable T>, List<@Nullable T>, List<@Nullable T>> f) {}
+              void arrays(
+                  BiFunction<ArrayList<@Nullable T>[], List<@Nullable T>[], List<@Nullable T>[]> f) {}
+              void capture(Function<List<? extends List<@Nullable T>>, List<@Nullable T>> f) {}
+              void lowerBoundedCapture(
+                  Function<List<? super List<@Nullable T>>, List<? super List<@Nullable T>>> f) {}
+              void wildcardParameter(ToIntFunction<List<ArrayList<@Nullable T>>> f) {}
+              void subclass(Function<ArrayList<@Nullable T>, List<@Nullable T>> f) {}
+              void adding(Function<ArrayList<T>, List<@Nullable T>> f) {}
+              void dropping(Function<ArrayList<@Nullable T>, List<T>> f) {}
+              void droppingBesideStrings(
+                  BiFunction<ArrayList<@Nullable T>, List<? extends List<String>>, List<T>> f) {}
+              void droppingBesideACapture(
+                  BiFunction<List<? extends T>, ArrayList<@Nullable T>, List<T>> f) {}
+              void droppingBesideALeastUpperBound(
+                  ThreeArguments<First, Second, ArrayList<@Nullable T>, List<T>> f) {}
+              void references() {
+                leastUpperBound(Test::second);
+                leastUpperBoundOfArguments(Test::second);
+                supertype(Test::second);
+                arrays(Test::second);
+                capture(Test::head);
+                lowerBoundedCapture(Test::same);
+                wildcardParameter(Test::size);
+                subclass(Test::identity);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<T>, but functional interface method returns List<@Nullable T>
+                adding(Test::identity);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<@Nullable T>, but functional interface method returns List<T>
+                dropping(Test::identity);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<@Nullable T>, but functional interface method returns List<T>
+                droppingBesideStrings(Test::besideStrings);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<@Nullable T>, but functional interface method returns List<T>
+                droppingBesideACapture(Test::besideCapture);
+                // BUG: Diagnostic contains: referenced method returns ArrayList<@Nullable T>, but functional interface method returns List<T>
+                droppingBesideALeastUpperBound(Test::besideLeastUpperBound);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void
       aGenericMethodReferenceWhoseVariableNestsANullableTypeIsRejectedUnderAnInferredFormal() {
     makeHelper()
