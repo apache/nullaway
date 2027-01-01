@@ -417,6 +417,14 @@ public class DualModeCompilationTestHelperTest {
   }
 
   @Test
+  public void bytecodeModeRejectsASnippetWithNoSource() {
+    DualModeCompilationTestHelper helper =
+        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE);
+    IllegalStateException e = assertThrows(IllegalStateException.class, helper::doTest);
+    assertTrue(e.getMessage(), e.getMessage().contains("No source files to compile"));
+  }
+
+  @Test
   public void bytecodeModeSkipsASingleFile() {
     assertSkipped(
         "needs at least two source files, and this snippet has 1",

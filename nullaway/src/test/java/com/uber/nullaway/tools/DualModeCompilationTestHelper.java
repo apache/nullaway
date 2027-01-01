@@ -181,6 +181,7 @@ public final class DualModeCompilationTestHelper {
   public void doTest() {
     Preconditions.checkState(!hasRun, "doTest() may be called only once");
     hasRun = true;
+    Preconditions.checkState(!sources.isEmpty(), "No source files to compile");
     if (testMode == TestMode.SOURCE) {
       errorProneHelper(sources, args).doTest();
       return;
