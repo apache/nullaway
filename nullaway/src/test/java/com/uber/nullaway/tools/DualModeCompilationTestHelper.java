@@ -23,7 +23,6 @@
 package com.uber.nullaway.tools;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
-import static org.junit.Assume.assumeTrue;
 
 import com.google.common.base.Preconditions;
 import com.google.common.io.MoreFiles;
@@ -186,9 +185,6 @@ public final class DualModeCompilationTestHelper {
       return;
     }
     List<List<TestSource>> candidates = candidateDependencies();
-    assumeTrue(
-        "bytecode mode needs a source file that carries no expected diagnostics",
-        !candidates.isEmpty());
     Path workingDir = createWorkingDirectory();
     try {
       List<String> errors = List.of();
@@ -206,8 +202,7 @@ public final class DualModeCompilationTestHelper {
         if (attempt.dependencies().size() == candidate.size()) {
           // A candidate that compiled unshrunk is a whole starting set, and no result is larger
           // than a starting set, so no later candidate can beat it.
-          errorProneHelper(analyzed(attempt.dependencies()), argsWithClasspath(attempt.classes()))
-              .doTest();
+          analyzeAgainst(attempt.dependencies(), attempt.classes());
           return;
         }
         // What one result has over another is subset inclusion: everything the smaller reads from a
@@ -219,13 +214,37 @@ public final class DualModeCompilationTestHelper {
         }
       }
       if (!best.isEmpty()) {
-        errorProneHelper(analyzed(best), argsWithClasspath(bestClasses)).doTest();
+        analyzeAgainst(best, bestClasses);
         return;
       }
       throw new AssumptionViolatedException(
-          "the sources moved to the classpath do not compile on their own: " + errors);
+          "bytecode mode found no set of files that compiles on its own; errors of the first"
+              + " attempt: "
+              + errors);
     } finally {
       deleteRecursively(workingDir);
+    }
+  }
+
+  /**
+   * Checks the diagnostics of the sources that did not become class files. The split is computed at
+   * run time and its directory is deleted afterwards, so a failure names the files on each side.
+   *
+   * @param dependencies the sources compiled to class files
+   * @param classes the directory holding the class files
+   */
+  private void analyzeAgainst(List<TestSource> dependencies, Path classes) {
+    List<TestSource> analyzed = analyzed(dependencies);
+    try {
+      errorProneHelper(analyzed, argsWithClasspath(classes)).doTest();
+    } catch (AssertionError e) {
+      throw new AssertionError(
+          String.format(
+              "Bytecode mode failed with %s compiled to class files and %s analyzed as source: %s",
+              dependencies.stream().map(TestSource::path).toList(),
+              analyzed.stream().map(TestSource::path).toList(),
+              e.getMessage()),
+          e);
     }
   }
 
@@ -285,19 +304,32 @@ public final class DualModeCompilationTestHelper {
   private record Attempt(List<TestSource> dependencies, Path classes, List<String> errors) {}
 
   /**
-   * Returns the dependency sets bytecode mode may start from, most thorough first. The list is
-   * empty for a snippet that cannot be split at all, such as a single-file one.
+   * Returns the dependency sets bytecode mode may start from, in order of preference. All of them
+   * have the same number of files.
    *
-   * @return the candidate dependency sets
+   * @return the candidate dependency sets, at least one
+   * @throws AssumptionViolatedException if the snippet has no such set, with the reason
    */
   private List<List<TestSource>> candidateDependencies() {
+    if (sources.size() < 2) {
+      throw new AssumptionViolatedException(
+          "bytecode mode needs at least two source files, and this snippet has " + sources.size());
+    }
+    if (sources.stream().anyMatch(source -> source.path().endsWith("module-info.java"))) {
+      throw new AssumptionViolatedException(
+          "bytecode mode does not split a snippet with a module-info.java, since class files read"
+              + " from the classpath belong to no named module");
+    }
     List<TestSource> unmarked = sources.stream().filter(source -> !hasBugMarker(source)).toList();
+    if (unmarked.isEmpty()) {
+      throw new AssumptionViolatedException(
+          "bytecode mode needs a source file without an expected diagnostic, and all "
+              + sources.size()
+              + " files carry one");
+    }
     if (unmarked.size() < sources.size()) {
       // Some file is marked, so every unmarked file may become a class file.
-      return unmarked.isEmpty() ? List.of() : List.of(unmarked);
-    }
-    if (sources.size() < 2) {
-      return List.of();
+      return List.of(unmarked);
     }
     // With nothing marked, either end of the snippet may be the file under test. Shrinking cannot
     // reach the second candidate from the first, since it moves a different file into the analyzed

@@ -392,24 +392,104 @@ public class DualModeCompilationTestHelperTest {
         dependencyProcessingOptionsDeclaring("-processor", "com.example.Processor"));
   }
 
+  /** A file whose only NullAway error is marked. */
+  private static final String MARKED =
+      """
+      package com.uber;
+      import javax.annotation.Nullable;
+      public class Marked {
+        @Nullable public Object get() { return null; }
+        void f() {
+          // BUG: Diagnostic contains: dereferenced expression
+          get().toString();
+        }
+      }
+      """;
+
+  /**
+   * Checks that bytecode mode skips a snippet for the given reason.
+   *
+   * @param reason a part of the reason
+   * @param helper the test helper, in bytecode mode
+   */
+  private static void assertSkipped(String reason, DualModeCompilationTestHelper helper) {
+    AssumptionViolatedException e = assertThrows(AssumptionViolatedException.class, helper::doTest);
+    assertTrue(e.getMessage(), e.getMessage().contains(reason));
+  }
+
   @Test
-  public void bytecodeModeSkipsASnippetItCannotSplit() {
-    DualModeCompilationTestHelper helper =
-        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
-            .setArgs(List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber"))
+  public void bytecodeModeSkipsASingleFile() {
+    assertSkipped(
+        "needs at least two source files, and this snippet has 1",
+        snippetStartingWith(TestMode.BYTECODE, "Test.java", "package com.uber; class Test {}"));
+  }
+
+  @Test
+  public void bytecodeModeSkipsASnippetWhoseEveryFileIsMarked() {
+    assertSkipped(
+        "needs a source file without an expected diagnostic, and all 2 files carry one",
+        snippetStartingWith(TestMode.BYTECODE, "Marked.java", MARKED)
             .addSourceLines(
-                "Test.java",
+                "Marked2.java",
                 """
                 package com.uber;
-                import javax.annotation.Nullable;
-                class Test {
-                  void f(@Nullable Object o) {
+                class Marked2 {
+                  void f(Marked m) {
                     // BUG: Diagnostic contains: dereferenced expression
-                    o.toString();
+                    m.get().toString();
                   }
                 }
-                """);
-    assertThrows(AssumptionViolatedException.class, helper::doTest);
+                """));
+  }
+
+  @Test
+  public void bytecodeModeSkipsASnippetWhoseUnmarkedFileNeedsTheMarkedOne() {
+    assertSkipped(
+        "found no set of files that compiles on its own",
+        snippetStartingWith(TestMode.BYTECODE, "Marked.java", MARKED)
+            .addSourceLines(
+                "NeedsMarked.java",
+                "package com.uber; public class NeedsMarked { void f(Marked m) {} }"));
+  }
+
+  @Test
+  public void bytecodeModeSkipsASnippetWithAModule() {
+    assertSkipped(
+        "does not split a snippet with a module-info.java",
+        snippetStartingWith(TestMode.BYTECODE, "module-info.java", "module com.uber {}")
+            .addSourceLines("com/uber/Dep.java", "package com.uber; public class Dep {}")
+            .addSourceLines("com/uber/Test.java", "package com.uber; class Test { Dep d; }"));
+  }
+
+  @Test
+  public void aBytecodeModeFailureNamesTheFilesOnEachSide() {
+    DualModeCompilationTestHelper helper =
+        snippetStartingWith(
+                TestMode.BYTECODE,
+                "Dep.java",
+                "package com.uber; public class Dep { public static void take(Object o) {} }")
+            .addSourceLines(
+                "Test.java", "package com.uber; class Test { void f() { Dep.take(null); } }");
+    AssertionError e = assertThrows(AssertionError.class, helper::doTest);
+    String split = "[Dep.java] compiled to class files and [Test.java] analyzed as source";
+    assertTrue(e.getMessage(), e.getMessage().contains(split));
+    assertTrue(e.getMessage(), e.getMessage().contains("passing @Nullable parameter 'null'"));
+  }
+
+  @Test
+  public void aFailureOfAShrunkSplitNamesTheFilesOnEachSide() {
+    DualModeCompilationTestHelper helper =
+        snippetStartingWith(TestMode.BYTECODE, "Marked.java", MARKED)
+            .addSourceLines(
+                "NeedsMarked.java",
+                "package com.uber; class NeedsMarked { void f(Marked m) { Dep.take(null); } }")
+            .addSourceLines(
+                "Dep.java",
+                "package com.uber; public class Dep { public static void take(Object o) {} }");
+    AssertionError e = assertThrows(AssertionError.class, helper::doTest);
+    String split =
+        "[Dep.java] compiled to class files and [Marked.java, NeedsMarked.java] analyzed as source";
+    assertTrue(e.getMessage(), e.getMessage().contains(split));
   }
 
   @Test
