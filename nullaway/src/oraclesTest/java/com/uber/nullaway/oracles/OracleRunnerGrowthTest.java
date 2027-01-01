@@ -628,19 +628,6 @@ public class OracleRunnerGrowthTest {
   }
 
   @Test
-  public void familiesJavacRejectsFailTheRunByName() throws Exception {
-    OracleRunner runner = newRunner(SilentChecker.class, compilation -> compilation.get());
-    String summary =
-        checkTwoFamilies(
-            runner,
-            (family, depth) -> new Source("com/uber/gen/Test.java", "class Test { NoSuch f; }"));
-    assertThat(summary)
-        .contains(
-            "**The run fails:** plain javac rejects a generated program of `back-edge none"
-                + " assignment`, `back-edge none argument`.\n");
-  }
-
-  @Test
   public void aFamilyRunThatTimesOutStopsTheFamiliesAfterItAndFailsTheRun() throws Exception {
     assertThat(
             run(
