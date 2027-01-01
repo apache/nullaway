@@ -30,10 +30,17 @@ import org.jspecify.annotations.Nullable;
  * turn, and its check stops at the first depth whose run is slow.
  *
  * <p>A run is slow when it takes at least {@link #SLOW_RUN}, or at least {@link #JUMP_FLOOR} and
- * {@link #JUMP_RATIO} times the run at the depth before it. A run that is slow but under twice
- * {@link #SLOW_RUN} is repeated once and judged by the faster of the two, since a pause of the JVM
- * can slow one run of a fast program. In the report of issue #2093, a graph of five levels took
- * 19.4 s where four levels took 1.9 s.
+ * {@link #jumpRatio} times as long as the run at the depth before it. A run that is slow but under
+ * twice {@link #SLOW_RUN} is repeated once and judged by the faster of the two, since a pause of
+ * the JVM can slow one run of a fast program. In the report of issue #2093, the program of depth 5
+ * took 19.4 s where that of depth 4 took 1.9 s.
+ *
+ * <p>Each level of a graph has two interfaces, so a walk of the bounds that forgets what it has
+ * visited takes about twice as long with each level. The limits are set to find that growth. They
+ * do not find a cost that stays under {@link #JUMP_FLOOR} at the last depth, such as one that
+ * doubles with each level and takes under about 2 microseconds times 2 to the power of the depth,
+ * nor one that grows by clearly less than a factor of 2 per level and stays under {@link
+ * #SLOW_RUN}.
  *
  * <p>The check stops at the first slow depth, so a family whose time grows exponentially costs one
  * slow run and not the run at the deepest depth.
@@ -43,20 +50,32 @@ final class GrowthOracle {
   private GrowthOracle() {}
 
   /**
-   * The depths a family is compiled at, in order. The step grows only past the depth at which an
-   * exponential family has already shown itself, so that the first slow run stays short.
+   * The depths a family is compiled at, in order. The step is one up to depth 8, so that the first
+   * slow run of a family that grows fast stays short. The depths past 8 find families that grow
+   * more slowly, such as the program of issue #2093 under {@code jspecify-nullmarked}, and depth 18
+   * those whose time only doubles with each level.
    */
   static final ImmutableList<Integer> DEPTHS =
-      ImmutableList.of(2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16);
+      ImmutableList.of(2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18);
 
   /** The time at which a run is slow whatever the depth before it took. */
   static final Duration SLOW_RUN = Duration.ofSeconds(2);
 
-  /** The least time at which a run is slow because of its ratio to the depth before it. */
+  /** The least time at which a run is slow because of its ratio to the run before it. */
   static final Duration JUMP_FLOOR = Duration.ofMillis(500);
 
-  /** The ratio to the depth before it at which a run of at least {@link #JUMP_FLOOR} is slow. */
+  /**
+   * The ratio of two run times at which the later run is slow, if it takes at least {@link
+   * #JUMP_FLOOR} and its program is one level deeper.
+   */
   static final int JUMP_RATIO = 4;
+
+  /**
+   * Like {@link #JUMP_RATIO}, for a program that is two levels deeper or more. Two levels multiply
+   * a cost that doubles with each of them by 4, and the constant part of a run keeps the ratio of
+   * the whole times below that.
+   */
+  static final int WIDE_STEP_JUMP_RATIO = 3;
 
   /**
    * Compiles the program of one depth with NullAway.
@@ -107,9 +126,10 @@ final class GrowthOracle {
       if (elapsed == null) {
         return null;
       }
-      Duration previous =
-          measurements.isEmpty() ? null : measurements.get(measurements.size() - 1).elapsed();
-      if (isSlow(previous, elapsed) && elapsed.compareTo(SLOW_RUN.multipliedBy(2)) < 0) {
+      Measurement previous =
+          measurements.isEmpty() ? null : measurements.get(measurements.size() - 1);
+      if (isSlow(previous, new Measurement(depth, elapsed))
+          && elapsed.compareTo(SLOW_RUN.multipliedBy(2)) < 0) {
         Duration again = runner.run(depth, source);
         if (again == null) {
           return null;
@@ -118,8 +138,9 @@ final class GrowthOracle {
           elapsed = again;
         }
       }
-      measurements.add(new Measurement(depth, elapsed));
-      if (isSlow(previous, elapsed)) {
+      Measurement measurement = new Measurement(depth, elapsed);
+      measurements.add(measurement);
+      if (isSlow(previous, measurement)) {
         return new Finding(family, config, ImmutableList.copyOf(measurements), source);
       }
     }
@@ -127,16 +148,24 @@ final class GrowthOracle {
   }
 
   /**
-   * Returns whether a run that took {@code elapsed} is slow.
+   * Returns whether {@code run} is slow.
    *
-   * @param previous the time of the run at the depth before it, or null at the first depth
+   * @param previous the run at the depth before it, or null at the first depth
    */
-  static boolean isSlow(@Nullable Duration previous, Duration elapsed) {
-    if (elapsed.compareTo(SLOW_RUN) >= 0) {
+  static boolean isSlow(@Nullable Measurement previous, Measurement run) {
+    if (run.elapsed().compareTo(SLOW_RUN) >= 0) {
       return true;
     }
     return previous != null
-        && elapsed.compareTo(JUMP_FLOOR) >= 0
-        && elapsed.compareTo(previous.multipliedBy(JUMP_RATIO)) >= 0;
+        && run.elapsed().compareTo(JUMP_FLOOR) >= 0
+        && run.elapsed()
+                .compareTo(
+                    previous.elapsed().multipliedBy(jumpRatio(run.depth() - previous.depth())))
+            >= 0;
+  }
+
+  /** Returns the ratio at which a run is slow whose program is {@code step} levels deeper. */
+  static int jumpRatio(int step) {
+    return step == 1 ? JUMP_RATIO : WIDE_STEP_JUMP_RATIO;
   }
 }

@@ -37,10 +37,10 @@ import org.junit.Rule;
 import org.junit.Test;
 
 /**
- * A run is slow at two seconds, or at four times the run at the depth before it once it takes half
- * a second. The check of a family stops at the first slow depth, repeats a slow run under four
- * seconds once and keeps the faster time, and stops without a finding at a run that ends without
- * warnings.
+ * A run is slow at two seconds, or, once it takes half a second, at four times the time of the run
+ * one level before it or three times that of the run two levels before it. The check of a family
+ * stops at the first slow depth, repeats a slow run under four seconds once and keeps the faster
+ * time, and stops without a finding at a run that ends without warnings.
  */
 public class GrowthOracleTest {
 
@@ -79,34 +79,93 @@ public class GrowthOracleTest {
     return Duration.ofMillis(millis);
   }
 
-  @Test
-  public void aRunIsSlowFromTwoSecondsWhateverTheDepthBeforeIt() {
-    expect.withMessage("isSlow(null, 2000 ms)").that(GrowthOracle.isSlow(null, ms(2000))).isTrue();
-    expect.withMessage("isSlow(null, 1999 ms)").that(GrowthOracle.isSlow(null, ms(1999))).isFalse();
+  /**
+   * Checks whether a run of {@code millis} at {@code depth} is slow after one of {@code
+   * previousMillis} at {@code previousDepth}.
+   */
+  private void expectSlow(
+      int previousDepth, long previousMillis, int depth, long millis, boolean slow) {
     expect
-        .withMessage("isSlow(1900 ms, 2000 ms)")
-        .that(GrowthOracle.isSlow(ms(1900), ms(2000)))
-        .isTrue();
+        .withMessage(
+            "%s ms at depth %s is slow after %s ms at depth %s",
+            millis, depth, previousMillis, previousDepth)
+        .that(
+            GrowthOracle.isSlow(
+                new Measurement(previousDepth, ms(previousMillis)),
+                new Measurement(depth, ms(millis))))
+        .isEqualTo(slow);
   }
 
   @Test
-  public void aRunIsSlowAtFourTimesTheDepthBeforeItOnceItTakesHalfASecond() {
+  public void aRunIsSlowFromTwoSecondsWhateverTheRunBeforeIt() {
     expect
-        .withMessage("isSlow(200 ms, 800 ms)")
-        .that(GrowthOracle.isSlow(ms(200), ms(800)))
+        .withMessage("2000 ms at the first depth is slow")
+        .that(GrowthOracle.isSlow(null, new Measurement(2, ms(2000))))
         .isTrue();
     expect
-        .withMessage("isSlow(200 ms, 799 ms)")
-        .that(GrowthOracle.isSlow(ms(200), ms(799)))
+        .withMessage("1999 ms at the first depth is slow")
+        .that(GrowthOracle.isSlow(null, new Measurement(2, ms(1999))))
         .isFalse();
-    expect
-        .withMessage("isSlow(100 ms, 500 ms)")
-        .that(GrowthOracle.isSlow(ms(100), ms(500)))
-        .isTrue();
-    expect
-        .withMessage("isSlow(100 ms, 499 ms)")
-        .that(GrowthOracle.isSlow(ms(100), ms(499)))
-        .isFalse();
+    expectSlow(3, 1900, 4, 2000, true);
+  }
+
+  @Test
+  public void aRunOneLevelDeeperIsSlowAtFourTimesTheTimeOnceItTakesHalfASecond() {
+    expectSlow(3, 200, 4, 800, true);
+    expectSlow(3, 200, 4, 799, false);
+    expectSlow(3, 100, 4, 500, true);
+    expectSlow(3, 100, 4, 499, false);
+  }
+
+  @Test
+  public void aRunTwoLevelsDeeperIsSlowAtThreeTimesTheTimeOnceItTakesHalfASecond() {
+    expectSlow(8, 200, 10, 600, true);
+    expectSlow(8, 200, 10, 599, false);
+    expectSlow(8, 100, 10, 500, true);
+    expectSlow(8, 100, 10, 499, false);
+  }
+
+  @Test
+  public void aCostThatDoublesWithEachLevelIsAFindingUnderTwoSeconds() {
+    // 50 ms, plus 5 microseconds that double with each level: 0.38 s at depth 16, 1.36 s at 18.
+    GrowthOracle.Runner doubling =
+        (depth, source) -> Duration.ofMillis(50).plusNanos(5_000L << depth);
+    GrowthOracle.Finding finding = GrowthOracle.check(FAMILY, "c", doubling);
+    assertThat(finding).isNotNull();
+    assertThat(finding.slow()).isEqualTo(new Measurement(18, Duration.ofNanos(1_360_720_000)));
+  }
+
+  @Test
+  public void aJumpUnderTwoSecondsIsAFinding() {
+    ScriptedRunner runner = new ScriptedRunner().at(3, 600, 600);
+    GrowthOracle.Finding finding = GrowthOracle.check(FAMILY, "c", runner);
+    assertThat(finding).isNotNull();
+    assertThat(finding.slow()).isEqualTo(new Measurement(3, ms(600)));
+  }
+
+  @Test
+  public void aJumpThatIsFastWhenRepeatedDoesNotStopTheCheck() {
+    ScriptedRunner runner = new ScriptedRunner().at(3, 600, 120);
+    assertThat(GrowthOracle.check(FAMILY, "c", runner)).isNull();
+  }
+
+  @Test
+  public void theFasterOfTwoSlowRunsIsTheTimeOfTheDepth() {
+    ScriptedRunner runner = new ScriptedRunner().at(3, 3000, 2500);
+    GrowthOracle.Finding finding = GrowthOracle.check(FAMILY, "c", runner);
+    assertThat(finding).isNotNull();
+    assertThat(finding.slow()).isEqualTo(new Measurement(3, ms(2500)));
+  }
+
+  @Test
+  public void theNextDepthIsComparedWithTheFasterTimeOfARepeatedRun() {
+    ScriptedRunner runner = new ScriptedRunner().at(3, 2500, 120).at(4, 600, 600);
+    GrowthOracle.Finding finding = GrowthOracle.check(FAMILY, "c", runner);
+    assertThat(finding).isNotNull();
+    assertThat(finding.measurements())
+        .containsExactly(
+            new Measurement(2, ms(100)), new Measurement(3, ms(120)), new Measurement(4, ms(600)))
+        .inOrder();
   }
 
   @Test
@@ -139,7 +198,7 @@ public class GrowthOracleTest {
   public void aSlowRunThatIsFastWhenRepeatedDoesNotStopTheCheck() {
     ScriptedRunner runner = new ScriptedRunner().at(3, 2500, 120);
     assertThat(GrowthOracle.check(FAMILY, "c", runner)).isNull();
-    assertThat(runner.runs).containsExactly(2, 3, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16).inOrder();
+    assertThat(runner.runs).containsExactly(2, 3, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18).inOrder();
   }
 
   @Test
