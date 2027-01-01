@@ -170,6 +170,9 @@ public final class OracleRunner {
   /** The seed source that selects the families of the growth oracle. */
   private static final String BOUND_GRAPHS = "bound-graphs";
 
+  /** The kind of the one run before the first family, whose time the growth oracle ignores. */
+  private static final String WARM_UP = "bound-graphs warm-up";
+
   /** The test sources seeds come from, relative to the working directory. */
   private static final String TESTS = "src/test/java";
 
@@ -1191,6 +1194,18 @@ public final class OracleRunner {
       Map<String, GrowthOracle.Result> results = new LinkedHashMap<>();
       growth.put(family, results);
       try {
+        if (growth.size() == 1) {
+          // The first run of a JVM also loads and compiles javac, Error Prone, and NullAway, and
+          // can take seconds on a busy machine, so its time is not judged.
+          int depth = GrowthOracle.DEPTHS.get(0);
+          GrowthOracle.Run unused =
+              growthRun(
+                  WARM_UP,
+                  family,
+                  depth,
+                  selection.configs().get(0),
+                  programs.source(family, depth));
+        }
         for (String config : selection.configs()) {
           GrowthOracle.Result result = checkGrowth(family, config, programs);
           results.put(config, result);
@@ -1224,15 +1239,24 @@ public final class OracleRunner {
         family,
         config,
         depth -> programs.source(family, depth),
-        (depth, source) ->
-            timedRun(
-                BOUND_GRAPHS,
-                family.name() + " at depth " + depth,
-                config,
-                CONFIGS.get(config),
-                ImmutableList.of(source),
-                null,
-                ImmutableList.of(source)));
+        (depth, source) -> growthRun(BOUND_GRAPHS, family, depth, config, source));
+  }
+
+  /**
+   * Runs NullAway once on {@code source}, the program of {@code family} at {@code depth}.
+   *
+   * @param kind the kind of run to count it as
+   */
+  private GrowthOracle.Run growthRun(
+      String kind, BoundGraphGenerator.Family family, int depth, String config, Source source) {
+    return timedRun(
+        kind,
+        family.name() + " at depth " + depth,
+        config,
+        CONFIGS.get(config),
+        ImmutableList.of(source),
+        null,
+        ImmutableList.of(source));
   }
 
   /** Returns whether javac rejected a program of a family. */

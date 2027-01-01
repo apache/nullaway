@@ -20,6 +20,7 @@ package com.uber.nullaway.oracles;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
+import com.google.common.base.Ticker;
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.BugPattern;
 import com.google.errorprone.ErrorProneFlags;
@@ -166,13 +167,18 @@ public class OracleRunnerGrowthTest {
   /** Returns a runner with no known findings that waits for each compilation with {@code wait}. */
   private static OracleRunner newRunner(
       Class<? extends BugChecker> checker, OracleRunner.Wait wait) {
+    return newRunner(checker, wait, SlowFromDepthThreeChecker.TICKER);
+  }
+
+  private static OracleRunner newRunner(
+      Class<? extends BugChecker> checker, OracleRunner.Wait wait, Ticker ticker) {
     return new OracleRunner(
         KnownFindings.parse(List.of()),
         new Compiler(checker),
         OracleRunner.RUN_TIMEOUT,
         List.of("annotation"),
         wait,
-        SlowFromDepthThreeChecker.TICKER);
+        ticker);
   }
 
   /**
@@ -233,6 +239,29 @@ public class OracleRunnerGrowthTest {
     assertThat(read("summary.md"))
         .contains("`back-edge none assignment` under `jspecify-experimental`");
     assertThat(read("new-findings.tsv")).isEqualTo("growth\tback-edge\tnone\tassignment\tTODO\n");
+  }
+
+  @Test
+  public void theTimeOfTheFirstRunIsNotJudged() throws Exception {
+    long[] nanos = {0};
+    OracleRunner runner =
+        newRunner(
+            SilentChecker.class,
+            compilation -> {
+              compilation.get();
+              nanos[0] += Duration.ofMillis(nanos[0] == 0 ? 10_000 : 100).toNanos();
+            },
+            new Ticker() {
+              @Override
+              public long read() {
+                return nanos[0];
+              }
+            });
+    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
+    assertThat(summary).contains("2 of 2 growth families checked");
+    assertThat(summary).contains("### New growth findings\n\nNone.\n");
+    assertThat(read("report.md"))
+        .contains("- bound-graphs warm-up: OK: 1\n- bound-graphs: OK: 48\n");
   }
 
   @Test
