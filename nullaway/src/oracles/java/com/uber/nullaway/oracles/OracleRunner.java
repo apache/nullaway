@@ -198,9 +198,9 @@ public final class OracleRunner {
   /**
    * A span NullAway quotes, such as an expression or a field name. A multi-line expression is cut
    * at the end of the first line, which {@link Warning#message()} keeps, so the closing quote may
-   * be missing. The apostrophe of {@code method <T>f()'s type variable T} opens no span.
+   * be missing. A possessive, such as in {@code method <T>f()'s type variable T}, opens no span.
    */
-  private static final Pattern QUOTED = Pattern.compile("(?!(?<=\\))'s )'[^']*(?:'|$)");
+  private static final Pattern QUOTED = Pattern.compile("(?!(?<=[\\w)])'s )'[^']*(?:'|$)");
 
   /** The metamorphic relations, besides compiling one unit against the others' class files. */
   private static final ImmutableList<Relation> RELATIONS =

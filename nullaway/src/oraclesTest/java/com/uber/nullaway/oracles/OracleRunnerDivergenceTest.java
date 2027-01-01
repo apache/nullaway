@@ -292,6 +292,28 @@ public class OracleRunnerDivergenceTest {
         .isEmpty();
   }
 
+  /** Reports each method with a message that has a possessive before the method's name. */
+  @BugPattern(summary = "Reports every method", severity = BugPattern.SeverityLevel.WARNING)
+  public static class PossessiveChecker extends BugChecker implements BugChecker.MethodTreeMatcher {
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      return buildDescription(tree).setMessage("the class's method " + tree.getName()).build();
+    }
+  }
+
+  @Test
+  public void theWordsAfterAPossessiveCount() throws Exception {
+    assertThat(
+            findings(
+                KnownFindings.parse(List.of()),
+                new Compiler(PossessiveChecker.class),
+                "package com.uber; interface A { void f(); }",
+                replacing("f()", "g()")))
+        .containsExactly(
+            "divergence\tedit\tA.java#a\tleft\t[PossessiveChecker] the class's method f\tTODO",
+            "divergence\tedit\tA.java#a\tright\t[PossessiveChecker] the class's method g\tTODO");
+  }
+
   @Test
   public void theTypeVariableAMessageNamesAfterAMethodCounts() throws Exception {
     String source =
