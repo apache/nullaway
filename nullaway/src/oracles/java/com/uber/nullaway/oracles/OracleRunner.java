@@ -1190,6 +1190,7 @@ public final class OracleRunner {
     if (timedOut != null) {
       return;
     }
+    boolean warm = false;
     for (BoundGraphGenerator.Family family : selection.families()) {
       if (clock.instant().isAfter(deadline)) {
         System.out.println("Stopped at the time budget after " + growth.size() + " families");
@@ -1198,7 +1199,7 @@ public final class OracleRunner {
       Map<String, GrowthOracle.Result> results = new LinkedHashMap<>();
       growth.put(family, results);
       try {
-        if (growth.size() == 1) {
+        if (!warm) {
           // The first run of a JVM also loads and compiles javac, Error Prone, and NullAway, and
           // can take seconds on a busy machine, so its time is not judged.
           int depth = GrowthOracle.DEPTHS.get(0);
@@ -1209,6 +1210,7 @@ public final class OracleRunner {
                   depth,
                   selection.configs().get(0),
                   programs.source(family, depth));
+          warm = true;
         }
         for (String config : selection.configs()) {
           GrowthOracle.Result result = checkGrowth(family, config, programs);

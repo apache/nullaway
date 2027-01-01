@@ -293,6 +293,27 @@ public class OracleRunnerGrowthTest {
   }
 
   @Test
+  public void theTimeOfTheFirstRunAfterAHarnessFailureIsNotJudged() throws Exception {
+    int[] runs = {0};
+    long[] nanos = {0};
+    OracleRunner runner =
+        newRunner(
+            SilentChecker.class,
+            compilation -> {
+              runs[0]++;
+              if (runs[0] == 1) {
+                throw new IllegalStateException("thrown by the harness");
+              }
+              compilation.get();
+              nanos[0] += Duration.ofMillis(runs[0] == 2 ? 10_000 : 100).toNanos();
+            },
+            ticker(nanos));
+    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
+    assertThat(summary)
+        .contains("### New growth findings\n\nNone; 1 of 2 growth families were checked.\n");
+  }
+
+  @Test
   public void aFamilyThatIsSlowAtTheFirstDepthIsNotSaidToGrow() throws Exception {
     long[] nanos = {0};
     OracleRunner runner =
