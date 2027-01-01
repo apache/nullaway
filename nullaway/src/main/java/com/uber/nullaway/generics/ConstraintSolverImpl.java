@@ -35,7 +35,6 @@ import com.uber.nullaway.NullAway;
 import com.uber.nullaway.Nullness;
 import com.uber.nullaway.handlers.Handler;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
@@ -68,13 +67,12 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
       new IdentityHashMap<>();
 
   /**
-   * Maps an inference variable whose declared bound is an unannotated use of another inference
-   * variable of the same site, such as {@code U} in {@code <R, U extends R>}, to that variable,
-   * where the declaration of {@code U} does not make its bound nullable by {@link
-   * GenericsUtils#declaredUpperBoundIsNullable}. {@link #solve()} makes each such bound a supertype
-   * edge {@code U <: R} for every {@code U} that appears in a constraint or that an earlier edge
-   * reaches, so it follows a chain such as {@code <Q, R extends Q, U extends R>} from {@code U} to
-   * {@code Q}. Recorded only where {@link Config#isNullableBoundInferenceEnabled} holds.
+   * Maps each inference variable {@code U} whose declared bound is an unannotated use of another
+   * inference variable {@code R} of the same site, as in {@code <R, U extends R>}, to {@code R},
+   * provided the declaration of {@code U} does not make its bound nullable by {@link
+   * GenericsUtils#declaredUpperBoundIsNullable}. {@link #getState} makes such a bound a supertype
+   * edge {@code U <: R} when it creates the state of {@code U}, and in turn that of {@code R}.
+   * Recorded only where {@link Config#isNullableBoundInferenceEnabled} holds.
    */
   private final Map<InferenceVariable, InferenceVariable> declaredBounds = new LinkedHashMap<>();
 
@@ -458,22 +456,6 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     if (deferredFailure != null) {
       throw deferredFailure;
     }
-    /* U extends R  ⇒  U <: R, for every U that appears in a constraint or that an edge reaches */
-    if (!declaredBounds.isEmpty()) {
-      List<InferenceVariable> boundedVars = new ArrayList<>(vars.keySet());
-      for (int i = 0; i < boundedVars.size(); i++) {
-        InferenceVariable sub = boundedVars.get(i);
-        InferenceVariable sup = declaredBounds.get(sub);
-        if (sup != null) {
-          if (!vars.containsKey(sup)) {
-            boundedVars.add(sup);
-          }
-          getState(sub).supertypes.add(sup);
-          getState(sup).subtypes.add(sub);
-        }
-      }
-    }
-
     /* ---------- work-list propagation of nullability ---------- */
     Deque<InferenceVariable> work = new ArrayDeque<>();
     vars.forEach((inferenceVar, st) -> {
@@ -587,7 +569,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     }
     if (config.isNullableBoundInferenceEnabled()
         && tVar != null
-        && sVar == null
+        && !isUnderInference(s)
         && GenericsUtils.hasParametricNullness(s, config, handler, state)) {
       VarState st = getState(tVar);
       st.parametric = true;
@@ -623,12 +605,25 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
   /* ───────────────────── helpers & stubs ───────────────────── */
 
+  /**
+   * Returns the state of {@code inferenceVar}, creating it on first use together with the supertype
+   * edge that {@link #declaredBounds} records for it.
+   */
   private VarState getState(InferenceVariable inferenceVar) {
-    return vars.computeIfAbsent(
-        inferenceVar,
-        v ->
-            new VarState(
-                GenericsUtils.upperBoundIsNullable(v.typeVariable(), config, handler, state)));
+    VarState varState = vars.get(inferenceVar);
+    if (varState == null) {
+      varState =
+          new VarState(
+              GenericsUtils.upperBoundIsNullable(
+                  inferenceVar.typeVariable(), config, handler, state));
+      vars.put(inferenceVar, varState);
+      InferenceVariable boundVar = declaredBounds.get(inferenceVar);
+      if (boundVar != null) {
+        varState.supertypes.add(boundVar);
+        getState(boundVar).subtypes.add(inferenceVar);
+      }
+    }
+    return varState;
   }
 
   /**
@@ -660,6 +655,18 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   }
 
   /**
+   * Returns whether {@code t} is a type variable under inference, or a capture bounded by one. The
+   * inference can be that of an enclosing call, whose variables occur in the provisional parameter
+   * types of a lambda passed to it. The nullness of such a variable is not known until its own
+   * solver solves it, whatever its declared bound admits.
+   */
+  private static boolean isUnderInference(Type t) {
+    return t instanceof CapturedType captured
+        ? isUnderInference(captured.getUpperBound())
+        : t instanceof TypeVar tv && tv.asElement() instanceof FreshTypeVariableSymbol;
+  }
+
+  /**
    * Where {@code t} is a type variable not under inference, not a capture, and carrying no nullness
    * annotation at this use, returns the type variable whose declared bound makes the bound of
    * {@code t} explicitly nullable, as {@link GenericsUtils#typeVariableWithNullableBound} finds it;
@@ -668,7 +675,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   private @Nullable Element typeVariableWithNullableBoundFor(Type t) {
     return t instanceof TypeVar tv
             && !(t instanceof CapturedType)
-            && !inferenceVariables.containsKey(tv.asElement())
+            && !isUnderInference(t)
             && !GenericsUtils.hasNullnessAnnotation(t, config)
         ? GenericsUtils.typeVariableWithNullableBound(tv.asElement(), config, handler, state)
         : null;

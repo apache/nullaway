@@ -3438,6 +3438,85 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void aTypeVariableUnderInferenceInAnEnclosingCallDoesNotCountAsAdmittingNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.AbstractMap;
+            import java.util.List;
+            import java.util.Map;
+            import java.util.PriorityQueue;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <A extends @Nullable Object, B extends @Nullable Object> B apply(A a, Function<A, B> f) {
+                return f.apply(a);
+              }
+              static <E extends @Nullable Object, R extends @Nullable Object> R withList(
+                  List<E> list, Function<List<E>, R> f) {
+                return f.apply(list);
+              }
+              static <E extends @Nullable Object, R extends @Nullable Object> R withWildcardList(
+                  List<? extends E> list, Function<List<? extends E>, R> f) {
+                return f.apply(list);
+              }
+              static <K, V extends @Nullable Object, R extends @Nullable Object> R withMap(
+                  Map<K, V> map, Function<Map<K, V>, R> f) {
+                return f.apply(map);
+              }
+              static <U extends @Nullable Object> U identity(U u) {
+                return u;
+              }
+              static int typeArgumentIntoACopy(List<String> list) {
+                return withList(list, l -> List.copyOf(l).size());
+              }
+              static int wildcardTypeArgumentIntoACopy(List<String> list) {
+                return withWildcardList(list, l -> List.copyOf(l).size());
+              }
+              static int typeArgumentIntoAMapCopy(Map<String, String> map) {
+                return withMap(map, m -> Map.copyOf(m).size());
+              }
+              static int typeArgumentIntoADiamond(List<String> list) {
+                return withList(list, l -> new PriorityQueue<>(l).size());
+              }
+              static int valueThroughACall(String s) {
+                return apply(s, x -> List.of(x).get(0)).length();
+              }
+              static int valueThroughADiamond(String s) {
+                return apply(s, x -> new AbstractMap.SimpleEntry<>(x, 1).getKey()).length();
+              }
+              static int valueThroughALocal(String s) {
+                return apply(s, x -> {
+                  var y = identity(x);
+                  return y;
+                }).length();
+              }
+              static <U extends @Nullable Object> U pick(U a, U b) {
+                return a;
+              }
+              static int valueJoinedWithAnotherType(String s) {
+                return apply(s, x -> pick(x, 1).hashCode());
+              }
+              static int valueOfAWildcardTypeJoinedWithAnotherType(List<String> list) {
+                return withWildcardList(list, l -> pick(l.get(0), 1).hashCode());
+              }
+              static int nullableTypeArgumentIntoACopy(List<@Nullable String> list) {
+                // BUG: Diagnostic contains: inference failure
+                return withList(list, l -> List.copyOf(l).size());
+              }
+              void declaredTypeVariableIntoACopy(List<T> list) {
+                // BUG: Diagnostic contains: inference failure
+                List.copyOf(list);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void aTypeVariableWithANullableBoundChangesNoReportWithJSpecifyModeAlone() {
     makeTestHelperWithArgs(
             List.of(
