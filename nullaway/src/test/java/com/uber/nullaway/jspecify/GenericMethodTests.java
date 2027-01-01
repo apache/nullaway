@@ -4062,7 +4062,7 @@ public class GenericMethodTests extends NullAwayTestsBase {
                 var row = elements[0];
                 // BUG: Diagnostic contains: dereferenced expression 'row[0]' is @Nullable
                 row[0].length();
-                // BUG: Diagnostic contains: incompatible types
+                // BUG: Diagnostic contains: incompatible nullability in array component type: source has @Nullable String where target requires String
                 acceptsNonNullElements(pick(nonNull, nullableLeaves)[0]);
                 acceptsNullableElements(pick(nonNull, nullableLeaves)[0]);
                 pick(nonNull, nonNull)[0][0].length();
