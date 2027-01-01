@@ -204,7 +204,7 @@ final class GenericTypePrettyPrintingVisitor
    *
    * <p>An element type whose text ends in a bound, which is an intersection, a bounded wildcard, or
    * the capture of one, is parenthesized, as in {@code (? extends String []) @Nullable []}. The
-   * parentheses separate the dimensions of this array from those of the bound.
+   * parentheses separate the dimensions of this array from the bound.
    */
   @Override
   public @Nullable Void visitArrayType(Type.ArrayType t, @Nullable Void unused) {
