@@ -417,9 +417,7 @@ final class AttributedRelations {
 
     @Override
     public String sideMeaning(String side) {
-      return side.equals("left")
-          ? "lost through the generic call: unsound inference"
-          : "added by the generic call: imprecise inference";
+      return side.equals("left") ? "lost through the generic call" : "added by the generic call";
     }
   }
 

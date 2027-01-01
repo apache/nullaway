@@ -227,6 +227,12 @@ public final class OracleRunner {
   /** The counter suffix for a relation or a mutator that threw on a seed. */
   private static final String REWRITE_FAILED = "rewrite failed";
 
+  /**
+   * The counter suffix for a seed and a configuration under which a relation has nothing to rewrite
+   * or does not {@linkplain Relation#appliesUnder apply}.
+   */
+  private static final String NOT_APPLICABLE = "not applicable";
+
   private final Compiler compiler;
   private final KnownFindings known;
   private final Map<String, Crash> crashes = new TreeMap<>();
@@ -234,7 +240,7 @@ public final class OracleRunner {
   private final Map<GroupKey, Group> groups = new TreeMap<>();
   private final Map<String, Integer> counters = new TreeMap<>();
 
-  /** The relations {@link #check} was given, by name, for their {@link Relation#sideMeaning}. */
+  /** The relations {@link #check} was given, by name, for comparisons and the report. */
   private final Map<String, Relation> relationsByName = new TreeMap<>();
 
   /**
@@ -831,6 +837,9 @@ public final class OracleRunner {
         compiled = true;
       }
       if (baseline.status() == Status.OK) {
+        relations.stream()
+            .filter(r -> !r.appliesUnder(options))
+            .forEach(r -> count(r.name() + ": " + NOT_APPLICABLE));
         variants.forEach((relation, list) -> {
           if (relation.appliesUnder(options)) {
             checkRelation(relation, list, seed, config, options, baseline);
@@ -872,7 +881,7 @@ public final class OracleRunner {
       List<String> options,
       Outcome baseline) {
     if (variants.isEmpty()) {
-      count(relation.name() + ": not applicable");
+      count(relation.name() + ": " + NOT_APPLICABLE);
       return;
     }
     for (ImmutableList<Source> variant : variants) {
@@ -1094,7 +1103,8 @@ public final class OracleRunner {
 
   /**
    * Counts a pair as agreeing or diverging, and records a divergence with the warning keys that
-   * only one side has.
+   * only one side has. For a relation that {@linkplain Relation#comparesLinesOnly compares lines
+   * only}, a key counts as only on one side if the other side has no warning on its line.
    *
    * @param left the seed
    * @param right the rewrite, or the one unit {@code bytecode} compiled alone
@@ -1107,8 +1117,7 @@ public final class OracleRunner {
       ImmutableList<Source> right,
       Multiset<String> leftWarnings,
       Multiset<String> rightWarnings) {
-    Relation checkedRelation = relationsByName.get(relation);
-    if (checkedRelation != null && checkedRelation.comparesLinesOnly()) {
+    if (comparesLinesOnly(relation)) {
       Set<String> leftLines = lines(leftWarnings);
       Set<String> rightLines = lines(rightWarnings);
       leftWarnings = HashMultiset.create(leftWarnings);
@@ -1134,6 +1143,15 @@ public final class OracleRunner {
     divergences.add(divergence);
     group(divergence, "left", divergence.onlyLeft());
     group(divergence, "right", divergence.onlyRight());
+  }
+
+  /**
+   * Returns {@link Relation#comparesLinesOnly} of the checked relation named {@code relation}, or
+   * false for {@code bytecode}, which is no {@link Relation}.
+   */
+  private boolean comparesLinesOnly(String relation) {
+    Relation r = relationsByName.get(relation);
+    return r != null && r.comparesLinesOnly();
   }
 
   /** Returns the unit and line of each of {@code warningKeys}. */
@@ -1300,7 +1318,12 @@ public final class OracleRunner {
               + (d.relation().equals(BYTECODE)
                   ? "the one unit compiled against the class files of the others in `left`"
                   : "the rewrite")
-              + ".\n\nOnly in `left`"
+              + "."
+              + (comparesLinesOnly(d.relation())
+                  ? " Only lines are compared: a line with a warning on both sides is not listed,"
+                      + " even if the messages differ."
+                  : "")
+              + "\n\nOnly in `left`"
               + meaning(d.relation(), "left")
               + ":\n\n"
               + bullets(d.onlyLeft())

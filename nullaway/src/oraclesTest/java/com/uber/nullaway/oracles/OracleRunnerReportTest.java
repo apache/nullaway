@@ -422,6 +422,11 @@ public class OracleRunnerReportTest {
         .contains(
             "| null-marked-only | `A.java#a` | on the rewrite (meaning of right) |"
                 + " `[NullAway] dereferenced expression '_' is @Nullable` | jspecify-nullmarked |");
+    // once for the legacy configuration, where the relation is not compared
+    assertThat(read("report.md")).contains("- null-marked-only: not applicable: 1\n");
+    String readme = read("null-marked-only-1/README.md");
+    assertThat(readme).contains("Only in `left` (meaning of left):");
+    assertThat(readme).contains("Only in `right` (meaning of right):");
   }
 
   @Test
@@ -511,6 +516,9 @@ public class OracleRunnerReportTest {
     assertThat(read("lines-only-1/README.md"))
         .endsWith(
             """
+            `left` is the seed, `right` the rewrite. Only lines are compared: a line with a warning \
+            on both sides is not listed, even if the messages differ.
+
             Only in `left`:
 
             - `com/uber/A.java:6 | [NullAway] dereferenced expression '_' is @Nullable`

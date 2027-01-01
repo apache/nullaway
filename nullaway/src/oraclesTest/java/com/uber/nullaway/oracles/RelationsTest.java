@@ -1814,12 +1814,10 @@ public class RelationsTest {
   }
 
   @Test
-  public void genericIdentityComparesLinesAndReadsALostWarningAsUnsound() {
+  public void genericIdentityComparesLinesAndNamesTheSideThatLostOrGainedAWarning() {
     Relation relation = AttributedRelations.GENERIC_IDENTITY;
     assertThat(relation.comparesLinesOnly()).isTrue();
-    assertThat(relation.sideMeaning("left"))
-        .isEqualTo("lost through the generic call: unsound inference");
-    assertThat(relation.sideMeaning("right"))
-        .isEqualTo("added by the generic call: imprecise inference");
+    assertThat(relation.sideMeaning("left")).isEqualTo("lost through the generic call");
+    assertThat(relation.sideMeaning("right")).isEqualTo("added by the generic call");
   }
 }
