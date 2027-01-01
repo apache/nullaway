@@ -1241,9 +1241,13 @@ public class LibraryModelsHandler implements Handler {
 
     /**
      * Parameters of Guava functional interfaces that NullAway models as non-null outside JSpecify
-     * mode. Guava marks them {@code @ParametricNullness}, which NullAway reads as {@code @Nullable}
-     * outside JSpecify mode. In JSpecify mode NullAway ignores {@code @ParametricNullness}, and the
-     * type arguments decide the nullness of these parameters.
+     * mode. Guava 31 and later mark them {@code @ParametricNullness}. Outside JSpecify mode,
+     * NullAway reads that annotation as {@code @Nullable}.
+     *
+     * <p>In JSpecify mode NullAway ignores {@code @ParametricNullness}. The type arguments decide
+     * the nullness of these parameters where Guava is annotated code, as it is by default since
+     * 33.4.1. Guava 19 to 30 declare the parameters {@code @Nullable}, which NullAway follows, and
+     * in unannotated Guava 31 to 33.4.0 NullAway does not check them.
      */
     private static final ImmutableSetMultimap<MethodRef, Integer>
         NON_NULL_PARAMETERS_JSPECIFY_MODE_DISABLED =
@@ -1261,7 +1265,7 @@ public class LibraryModelsHandler implements Handler {
     /**
      * Returns of the methods in {@link #NON_NULL_PARAMETERS_JSPECIFY_MODE_DISABLED}, which NullAway
      * models as non-null outside JSpecify mode. In JSpecify mode the type arguments decide the
-     * nullness of these returns.
+     * nullness of the returns declared as a type variable, where Guava is annotated code.
      */
     private static final ImmutableSet<MethodRef> NONNULL_RETURNS_JSPECIFY_MODE_DISABLED =
         ImmutableSet.of(
