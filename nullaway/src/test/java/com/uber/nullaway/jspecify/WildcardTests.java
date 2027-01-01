@@ -3942,7 +3942,6 @@ public class WildcardTests extends NullAwayTestsBase {
               static <U> void intoSelfPair(Pair<U, ? extends U> p) {}
               static <S, X extends @Nullable S> void wildcardOfAPairWhoseSiblingIsNonNull(
                   Pair<S, ? extends X> p) {
-                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for B of Pair: source has X where target requires @NonNull S
                 intoSelfPair(p);
               }
               static <X extends @Nullable Object> void wildcardOfAPairWhoseSiblingAdmitsNull(
@@ -6921,6 +6920,66 @@ public class WildcardTests extends NullAwayTestsBase {
                   // BUG: Diagnostic contains: source has V where target requires Object
                   take(b.field);
                 }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aWildcardArgumentHasTheBoundOfTheParameterItInstantiates() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface Pair<A extends @Nullable Object, B extends A> {}
+              interface NullablePair<A extends @Nullable Object, B extends @Nullable A> {}
+              interface Chain<A extends @Nullable Object, B extends A, C extends B> {}
+              static class NonNullList<X> extends ArrayList<X> {}
+              static class NullableList<X extends @Nullable Object> extends ArrayList<X> {}
+              interface Swapped<L extends @Nullable Object, R> extends Pair<@Nullable Object, R> {}
+              interface Both<A extends @Nullable Object, B extends @Nullable Object> {}
+              static <T extends @Nullable Object> void siblingClass(Pair<Object, ? extends T> p) {
+                Pair<Object, ? extends Object> q = p;
+              }
+              static <T extends @Nullable Object> void siblingNullable(Pair<@Nullable Object, ? extends T> p) {
+                // BUG: Diagnostic contains: source has T where target requires Object
+                Pair<@Nullable Object, ? extends Object> q = p;
+              }
+              static <S extends @Nullable Object, X extends @Nullable S> void siblingIsTheTarget(Pair<S, ? extends X> p) {
+                Pair<S, ? extends S> q = p;
+              }
+              static <S extends @Nullable Object, X extends @Nullable S> void siblingAdmitsNull(Pair<S, ? extends X> p) {
+                // BUG: Diagnostic contains: source has X where target requires Object
+                Pair<S, ? extends Object> q = p;
+              }
+              static <T extends @Nullable Object> void parameterAddsNull(NullablePair<Object, ? extends T> p) {
+                // BUG: Diagnostic contains: source has T where target requires Object
+                NullablePair<Object, ? extends Object> q = p;
+              }
+              static <T extends @Nullable Object> void siblingOfASibling(Chain<Object, ? extends T, ? extends T> c) {
+                Chain<Object, ? extends Object, ? extends Object> d = c;
+              }
+              static <T extends @Nullable Object> void subclassParameter(NonNullList<? extends T> l) {
+                List<? extends Object> m = l;
+              }
+              static <T extends @Nullable Object> void nullableSubclassParameter(NullableList<? extends T> l) {
+                // BUG: Diagnostic contains: source has T where target requires Object
+                List<? extends Object> m = l;
+              }
+              static <T extends @Nullable Object> void subclassParameterAtAnotherPosition(Swapped<?, ? extends T> s) {
+                Pair<@Nullable Object, ? extends Object> p = s;
+              }
+              static <T extends @Nullable Object> void besideTheSameArgumentOfTheSuperclass(
+                  Both<NonNullList<? extends T>, List<? extends T>> b) {
+                // BUG: Diagnostic contains: source has T where target requires Object
+                Both<? extends List<? extends Object>, ? extends List<? extends Object>> c = b;
               }
             }
             """)

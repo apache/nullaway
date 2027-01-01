@@ -132,18 +132,21 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   }
 
   /**
-   * A cached containment check: the LHS wildcard, RHS argument, their position, and their
-   * containing parameterized types. The position is required since after substitutions the same
-   * javac wildcard object may be used in multiple positions. The containing parameterized types
-   * matter since upper bounds relevant to wildcard containment checking may depend on other bounds
-   * in the type, e.g., if we have {@code Pair<T extends @Nullable Object, U extends T>}.
+   * A cached containment check: the LHS wildcard, RHS argument, their position, their containing
+   * parameterized types, and whether the bound of a type parameter makes the argument fit. The
+   * position is required since after substitutions the same javac wildcard object may be used in
+   * multiple positions. The containing parameterized types matter since upper bounds relevant to
+   * wildcard containment checking may depend on other bounds in the type, e.g., if we have {@code
+   * Pair<T extends @Nullable Object, U extends T>}. The RHS type is the supertype with the base
+   * type of the LHS, so it does not show the bounds of the subclass's own type parameters.
    */
   private record ContainmentKey(
       Object lhsWildcard,
       Object rhsArgument,
       int argumentIndex,
       ParameterizationKey lhsParameterization,
-      ParameterizationKey rhsParameterization) {}
+      ParameterizationKey rhsParameterization,
+      boolean parameterBoundFits) {}
 
   CheckIdenticalNullabilityVisitor(
       VisitorState state,
@@ -321,7 +324,6 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
           GenericsUtils.effectiveUpperBoundsForTypeArguments(
               rhsClassTypeAsSuper, state, config, handler, mismatches);
     }
-    List<Type> formalTypeVariables = lhsType.tsym.type.getTypeArguments();
     NullabilityMismatches.Scope savedOutside =
         mismatches == null ? null : mismatches.enterClassComparison(rhsType, rhsClassTypeAsSuper);
     boolean contained = true;
@@ -341,7 +343,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
             i,
             lhsParameterization,
             rhsParameterization,
-            (Type.TypeVar) formalTypeVariables.get(i))) {
+            lhsTypeArgument instanceof Type.WildcardType lhsWildcard
+                && lhsWildcard.kind != BoundKind.SUPER
+                && parameterBoundFits(
+                    rhsType, rhsClassTypeAsSuper, rhsUpperBounds, i, lhsUpperBound))) {
           if (mismatches == null) {
             return false;
           }
@@ -426,8 +431,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    *     type, and type arguments; {@code null} if wildcard handling is off
    * @param rhsParameterization the RHS parameterized type, identified by its declaration, enclosing
    *     type, and type arguments; {@code null} if wildcard handling is off
-   * @param formalTypeVariable the type parameter of the generic class that both type arguments
-   *     instantiate
+   * @param parameterBoundFits the result of {@link #parameterBoundFits} for a formal {@code ?} or
+   *     {@code ? extends}
    * @return whether {@code rhsTypeArgument} is contained by {@code lhsTypeArgument}
    */
   private boolean typeArgumentContainedBy(
@@ -438,7 +443,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       int argumentIndex,
       @Nullable ParameterizationKey lhsParameterization,
       @Nullable ParameterizationKey rhsParameterization,
-      Type.TypeVar formalTypeVariable) {
+      boolean parameterBoundFits) {
     if (!config.handleWildcardGenerics()) {
       if (lhsTypeArgument.getKind().equals(TypeKind.WILDCARD)
           || rhsTypeArgument.getKind().equals(TypeKind.WILDCARD)) {
@@ -464,8 +469,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
                 typeKey(rhsTypeArgument),
                 argumentIndex,
                 castToNonNull(lhsParameterization),
-                castToNonNull(rhsParameterization)),
-            formalTypeVariable);
+                castToNonNull(rhsParameterization),
+                parameterBoundFits));
       }
       if (rhsWildcard != null) {
         // This case should only arise when generic method invocation inference / capture conversion
@@ -512,7 +517,6 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * @param rhsUpperBound the upper bound of {@code rhsTypeArgument}
    * @param key identifies this comparison: {@code lhsWildcard}, {@code rhsTypeArgument}, their
    *     position, and the parameterized types that contain them, before their bounds are computed
-   * @param formalTypeVariable the type parameter that {@code lhsWildcard} instantiates
    * @return whether {@code lhsWildcard} contains {@code rhsTypeArgument}. A check repeated within
    *     the same outermost wildcard check returns {@code true} without running again, as {@link
    *     #provisionalWildcardComparisons} explains; in a recording visitor every repeated check
@@ -523,8 +527,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       Type lhsUpperBound,
       Type rhsTypeArgument,
       Type rhsUpperBound,
-      ContainmentKey key,
-      Type.TypeVar formalTypeVariable) {
+      ContainmentKey key) {
     if (recordingGraph != null) {
       return recordingGraph.compareWildcard(
           lhsWildcard,
@@ -532,7 +535,11 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
           key,
           () ->
               compareBounds(
-                  lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound, formalTypeVariable));
+                  lhsWildcard,
+                  lhsUpperBound,
+                  rhsTypeArgument,
+                  rhsUpperBound,
+                  key.parameterBoundFits()));
     }
     if (successfulWildcardComparisons != null && successfulWildcardComparisons.contains(key)) {
       return true;
@@ -562,7 +569,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     try {
       boolean result =
           compareBounds(
-              lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound, formalTypeVariable);
+              lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound, key.parameterBoundFits());
       // A nested success may rely on an unfinished check. It can be reused outside this comparison
       // only if the outer check passes.
       if (outermost && result) {
@@ -589,25 +596,26 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       Type lhsUpperBound,
       Type rhsTypeArgument,
       Type rhsUpperBound,
-      Type.TypeVar formalTypeVariable) {
+      boolean parameterBoundFits) {
     return switch (lhsWildcard.kind) {
       case UNBOUND, EXTENDS ->
           upperBoundContains(
-              lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound, formalTypeVariable);
+              lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound, parameterBoundFits);
       case SUPER -> superWildcardContains(lhsWildcard, rhsTypeArgument);
     };
   }
 
   /**
    * Returns whether the upper bound of the actual type argument on the right is a subtype of the
-   * upper bound of the formal {@code ? extends S} or {@code ?} on the left.
+   * upper bound of the formal {@code ? extends S} or {@code ?} on the left. Where {@code
+   * parameterBoundFits} is true, the nullness of the actual's upper bound itself is not compared.
    */
   private boolean upperBoundContains(
       Type.WildcardType lhsWildcard,
       Type lhsUpperBound,
       Type rhsTypeArgument,
       Type rhsUpperBound,
-      Type.TypeVar formalTypeVariable) {
+      boolean parameterBoundFits) {
     NullabilityMismatches.Scope saved =
         mismatches == null
             ? null
@@ -625,7 +633,9 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         return isSubtype(lowerBound, rhsUpperBound);
       }
       return typeArgumentSubtype(
-          lhsUpperBound, rhsUpperBound, actualOperator(formalTypeVariable, rhsUpperBound));
+          lhsUpperBound,
+          rhsUpperBound,
+          parameterBoundFits ? NullnessOperator.UNSPECIFIED : operatorOf(rhsUpperBound));
     } finally {
       restore(saved);
     }
@@ -653,9 +663,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     NO_CHANGE,
     /**
      * The comparison does not decide the usage's nullness, since another check owns the question.
-     * {@link #actualOperator} assigns it to an actual type argument, and {@link #isNullExclusive}
-     * reads it as excluding null: the specification's "some world" rule accepts a subtype where any
-     * choice for an unspecified operator does, and {@link #MINUS_NULL} is always one that does.
+     * {@link #upperBoundContains} assigns it to an actual type argument, and {@link
+     * #isNullExclusive} reads it as excluding null: the specification's "some world" rule accepts a
+     * subtype where any choice for an unspecified operator does, and {@link #MINUS_NULL} is always
+     * one that does.
      */
     UNSPECIFIED
   }
@@ -671,23 +682,85 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   }
 
   /**
-   * Returns the operator of an actual type argument's effective upper bound against a formal {@code
-   * ?} or {@code ? extends}: the operator written on that bound, which for a capture is the one
-   * written on the wildcard it captures. The operator is {@link NullnessOperator#UNSPECIFIED} where
-   * that bound is a type variable without an annotation and the bound of {@code formalTypeVariable}
-   * is not nullable, as {@link GenericsUtils#upperBoundIsNullable} decides. Whether such an actual
-   * fits is whether it is a well-formed instantiation of {@code formalTypeVariable}, a check of its
-   * own (#1946).
+   * Returns whether the bound of a type parameter makes an actual type argument fit a formal {@code
+   * ?} or {@code ? extends}, although the actual's effective upper bound alone may not. That bound
+   * is a type variable without a nullness annotation. The capture of a wildcard has the bounds of
+   * the parameter it instantiates as well, with the other type arguments substituted, so {@code ?
+   * extends T} excludes null as the {@code B} of a {@code Pair<Object, ? extends T>} for {@code
+   * Pair<A, B extends A>}.
+   *
+   * <p>The parameter is that of the compared class or, where a subclass passes its own parameter on
+   * to it, that of the subclass: {@code X} for a {@code NonNullList<X> extends ArrayList<X>} that
+   * is compared as a {@code List}. Whether an actual that is not a wildcard is a well-formed
+   * instantiation of the parameter is a check of its own (#1946).
+   *
+   * @param actualType the actual type
+   * @param asSuper {@code actualType} as the class of the formal type
+   * @param upperBounds the effective upper bounds of the type arguments of {@code asSuper}
+   * @param index the position of the type argument in {@code asSuper}
+   * @param formalUpperBound the upper bound of the formal wildcard
    */
-  private NullnessOperator actualOperator(Type.TypeVar formalTypeVariable, Type rhsUpperBound) {
-    NullnessOperator operator = operatorOf(rhsUpperBound);
-    if (operator == NullnessOperator.NO_CHANGE
-        && rhsUpperBound instanceof Type.TypeVar
-        && !GenericsUtils.upperBoundIsNullable(
-            formalTypeVariable.asElement(), config, handler, state)) {
-      return NullnessOperator.UNSPECIFIED;
+  private boolean parameterBoundFits(
+      Type actualType,
+      Type.ClassType asSuper,
+      List<Type> upperBounds,
+      int index,
+      Type formalUpperBound) {
+    Type upperBound = upperBounds.get(index);
+    if (!(upperBound instanceof Type.TypeVar)
+        || operatorOf(upperBound) != NullnessOperator.NO_CHANGE) {
+      return false;
     }
-    return operator;
+    if (parameterBoundFits(asSuper, upperBounds, index, formalUpperBound)) {
+      return true;
+    }
+    Types types = state.getTypes();
+    if (!(types.skipTypeVars(actualType, false) instanceof Type.ClassType subclass)
+        || subclass.tsym.equals(asSuper.tsym)) {
+      return false;
+    }
+    List<Type> ownParameters = subclass.tsym.type.getTypeArguments();
+    if (ownParameters.isEmpty()) {
+      return false;
+    }
+    Type declaredArgument =
+        castToNonNull(types.asSuper(subclass.tsym.type, asSuper.tsym))
+            .getTypeArguments()
+            .get(index);
+    int ownIndex = ownParameters.indexOf(declaredArgument);
+    return ownIndex >= 0
+        && parameterBoundFits(
+            subclass,
+            GenericsUtils.effectiveUpperBoundsForTypeArguments(
+                subclass, state, config, handler, null),
+            ownIndex,
+            formalUpperBound);
+  }
+
+  /**
+   * Returns whether the declared bound of the type parameter at {@code index} excludes null, or is
+   * another type parameter of the class whose argument in {@code type} fits {@code
+   * formalUpperBound} by {@link #isNullnessSubtype} or by the bound of its own parameter.
+   *
+   * @param upperBounds the effective upper bounds of the type arguments of {@code type}
+   */
+  private boolean parameterBoundFits(
+      Type.ClassType type, List<Type> upperBounds, int index, Type formalUpperBound) {
+    List<Type> parameters = type.tsym.type.getTypeArguments();
+    Type.TypeVar parameter = (Type.TypeVar) parameters.get(index);
+    if (!GenericsUtils.upperBoundIsNullable(parameter.asElement(), config, handler, state)) {
+      return true;
+    }
+    int sibling = parameters.indexOf(parameter.getUpperBound());
+    if (sibling < 0
+        || GenericsUtils.declaredBoundIsExplicitlyNullable(
+            parameter.asElement(), config, handler, state)) {
+      return false;
+    }
+    Type siblingBound = upperBounds.get(sibling);
+    return isNullnessSubtype(
+            siblingBound, operatorOf(siblingBound), formalUpperBound, operatorOf(formalUpperBound))
+        || parameterBoundFits(type, upperBounds, sibling, formalUpperBound);
   }
 
   /**
