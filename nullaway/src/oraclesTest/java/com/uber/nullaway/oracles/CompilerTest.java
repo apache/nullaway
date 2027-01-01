@@ -29,6 +29,7 @@ import com.sun.source.tree.MethodTree;
 import com.sun.tools.javac.code.DeferredCompletionFailureHandler;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.util.JCDiagnostic;
+import com.sun.tools.javac.util.Log;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -74,6 +75,19 @@ public class CompilerTest {
     @Override
     public Description matchMethod(MethodTree tree, VisitorState state) {
       throw new InternalError("thrown by InternalErrorChecker");
+    }
+  }
+
+  /**
+   * Prints lines to javac's output that start with a word and a colon, and then throws an error.
+   */
+  @BugPattern(summary = "Prints and throws", severity = BugPattern.SeverityLevel.WARNING)
+  public static class PrintingChecker extends BugChecker implements BugChecker.MethodTreeMatcher {
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      Log.instance(state.context)
+          .printRawLines("Note: A.java uses unchecked operations.\nA.java:1: warning: a warning");
+      throw new InternalError("thrown by PrintingChecker");
     }
   }
 
@@ -149,6 +163,13 @@ public class CompilerTest {
   @Test
   public void aCheckerErrorThatJavacCatchesIsACrash() {
     assertCrash(InternalErrorChecker.class, "CompilerTest$InternalErrorChecker.matchMethod(");
+  }
+
+  @Test
+  public void theDetailOfACrashStartsAtTheExceptionThatJavacPrints() {
+    Compiler.Outcome outcome =
+        new Compiler(PrintingChecker.class).runNullAway(List.of(dereference("")), List.of(), null);
+    assertThat(outcome.detail()).startsWith("java.lang.InternalError: thrown by PrintingChecker\n");
   }
 
   @Test

@@ -90,9 +90,13 @@ final class Compiler {
    */
   record Outcome(Status status, ImmutableList<Warning> warnings, String detail) {}
 
-  /** The start of a stack trace in what javac prints: the exception's line and its first frame. */
+  /**
+   * The start of a stack trace in what javac prints: the exception's line, which starts with a
+   * qualified class name, and its first frame. The name ends the line or is followed by a colon and
+   * a space, which tells it from the file name of a diagnostic, such as {@code A.java:1: error}.
+   */
   private static final Pattern PRINTED_TRACE =
-      Pattern.compile("^[\\w.$]+(?::.*)?\\R(?:.*\\R)*?\\s+at ", Pattern.MULTILINE);
+      Pattern.compile("^[\\w$]+(?:\\.[\\w$]+)+(?:: .*)?\\R(?:.*\\R)*?\\s+at ", Pattern.MULTILINE);
 
   private static final String CLASSPATH = System.getProperty("java.class.path");
 
