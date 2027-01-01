@@ -421,6 +421,37 @@ public class PathTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void twoMismatchesOnOneArrayComponentShareItsCaret() {
+    assertMessage(
+        """
+        incompatible nullability in nested array component type and 1 other differing position: source has String @Nullable [] where target requires String []
+            source: Same<String [] @Nullable []>
+                                   ^^^^^^^^^^^^
+                                   1,2
+            target: Pair<String [] [], String [] []>
+                                   ^^            ^^
+                                   1             2
+         \s
+            1. path: type argument for A of Pair -> component type
+               source: String @Nullable []
+               target: String []
+         \s
+            2. path: type argument for B of Pair -> component type
+               source: String @Nullable []
+               target: String []
+        """,
+        """
+        interface Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        interface Same<T extends @Nullable Object> extends Pair<T, T> {}
+        static void take(Pair<String[][], String[][]> target) {}
+        void test(Same<String[] @Nullable []> source) {
+          // BUG: Diagnostic matches: MESSAGE
+          take(source);
+        }
+        """);
+  }
+
+  @Test
   public void anArrayElementIsParenthesizedOnlyWhereItsTextEndsInABound() {
     assertMessages(
         Map.of(
