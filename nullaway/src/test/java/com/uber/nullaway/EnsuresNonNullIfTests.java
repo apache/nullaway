@@ -1539,4 +1539,84 @@ public class EnsuresNonNullIfTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void ensuresNonNullIfMatchesOnlyExactSimpleName() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "NotEnsuresNonNullIf.java",
+            """
+            package com.example;
+            public @interface NotEnsuresNonNullIf {
+              String[] value();
+              boolean result() default true;
+            }
+            """)
+        .addSourceLines(
+            "EnsuresNonNullIf.java",
+            """
+            package com.example;
+            public @interface EnsuresNonNullIf {
+              String[] value();
+              boolean result() default true;
+            }
+            """)
+        .addSourceLines(
+            "Base.java",
+            """
+            package com.uber;
+            import com.example.NotEnsuresNonNullIf;
+            import javax.annotation.Nullable;
+            import org.jspecify.annotations.NullUnmarked;
+            class Base {
+              @Nullable String foo;
+              @NullUnmarked
+              @NotEnsuresNonNullIf("foo")
+              public boolean isEmpty() {
+                return foo == null;
+              }
+            }
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.example.EnsuresNonNullIf;
+            import com.example.NotEnsuresNonNullIf;
+            class Test extends Base {
+              @NotEnsuresNonNullIf("foo")
+              boolean topLevelSuffixOnly() {
+                return foo == null;
+              }
+
+              @Override
+              public boolean isEmpty() {
+                return foo == null;
+              }
+
+              @NotEnsuresNonNullIf(value = "foo", result = true)
+              @EnsuresNonNullIf(value = "foo", result = false)
+              boolean suffixBeforeRealAnnotation() {
+                return foo == null;
+              }
+
+              int caller(Base base) {
+                if (base.isEmpty()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'base.foo' is @Nullable
+                  return base.foo.length();
+                }
+                if (topLevelSuffixOnly()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'foo' is @Nullable
+                  return foo.length();
+                }
+                if (suffixBeforeRealAnnotation()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'foo' is @Nullable
+                  return foo.length();
+                }
+                return foo.length();
+              }
+            }
+            """)
+        .doTest();
+  }
 }

@@ -322,15 +322,18 @@ public class NullabilityUtil {
    */
   public static @Nullable AnnotationMirror findAnnotation(
       Symbol symbol, String annotName, boolean exactMatch) {
-    AnnotationMirror annot = null;
     for (AnnotationMirror annotationMirror : symbol.getAnnotationMirrors()) {
-      String name = AnnotationUtils.annotationName(annotationMirror);
-      if ((exactMatch && name.equals(annotName)) || (!exactMatch && name.endsWith(annotName))) {
-        annot = annotationMirror;
-        break;
+      if (exactMatch
+          ? AnnotationUtils.annotationName(annotationMirror).equals(annotName)
+          : annotationMirror
+              .getAnnotationType()
+              .asElement()
+              .getSimpleName()
+              .contentEquals(annotName)) {
+        return annotationMirror;
       }
     }
-    return annot;
+    return null;
   }
 
   /**
