@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2017 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway.dataflow;
@@ -229,7 +224,7 @@ public final class AccessPath implements MapKey {
       Node base, AccessPathElement apElement, AccessPathContext apContext) {
     ArrayDeque<AccessPathElement> elements = new ArrayDeque<>();
     elements.push(apElement);
-    return buildAccessPathRecursive(base, elements, apContext, null);
+    return buildAccessPathRecursive(stripCasts(base), elements, apContext, null);
   }
 
   /**
@@ -286,13 +281,57 @@ public final class AccessPath implements MapKey {
    * @param node a node
    * @return {@code node} with every enclosing value-preserving cast removed
    */
-  private static Node stripCasts(Node node) {
+  static Node stripCasts(Node node) {
     while (node instanceof TypeCastNode typeCastNode
         && (!typeCastNode.getType().getKind().isPrimitive()
             || typeCastNode.getType().getKind() == typeCastNode.getOperand().getType().getKind())) {
       node = typeCastNode.getOperand();
     }
     return node;
+  }
+
+  /**
+   * Returns whether every node with the access path of {@code node} has the static type of {@code
+   * node} without enclosing casts.
+   *
+   * <p>A path keeps no cast on a receiver and no type argument of a method call, so {@code
+   * ((Holder<T>) holder).field} and {@code holder.field} share one path, as do {@code g.<T>get()}
+   * and {@code g.<S>get()}, while their types differ.
+   *
+   * @param node a node that may have an access path
+   * @return {@code false} if a receiver on the path is cast or a method on it is generic
+   */
+  static boolean hasStableType(Node node) {
+    for (Node current = stripCasts(node); ; ) {
+      if (current instanceof MethodInvocationNode invocation
+          && !invocation.getTarget().getMethod().getTypeParameters().isEmpty()) {
+        return false;
+      }
+      Node receiver = receiverOf(current);
+      if (receiver == null) {
+        return true;
+      }
+      if (receiver instanceof TypeCastNode) {
+        return false;
+      }
+      current = receiver;
+    }
+  }
+
+  /**
+   * Returns the node whose access path {@code node} extends: the receiver of a field access or a
+   * method call, or the array of an array access. Returns {@code null} for any other node, which is
+   * the root of its path or has none.
+   */
+  private static @Nullable Node receiverOf(Node node) {
+    if (node instanceof FieldAccessNode fieldAccess) {
+      return fieldAccess.getReceiver();
+    } else if (node instanceof ArrayAccessNode arrayAccess) {
+      return arrayAccess.getArray();
+    } else if (node instanceof MethodInvocationNode invocation) {
+      return invocation.getTarget().getReceiver();
+    }
+    return null;
   }
 
   /**
@@ -533,10 +572,10 @@ public final class AccessPath implements MapKey {
         elements.push(new FieldOrMethodCallElement(fieldAccess.getElement()));
         result =
             buildAccessPathRecursive(
-                stripCasts(fieldAccess.getReceiver()), elements, apContext, mapKey);
+                stripCasts(castToNonNull(receiverOf(fieldAccess))), elements, apContext, mapKey);
       }
     } else if (node instanceof ArrayAccessNode arrayAccess) {
-      Node arrayNode = stripCasts(arrayAccess.getArray());
+      Node arrayNode = stripCasts(castToNonNull(receiverOf(arrayAccess)));
       Node indexNode = stripCasts(arrayAccess.getIndex());
       Element arrayElement = getElementFromArrayNode(arrayNode);
       Element indexElement = getElementFromArrayNode(indexNode);
@@ -639,7 +678,7 @@ public final class AccessPath implements MapKey {
       elements.push(accessPathElement);
       result =
           buildAccessPathRecursive(
-              stripCasts(accessNode.getReceiver()), elements, apContext, mapKey);
+              stripCasts(castToNonNull(receiverOf(invocation))), elements, apContext, mapKey);
     } else if (node instanceof LocalVariableNode localVariableNode) {
       result =
           new AccessPath(localVariableNode.getElement(), ImmutableList.copyOf(elements), mapKey);

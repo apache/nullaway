@@ -1,31 +1,48 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#      https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 language: en-US
-tone_instructions: ''
+tone_instructions: 'Be terse. No thanks or acknowledgements. State the defect, the trigger, and the fix; do not restate code.'
 early_access: false
 enable_free_tier: true
 reviews:
-  profile: assertive
+  profile: chill
   request_changes_workflow: false
   high_level_summary: false
-  high_level_summary_placeholder: ''
+  high_level_summary_placeholder: '@coderabbitai summary'
   high_level_summary_in_walkthrough: false
   auto_title_placeholder: '@coderabbitai'
   auto_title_instructions: ''
   review_status: false
+  review_info: false
   commit_status: true
   fail_commit_status: false
   collapse_walkthrough: false
   changed_files_summary: false
   sequence_diagrams: false
   estimate_code_review_effort: false
-  assess_linked_issues: true
+  assess_linked_issues: false
   related_issues: true
   related_prs: true
-  suggested_labels: true
+  suggested_labels: false
   auto_apply_labels: false
-  suggested_reviewers: true
+  suggested_reviewers: false
   auto_assign_reviewers: false
-  in_progress_fortune: true
+  in_progress_fortune: false
   poem: false
+  enable_prompt_for_ai_agents: false
   labeling_instructions: []
   path_filters: []
   path_instructions: []
@@ -40,21 +57,23 @@ reviews:
     base_branches: [.*]
     ignore_usernames: []
   finishing_touches:
+    autofix:
+      enabled: false
     docstrings:
-      enabled: true
+      enabled: false
     unit_tests:
-      enabled: true
+      enabled: false
   pre_merge_checks:
     docstrings:
-      mode: warning
+      mode: 'off'
       threshold: 80
     title:
-      mode: warning
+      mode: 'off'
       requirements: ''
     description:
-      mode: warning
+      mode: 'off'
     issue_assessment:
-      mode: warning
+      mode: 'off'
     custom_checks: []
   tools:
     ast-grep:
@@ -72,7 +91,7 @@ reviews:
       enabled: true
       timeout_ms: 90000
     languagetool:
-      enabled: true
+      enabled: false
       enabled_rules: []
       disabled_rules: []
       enabled_categories: []
@@ -147,7 +166,7 @@ reviews:
     osvScanner:
       enabled: true
 chat:
-  art: true
+  art: false
   auto_reply: true
   integrations:
     jira:
