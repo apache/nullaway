@@ -291,7 +291,7 @@ public final class GenericsChecks {
     }
   }
 
-  private final WrittenTypes writtenTypes;
+  final WrittenTypes writtenTypes;
 
   private final NullAway analysis;
   private final Config config;
@@ -3473,12 +3473,8 @@ public final class GenericsChecks {
             ImmutableSet.of(),
             () ->
                 boundsAgree
-                    && WrittenTypes.areSupertypeClausesWritten(
-                        overridingMethod.owner.type,
-                        overriddenMethod.owner,
-                        state,
-                        config,
-                        handler));
+                    && writtenTypes.areSupertypeClausesWritten(
+                        overridingMethod.owner.type, overriddenMethod.owner, state));
     checkTypeParameterNullnessForOverridingMethodReturnType(
         tree, overriddenMethodType, state, context);
     checkTypeParameterNullnessForOverridingMethodParameterType(

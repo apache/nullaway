@@ -67,8 +67,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    *     a subtype annotated {@code @Nullable} fails.
    * @param typesAreWritten whether both types are written, as {@link WrittenTypes} defines it.
    *     Otherwise a missing annotation has unspecified nullness, and the comparison rejects only an
-   *     annotation that it sees. It is asked only about a type variable without an annotation that
-   *     the declared bounds reject.
+   *     annotation that it sees. It is asked only about a type without an annotation of its own
+   *     that its bounds, declared or substituted, reject.
    */
   record ComparisonContext(
       ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariables, BooleanSupplier typesAreWritten) {
@@ -82,8 +82,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    *
    * <ul>
    *   <li>below a formal {@code ?}, which contains every type argument by the specification;
-   *   <li>for the type arguments that an actual type has as a supertype, where unmarked code names
-   *       that supertype, as {@link WrittenTypes#areSupertypeClausesWritten} decides.
+   *   <li>for the type arguments that an actual type has as a supertype, where {@link
+   *       WrittenTypes#areSupertypeClausesWritten} does not find them in null-marked code.
    * </ul>
    */
   private boolean byAnnotation;
@@ -326,8 +326,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     byAnnotation =
         saved
             || (config.handleWildcardGenerics()
-                && !WrittenTypes.areSupertypeClausesWritten(
-                    rhsType, lhsType.tsym, state, config, handler));
+                && !genericsChecks.writtenTypes.areSupertypeClausesWritten(
+                    rhsType, lhsType.tsym, state));
     try {
       return haveCompatibleTypeArguments(lhsType, rhsType, (Type.ClassType) rhsTypeAsSuper);
     } finally {
@@ -740,10 +740,9 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * {@code Pair<A, B extends A>}.
    *
    * <p>The parameter is that of the compared class or, where a subclass passes its own parameter on
-   * to it, that of the subclass or of a class that encloses it: {@code X} for a {@code
-   * NonNullList<X> extends ArrayList<X>} that is compared as a {@code List}. Whether an actual that
-   * is not a wildcard is a well-formed instantiation of the parameter is a check of its own
-   * (#1946).
+   * to it, that of the subclass: {@code X} for a {@code NonNullList<X> extends ArrayList<X>} that
+   * is compared as a {@code List}. Whether an actual that is not a wildcard is a well-formed
+   * instantiation of the parameter is a check of its own (#1946).
    *
    * @param actualType the actual type
    * @param asSuper {@code actualType} as the class of the formal type
@@ -774,20 +773,14 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         castToNonNull(types.asSuper(subclass.tsym.type, asSuper.tsym))
             .getTypeArguments()
             .get(index);
-    for (Type enclosing = subclass;
-        enclosing instanceof Type.ClassType declaring;
-        enclosing = declaring.getEnclosingType()) {
-      int ownIndex = declaring.tsym.type.getTypeArguments().indexOf(declaredArgument);
-      if (ownIndex >= 0) {
-        return parameterBoundFits(
-            declaring,
+    int ownIndex = subclass.tsym.type.getTypeArguments().indexOf(declaredArgument);
+    return ownIndex >= 0
+        && parameterBoundFits(
+            subclass,
             GenericsUtils.effectiveUpperBoundsForTypeArguments(
-                declaring, state, config, handler, null),
+                subclass, state, config, handler, null),
             ownIndex,
             formalUpperBound);
-      }
-    }
-    return false;
   }
 
   /**

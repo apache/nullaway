@@ -6306,7 +6306,9 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.ArrayList;
             import java.util.Collection;
             import java.util.List;
+            import java.util.function.BiConsumer;
             import java.util.function.Consumer;
+            import java.util.function.Function;
             import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.NullUnmarked;
@@ -6417,14 +6419,35 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 h.set(b);
               }
-              static class Outer<X extends @Nullable Object> {
-                class Inner<Y> {
-                  Inner(List<? extends X> x, Y y) {}
+              void cast(Object o) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
+                take((Box<T>) o);
+              }
+              static class OfASuperclass<E extends @Nullable Object> extends Box<E> {
+                void superMember() {
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has E where target requires Object
+                  take(super.self());
+                }
+                void qualifiedThisMember() {
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has E where target requires Object
+                  take(OfASuperclass.this.self());
                 }
               }
-              void diamondOfAnInnerClass(Outer<Box<? extends Object>> o, List<Box<T>> boxes) {
-                // BUG: Diagnostic contains: incompatible nullability in nested wildcard upper bound for E of Box: source has T where target requires Object
-                o.new Inner<>(boxes, "");
+              interface Sink<E extends @Nullable Object> {
+                default Box<E> get() {
+                  throw new UnsupportedOperationException();
+                }
+                default void put(Box<? extends Object> b) {}
+              }
+              static class OfAnInterface<E extends @Nullable Object> implements Sink<E> {
+                void superMember(Box<E> b) {
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has E where target requires Object
+                  take(Sink.super.get());
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has E where target requires Object
+                  Sink.super.put(b);
+                  // BUG: Diagnostic contains: referenced method returns Box<E>
+                  takeSource(Sink.super::get);
+                }
               }
               void anonymousDiamond(List<T> in) {
                 // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires Object
@@ -6433,6 +6456,17 @@ public class WildcardTests extends NullAwayTestsBase {
               void methodReferenceQualifier(Box<T> b) {
                 // BUG: Diagnostic contains: referenced method returns Box<T>
                 takeSource(b::self);
+                // BUG: Diagnostic contains: referenced method returns Box<T>
+                takeFunction(Box<T>::self);
+              }
+              void takeFunction(Function<Box<T>, Box<? extends Object>> f) {}
+              static class Plain {
+                void put(Box<? extends Object> b) {}
+              }
+              void takeBiConsumer(BiConsumer<Plain, Box<T>> c) {}
+              void methodReferenceQualifierThatIsNotGeneric() {
+                // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends Object>
+                takeBiConsumer(Plain::put);
               }
               interface Source<E extends @Nullable Object> {
                 Box<? extends Object> get();
@@ -6471,9 +6505,9 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   /**
-   * Each {@code T} has a declared bound that admits null, so each use violates {@code ? extends
-   * Object} or {@code Consumer<? super T>}. NullAway cannot tell them from a {@code @NonNull T}
-   * whose annotation inference dropped, and reports none (#1585, #2195).
+   * Each use passes a {@code T} whose declared bound admits null where null is excluded, or the
+   * other way round for a parameter. Inference gives one of the two types, and NullAway cannot tell
+   * its {@code T} from a {@code @NonNull T} whose annotation inference dropped (#1585, #2195).
    */
   @Test
   public void aTypeVariableThatInferenceMayHaveStrippedIsAKnownFalseNegative() {
@@ -6485,6 +6519,7 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.List;
             import java.util.Optional;
             import java.util.function.Consumer;
+            import java.util.function.Function;
             import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
@@ -6540,11 +6575,212 @@ public class WildcardTests extends NullAwayTestsBase {
               void lambdaParameterAsAReceiver(List<T> l, Consumer<Object> c) {
                 l.stream().map(x -> x).forEach(c);
               }
-              class Inner {
-                Inner(Box<? extends Object> b) {}
+              void conditionalOfAVar(boolean c, Box<T> b) {
+                var x = c ? b : b;
+                take(x);
               }
-              void anonymousClassWithANamedEnclosingInstance(Test<T> outer, Box<T> b) {
+              void conditionalAsAReceiver(boolean c, Chained<T> b) {
+                take((c ? b : b).self());
+              }
+              void takeFunction(Function<Chained<T>, Box<? extends Object>> f) {}
+              void methodReferenceQualifierWithoutTypeArguments() {
+                takeFunction(Chained::self);
+              }
+              static class Repo<E extends @Nullable Object> {
+                E get() {
+                  throw new UnsupportedOperationException();
+                }
+              }
+              void superOfAnAnonymousClass() {
+                new Repo<Box<T>>() {
+                  void use() {
+                    take(super.get());
+                  }
+                };
+              }
+              void lambdaInASwitch(int k, List<Box<? extends T>> boxes) {
+                boxes.forEach(
+                    switch (k) {
+                      default -> (Box<? extends @NonNull T> b) -> {};
+                    });
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * Each use passes a {@code T} whose declared bound admits null where null is excluded. The type
+   * {@code Inner} names no type argument of the class around it, so NullAway does not tell whether
+   * null-marked code wrote that argument, and compares by annotation (#2177).
+   */
+  @Test
+  public void aMemberOfAnInnerClassOfAGenericClassIsAKnownFalseNegative() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<E extends @Nullable Object> {}
+              static void take(Box<? extends Object> b) {}
+              interface Source<E extends @Nullable Object> {
+                Box<? super E> get();
+              }
+              class Inner {
+                Box<T> field = new Box<>();
+                Inner(Box<? extends Object> b) {}
+                Inner(Box<T> b, int i) {
+                  this(b);
+                }
+                void ownField() {
+                  take(field);
+                }
+              }
+              class SubInner extends Inner {
+                SubInner(Box<T> b) {
+                  super(b);
+                }
+              }
+              class Overrides implements Source<T> {
+                @Override
+                public Box<Object> get() {
+                  return new Box<>();
+                }
+              }
+              class ListInner extends ArrayList<T> {}
+              class Diamond<Y> {
+                Diamond(List<? extends T> t, Y y) {}
+              }
+              static <V extends @Nullable Object> void member(Test<V>.Inner inner) {
+                take(inner.field);
+              }
+              static <V extends @Nullable Object> void constructor(Test<V> outer, Box<V> b) {
+                outer.new Inner(b);
                 outer.new Inner(b) {};
+              }
+              static <V extends @Nullable Object> void diamond(
+                  Test<Box<? extends Object>> outer, List<Box<V>> boxes) {
+                outer.new Diamond<>(boxes, "");
+              }
+              static <V extends @Nullable Object> void supertype(Test<V>.ListInner l) {
+                List<? extends Object> copy = l;
+              }
+              static <V extends @Nullable Object> void enclosingType(Test<V>.Inner inner) {
+                Test<? extends Object>.Inner copy = inner;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * Each lambda returns a {@code Box<T>}, where {@code T} admits null, for a {@code Box<? extends
+   * Object>}. NullAway compares the result of a lambda with the declared return type of the
+   * interface method, which names a type variable in {@code Source}, and so compares every result
+   * by annotation.
+   */
+  @Test
+  public void theResultOfALambdaIsAKnownFalseNegative() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              interface Plain {
+                Box<? extends Object> get();
+              }
+              static <T extends @Nullable Object> void expression(Box<T> b) {
+                Plain p = () -> b;
+              }
+              static <T extends @Nullable Object> void conditional(boolean c, Box<T> b) {
+                Plain p = () -> c ? b : b;
+              }
+              static <T extends @Nullable Object> void conditionalInABlock(boolean c, Box<T> b) {
+                Plain p = () -> {
+                  return c ? b : b;
+                };
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aTypeThatMayHaveLostItsNonNullIsNotReported() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.Consumer;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<E extends @Nullable Object> {}
+              static void take(Box<? extends Object> b) {}
+              static <U extends @Nullable Object> U id(U u) {
+                return u;
+              }
+              static class Repo<E extends @Nullable Object> {
+                E item;
+                Repo(E item) {
+                  this.item = item;
+                }
+                E get() {
+                  return item;
+                }
+              }
+              void superOfAnAnonymousClass(Box<? extends @NonNull T> b) {
+                new Repo<Box<? extends @NonNull T>>(b) {
+                  void use() {
+                    take(super.item);
+                    take(super.get());
+                  }
+                };
+              }
+              static class Holder<E extends @Nullable Object> {
+                void accept(Consumer<E> c) {}
+                void acceptFunction(Function<String, Consumer<E>> f) {}
+              }
+              Holder<Box<? extends @NonNull T>> holder() {
+                return new Holder<>();
+              }
+              void lambdaParameter(int k) {
+                id(holder()).accept((Box<? extends @NonNull T> b) -> {});
+                id(holder()).accept(
+                    switch (k) {
+                      default -> (Box<? extends @NonNull T> b) -> {};
+                    });
+                id(holder()).acceptFunction(s -> (Box<? extends @NonNull T> b) -> {});
+                id(holder()).acceptFunction(
+                    s -> {
+                      return (Box<? extends @NonNull T> b) -> {};
+                    });
+              }
+              static class Outer<E extends @Nullable Object> {
+                class Inner {
+                  Box<E> get() {
+                    return new Box<>();
+                  }
+                }
+              }
+              Outer<@NonNull T> outer() {
+                return new Outer<>();
+              }
+              void innerClassOfAnInferredType() {
+                take(id(outer()).new Inner().get());
+                Outer<? extends Object>.Inner inner = id(outer()).new Inner();
               }
             }
             """)
@@ -6733,18 +6969,19 @@ public class WildcardTests extends NullAwayTestsBase {
                 }
               }
               static class Outer<E extends @Nullable Object> {
-                class Inner {
+                class Inner implements Root<E> {
+                  Box<E> field = new Box<>();
                   Inner(Box<? super E> b) {}
+                  @Override
+                  public Box<E> get() {
+                    return field;
+                  }
                 }
               }
               @NullUnmarked
               static class UnmarkedOuter<E> extends Outer<E> {}
-              static class MarkedOuter<E extends @Nullable Object> extends Outer<E> {}
-              <V extends @Nullable Object> void enclosingInstance(
-                  UnmarkedOuter<V> u, MarkedOuter<V> m, Box<Object> b) {
+              <V extends @Nullable Object> void enclosingInstance(UnmarkedOuter<V> u, Box<Object> b) {
                 u.new Inner(b);
-                // BUG: Diagnostic contains: source has Object where target requires a supertype of V
-                m.new Inner(b);
               }
               static class InsideOfAnUnmarkedOuter<V extends @Nullable Object> extends UnmarkedOuter<V> {
                 void implicitEnclosingInstance(Box<Object> b) {
@@ -6755,16 +6992,51 @@ public class WildcardTests extends NullAwayTestsBase {
                     super(b);
                   }
                 }
-              }
-              static class InsideOfAMarkedOuter<V extends @Nullable Object> extends MarkedOuter<V> {
-                void implicitEnclosingInstance(Box<Object> b) {
-                  // BUG: Diagnostic contains: source has Object where target requires a supertype of V
-                  new Inner(b);
+                Inner make(Box<Object> b) {
+                  return new Inner(b);
                 }
-                class SubInner extends Inner {
-                  SubInner(Box<Object> b) {
-                    // BUG: Diagnostic contains: source has Object where target requires a supertype of V
+                void memberOfAnInnerClass(Box<Object> b, Inner parameter, List<Inner> list) {
+                  take(new Inner(b).get());
+                  take(make(b).get());
+                  take(parameter.field);
+                  Outer<? extends Object>.Inner inner = make(b);
+                  List<? extends Outer<? extends Object>.Inner> inners = list;
+                  Root<? extends Object> root = make(b);
+                }
+              }
+              static class OuterOfAnInnerSubclass<E extends @Nullable Object> {
+                class Child extends OuterOfAnInnerSubclass<E> {
+                  Child(Box<? super E> b) {}
+                }
+              }
+              @NullUnmarked
+              static class UnmarkedOuterOfAnInnerSubclass<E> extends OuterOfAnInnerSubclass<E> {}
+              static class SuperConstructor<V extends @Nullable Object>
+                  extends UnmarkedOuterOfAnInnerSubclass<V> {
+                class GrandChild extends Child {
+                  GrandChild(Box<Object> b) {
                     super(b);
+                  }
+                }
+              }
+              static class VariablesOfAnUnmarkedMethod<V extends @Nullable Object> {
+                @NullUnmarked
+                void unmarked(Box<V> parameter) {
+                  Box<V> local = parameter;
+                  @NullMarked
+                  class Local {
+                    void use() {
+                      take(parameter);
+                      take(local);
+                    }
+                  }
+                }
+                void marked(Box<V> parameter) {
+                  class Local {
+                    void use() {
+                      // BUG: Diagnostic contains: source has V where target requires Object
+                      take(parameter);
+                    }
                   }
                 }
               }
@@ -6836,6 +7108,12 @@ public class WildcardTests extends NullAwayTestsBase {
                 Source<T> expression = () -> b;
                 Source<T> statement = () -> {
                   return b;
+                };
+              }
+              static <T extends @Nullable Object> void conditional(boolean c, Box<T> b) {
+                Source<T> expression = () -> c ? b : b;
+                Source<T> statement = () -> {
+                  return c ? b : b;
                 };
               }
               static <T extends @Nullable Object> void interfaceOfANullableType(Box<T> b) {
@@ -7351,14 +7629,8 @@ public class WildcardTests extends NullAwayTestsBase {
               static class Outer<X> {
                 class Inner extends ArrayList<X> {}
               }
-              static class NullableOuter<X extends @Nullable Object> {
-                class Inner extends ArrayList<X> {}
-              }
-              static <T extends @Nullable Object> void parameterOfAnEnclosingClass(
-                  Outer<? extends T>.Inner i, NullableOuter<? extends T>.Inner n) {
+              static <T extends @Nullable Object> void parameterOfAnEnclosingClass(Outer<? extends T>.Inner i) {
                 List<? extends Object> l = i;
-                // BUG: Diagnostic contains: source has T where target requires Object
-                l = n;
               }
               static class ListOfStrings<X> extends ArrayList<@Nullable String> {}
               static void superclassArgumentThatIsNoParameter(ListOfStrings<?> s) {
