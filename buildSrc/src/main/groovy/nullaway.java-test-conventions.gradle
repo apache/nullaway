@@ -60,11 +60,21 @@ tasks.named("jacocoTestReport") {
 }
 
 /**
- * Returns the classpath that runs the test source set on the Error Prone release of {@code errorProneCore}, a
- * dependency notation for error_prone_core. A resolvable configuration named {@code name} declares the dependencies
- * of testRuntimeClasspath plus {@code errorProneCore}, and forces every Error Prone module to that release, so the
- * classpath holds no module of another one. It forces rather than declaring strictly, because testImplementation
- * declares Error Prone modules directly at the newest release, and a strict version fails against a direct one.
+ * Resolves every Error Prone module on {@code classpath} to {@code version}, including a module that the classpath
+ * declares directly at another version.
+ */
+ext.useErrorProneVersion = { Configuration classpath, String version ->
+    classpath.resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == "com.google.errorprone") {
+            details.useVersion(version)
+        }
+    }
+}
+
+/**
+ * Returns the classpath that runs the test source set on the Error Prone release of {@code errorProneCore}, a version
+ * catalog entry or a coordinate for error_prone_core. The resolvable configuration {@code name} holds the dependencies
+ * of testRuntimeClasspath and {@code errorProneCore}, with every Error Prone module at that release.
  */
 ext.errorProneTestRuntimeClasspath = { String name, Object errorProneCore ->
     def core = errorProneCore instanceof Provider ? errorProneCore.get() : dependencies.create(errorProneCore)
@@ -73,7 +83,7 @@ ext.errorProneTestRuntimeClasspath = { String name, Object errorProneCore ->
     def classpath = configurations.resolvable(name) {
         extendsFrom(configurations.testImplementation, configurations.testRuntimeOnly, errorProne.get())
         attributes.addAllLater(configurations.testRuntimeClasspath.attributes)
-        resolutionStrategy.force(errorProneModules.collect { "com.google.errorprone:${it}:${core.version}" })
+        useErrorProneVersion(it, core.version)
     }
     return files(sourceSets.test.output, sourceSets.main.output, classpath)
 }

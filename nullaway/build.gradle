@@ -39,10 +39,6 @@ spotless {
 }
 
 configurations {
-    compileClasspath {
-        extendsFrom oldestErrorProne
-    }
-
     // To resolve the errorprone dependencies for the buildWithNullAway task
     errorproneExtended {
         extendsFrom errorprone
@@ -54,10 +50,14 @@ configurations {
     newestErrorProneCompileClasspath {
         canBeConsumed = false
         canBeResolved = true
-        extendsFrom compileOnly, implementation, errorprone
+        extendsFrom compileOnly, implementation
         attributes.addAllLater(configurations.compileClasspath.attributes)
     }
 }
+
+// Compile the main sources against the oldest supported Error Prone, so a use of an API that release lacks fails to
+// compile. This overrides the version of error_prone_check_api declared below.
+useErrorProneVersion(configurations.compileClasspath, libs.versions.errorProneOldest.get())
 
 dependencies {
     compileOnly project(":annotations")
@@ -69,7 +69,7 @@ dependencies {
     compileOnly libs.javax.inject
 
 
-    compileOnly libs.error.prone.check.api.oldest
+    compileOnly libs.error.prone.check.api
     implementation libs.checker.dataflow
     implementation libs.guava
 
