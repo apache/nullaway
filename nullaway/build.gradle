@@ -242,13 +242,16 @@ tasks.named('check').configure {
 }
 
 // Compiles each multi-file test a second time with its compilation units reversed and checks its
-// markers again; see com.uber.nullaway.tools.ReversingCompilationTestHelper.  Scoped to the
-// default test task, so a build pays for one extra compilation per multi-file test rather than
-// one per test task.
-// -PpermuteSources=false turns it off, for instance while debugging a test, since a breakpoint in
-// NullAway is hit once per compilation.
-tasks.named('test').configure {
-    systemProperty 'nullaway.permute.sources', providers.gradleProperty('permuteSources').getOrElse('true')
+// markers again; see com.uber.nullaway.tools.ReversingCompilationTestHelper.  Only the default
+// test task does so, and pitestDiff, which copies its system properties; a build thus pays for one
+// extra compilation per multi-file test rather than one per test task.
+// -PreverseSources=false turns it off, for instance so that a breakpoint is not hit again in the
+// second compilation while debugging a multi-file test.
+def reverseSources = providers.gradleProperty('reverseSources')
+        .map { it.isEmpty() || Boolean.parseBoolean(it) }
+        .getOrElse(true)
+tasks.withType(Test).configureEach {
+    systemProperty 'nullaway.reverse.sources', name == 'test' && reverseSources
 }
 
 [

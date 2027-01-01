@@ -18,20 +18,48 @@
 package com.uber.nullaway.tools;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static org.junit.Assert.assertThrows;
 
 import com.google.errorprone.scanner.ScannerSupplier;
 import com.uber.nullaway.NullAway;
+import org.jspecify.annotations.Nullable;
+import org.junit.After;
 import org.junit.Assume;
+import org.junit.Before;
 import org.junit.Test;
 
 public class ReversingCompilationTestHelperTest {
 
-  private static final String PERMUTE_SOURCES = "nullaway.permute.sources";
+  private static final String REVERSE_SOURCES = "nullaway.reverse.sources";
+
+  /** The value this JVM was started with; {@link #enableTheCheck} replaces it during a test. */
+  private final @Nullable String configured = System.getProperty(REVERSE_SOURCES);
+
+  @Before
+  public void enableTheCheck() {
+    System.setProperty(REVERSE_SOURCES, "true");
+  }
+
+  @After
+  public void restoreTheProperty() {
+    if (configured == null) {
+      System.clearProperty(REVERSE_SOURCES);
+    } else {
+      System.setProperty(REVERSE_SOURCES, configured);
+    }
+  }
+
+  @Test
+  public void theBuildSetsThePropertyTheHelperReads() {
+    Assume.assumeTrue("not run by Gradle", System.getProperty("org.gradle.test.worker") != null);
+    assertWithMessage("%s, which nullaway/build.gradle sets for every test task", REVERSE_SOURCES)
+        .that(configured)
+        .isNotNull();
+  }
 
   @Test
   public void aDiagnosticThatMovesWithTheOrderFailsTheReversedRun() {
-    Assume.assumeTrue("the reversed compilation is off", Boolean.getBoolean(PERMUTE_SOURCES));
     ReversingCompilationTestHelper helper = duplicateClassMarkedInSecondFile();
     AssertionError error = assertThrows(AssertionError.class, helper::doTest);
     assertThat(error).hasMessageThat().contains("fails with them reversed");
@@ -40,22 +68,12 @@ public class ReversingCompilationTestHelperTest {
 
   @Test
   public void aDiagnosticThatMovesWithTheOrderPassesWhenTheCheckIsOff() {
-    String previous = System.getProperty(PERMUTE_SOURCES);
-    System.setProperty(PERMUTE_SOURCES, "false");
-    try {
-      duplicateClassMarkedInSecondFile().doTest();
-    } finally {
-      if (previous == null) {
-        System.clearProperty(PERMUTE_SOURCES);
-      } else {
-        System.setProperty(PERMUTE_SOURCES, previous);
-      }
-    }
+    System.setProperty(REVERSE_SOURCES, "false");
+    duplicateClassMarkedInSecondFile().doTest();
   }
 
   @Test
   public void aDiagnosticThatStaysInItsFilePassesBothRuns() {
-    Assume.assumeTrue("the reversed compilation is off", Boolean.getBoolean(PERMUTE_SOURCES));
     newHelper()
         .addSourceLines(
             "A.java",

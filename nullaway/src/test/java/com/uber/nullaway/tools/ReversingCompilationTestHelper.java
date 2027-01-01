@@ -52,8 +52,8 @@ import java.util.function.UnaryOperator;
  * <p>Only the calls NullAway's tests make are recorded; a test that needs another method of the
  * upstream helper adds it here.
  *
- * <p>The {@code test} task enables the check through the {@code nullaway.permute.sources} system
- * property; {@code -PpermuteSources=false} disables it.
+ * <p>The check is off unless the {@code nullaway.reverse.sources} system property is {@code true}.
+ * Gradle's {@code test} task sets it; {@code -PreverseSources=false} turns the check off there.
  */
 public final class ReversingCompilationTestHelper {
 
@@ -143,6 +143,6 @@ public final class ReversingCompilationTestHelper {
 
   /** Returns whether the reversed compilation runs in this JVM. */
   private static boolean isEnabled() {
-    return Boolean.getBoolean("nullaway.permute.sources");
+    return Boolean.getBoolean("nullaway.reverse.sources");
   }
 }
