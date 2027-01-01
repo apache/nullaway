@@ -61,26 +61,33 @@ import org.jspecify.annotations.Nullable;
 /**
  * Reads seeds out of the NullAway test sources.
  *
- * <p>Each statement or lambda body whose call chain adds compilation units becomes one seed,
- * holding one {@link Source} per {@code addSourceLines} call. The first argument of the call names
- * the path, and the rest are joined with newlines into the text, as {@code CompilationTestHelper}
- * joins them; a call with the path alone adds an empty unit. A chain without a call of {@code
- * doTest} is a seed too, of the units it adds.
+ * <p>Each expression statement, and each lambda body that is an expression, becomes one seed if its
+ * call chain adds compilation units. The seed holds one {@link Source} per {@code addSourceLines}
+ * call. The first argument of the call names the path, and the rest are joined with newlines into
+ * the text, as {@code CompilationTestHelper} joins them; a call with the path alone adds an empty
+ * unit. A chain without a call of {@code doTest} is a seed too, of the units it adds.
  *
  * <p>A chain that starts with a call of a method the same file declares, such as {@code
- * helper().addSourceLines(..)}, also holds the units that method adds, ahead of its own. Units
- * added by a method of another file, or by a field initializer, a constructor, or a set-up method
- * of the test class, are not noticed.
+ * helper().addSourceLines(..)}, also holds the units that method adds, ahead of its own. The method
+ * is found by its name and number of parameters. A chain that a method returns is left to the
+ * callers of the method.
  *
  * <p>A chain is skipped, and listed in {@link Extraction#skipped}, if the units it adds cannot all
  * be read from the file. Each argument of {@code addSourceLines} must be a string literal, a text
  * block, or a name that every declaration in the file initializes with the same one and that no
- * statement assigns. Every other call that may add a unit must be a link of the chain, or be in the
- * chain that a helper method returns. A chain a method returns is left to the callers of the
- * method. A chain is also skipped if its result is stored in a variable, or if an earlier statement
- * of its method may have added units to the same {@code CompilationTestHelper}: one that stores
- * such a chain, that adds units without a call of {@code doTest}, or that calls a {@code void}
- * method of the file that adds units.
+ * statement assigns. Each call that adds units must be a link of the chain, or stand in an argument
+ * of a method of the file, or in the chain such a method returns. A chain that has {@code
+ * addSourceFile} as a link is always skipped. A chain is also skipped if its result is stored in a
+ * variable, or if an earlier statement of its method may have added units to the same {@code
+ * CompilationTestHelper}: one that stores such a chain, that adds units without a call of {@code
+ * doTest}, or that calls a {@code void} method of the file that adds units.
+ *
+ * <p>Units added in any other way are neither read nor listed, and the seed of a test that adds
+ * some of its units so lacks them. Such units are those added by a method of another file, which
+ * includes an inherited {@code addSourceLines} or {@code addSourceFile} called without a qualifier,
+ * by a method reference, or by a chain in a statement of another kind, such as a condition or the
+ * {@code return} of a block lambda. A chain in a constructor or a set-up method is a seed of its
+ * own, and the seeds of the tests lack its units.
  *
  * <p>A seed is named after its test file and test method, such as {@code
  * NullAwayCoreTests.java#testFoo}, and the second and later chains in one method get {@code [2]},
