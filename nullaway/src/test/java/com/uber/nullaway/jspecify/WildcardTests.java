@@ -3172,7 +3172,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 throw new UnsupportedOperationException();
               }
               static <T extends @Nullable Object> void intoNonNullVariable(Box<T> b) {
-                // BUG: Diagnostic contains: inference failure: type variable U of Test.nonNullVariable is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument T passed for ? extends U admits null, since T of Test.intoNonNullVariable has a @Nullable upper bound
+                // BUG: Diagnostic contains: inference failure: type variable U of Test.nonNullVariable is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument T for ? extends U admits null, since T of Test.intoNonNullVariable has a @Nullable upper bound
                 Object o = nonNullVariable(b);
               }
               static <T extends @Nullable Object> void intoNonNullVariableThroughAWildcard(
@@ -3205,7 +3205,7 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               static class Set {
                 <E extends @Nullable Object> void copyOf(java.util.Collection<E> in) {
-                  // BUG: Diagnostic contains: type variable E of java.util.Set.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument E passed for ? extends E admits null, since E of Test$Set.copyOf has a @Nullable upper bound
+                  // BUG: Diagnostic contains: type variable E of java.util.Set.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument E for ? extends E admits null, since E of Test$Set.copyOf has a @Nullable upper bound
                   java.util.Set<E> copy = java.util.Set.copyOf(in);
                 }
               }
@@ -3318,11 +3318,11 @@ public class WildcardTests extends NullAwayTestsBase {
                 List<T> copy = List.copyOf(new ArrayList<>(in));
               }
               static <T extends @Nullable Object> void intoJdkCopyOf(List<T> in) {
-                // BUG: Diagnostic contains: inference failure: type variable E of List.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument T passed for ? extends E admits null, since T of Test.intoJdkCopyOf has a @Nullable upper bound
+                // BUG: Diagnostic contains: inference failure: type variable E of List.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument T for ? extends E admits null, since T of Test.intoJdkCopyOf has a @Nullable upper bound
                 List<T> copy = List.copyOf(in);
               }
               static <E extends @Nullable Object> void sameNameAsTheVariableOfCopyOf(List<E> in) {
-                // BUG: Diagnostic contains: type variable E of List.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument E passed for ? extends E admits null, since E of Test.sameNameAsTheVariableOfCopyOf has a @Nullable upper bound
+                // BUG: Diagnostic contains: type variable E of List.copyOf is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument E for ? extends E admits null, since E of Test.sameNameAsTheVariableOfCopyOf has a @Nullable upper bound
                 List<E> copy = List.copyOf(in);
               }
               static void genericMethodOfAnAnonymousClass() {
@@ -3358,12 +3358,12 @@ public class WildcardTests extends NullAwayTestsBase {
             @NullMarked
             class Test<T extends @Nullable Object> {
               void classTypeVariable(List<T> in) {
-                // BUG: Diagnostic contains: the type argument T passed for ? extends E admits null, since T of Test has a @Nullable upper bound
+                // BUG: Diagnostic contains: the type argument T for ? extends E admits null, since T of Test has a @Nullable upper bound
                 List<T> copy = List.copyOf(in);
               }
               static <R extends @Nullable Object, S extends R> void boundedByATypeVariable(
                   List<S> in) {
-                // BUG: Diagnostic contains: the type argument S passed for ? extends E admits null, since S of Test.boundedByATypeVariable extends R of Test.boundedByATypeVariable, which has a @Nullable upper bound
+                // BUG: Diagnostic contains: the type argument S for ? extends E admits null, since S of Test.boundedByATypeVariable extends R of Test.boundedByATypeVariable, which has a @Nullable upper bound
                 List<S> copy = List.copyOf(in);
               }
               static <Q extends @Nullable Object, R extends Q, S extends R>
@@ -3389,7 +3389,7 @@ public class WildcardTests extends NullAwayTestsBase {
               static class Target {
                 static class Box {
                   static <R extends @Nullable Object, U extends R> void copy(List<U> in) {
-                    // BUG: Diagnostic contains: type variable U of Test$Source$Box.copy is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument U passed for ? extends U admits null, since U of Test$Target$Box.copy extends R of Test$Target$Box.copy, which has a @Nullable upper bound
+                    // BUG: Diagnostic contains: type variable U of Test$Source$Box.copy is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument U for ? extends U admits null, since U of Test$Target$Box.copy extends R of Test$Target$Box.copy, which has a @Nullable upper bound
                     List<U> copy = Source.Box.copy(in);
                   }
                 }
@@ -3397,9 +3397,39 @@ public class WildcardTests extends NullAwayTestsBase {
               static class Witness {
                 static class Box {
                   static <U extends @Nullable Object, S extends U> void copy(List<S> in) {
-                    // BUG: Diagnostic contains: type variable U of Test$Source$Box.copy is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument S passed for ? extends U admits null, since S of Test$Witness$Box.copy extends U of Test$Witness$Box.copy, which has a @Nullable upper bound
+                    // BUG: Diagnostic contains: type variable U of Test$Source$Box.copy is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument S for ? extends U admits null, since S of Test$Witness$Box.copy extends U of Test$Witness$Box.copy, which has a @Nullable upper bound
                     List<S> copy = Source.Box.copy(in);
                   }
+                }
+              }
+              static class Overloads {
+                interface Box<V extends @Nullable Object> {}
+                static <U> void copy(Box<? extends U> in) {}
+                static <U extends @Nullable Object> void copy(Box<U> in, int unused) {
+                  // BUG: Diagnostic contains: type variable U of Test$Overloads.copy(Box<? extends U>) is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument U for ? extends U admits null, since U of Test$Overloads.copy(Box<U>, int) has a @Nullable upper bound
+                  copy(in);
+                }
+                static <U extends @Nullable Object, S extends U> void copy(Box<S> in, long unused) {
+                  // BUG: Diagnostic contains: type variable U of Test$Overloads.copy(Box<? extends U>) is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument S for ? extends U admits null, since S of Test$Overloads.copy(Box<S>, long) extends U of Test$Overloads.copy(Box<S>, long), which has a @Nullable upper bound
+                  copy(in);
+                }
+              }
+              static class Constructors<E> {
+                interface Box<V extends @Nullable Object> {}
+                <W> Constructors(Box<? extends W> in, E e) {}
+                <W extends @Nullable Object> Constructors(Box<W> in, E e, int unused) {
+                  // BUG: Diagnostic contains: type variable W of the constructor of Test$Constructors(Box<? extends W>, E) is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument W for ? extends W admits null, since W of the constructor of Test$Constructors(Box<W>, E, int) has a @Nullable upper bound
+                  new Constructors<>(in, "x");
+                }
+              }
+              static class FromTheTarget<X extends @Nullable Object> {
+                interface Box<V extends @Nullable Object> {}
+                static <U> Box<? super Box<? extends U>> make() {
+                  throw new UnsupportedOperationException();
+                }
+                void assigned() {
+                  // BUG: Diagnostic contains: the type argument X for ? extends U admits null, since X of FromTheTarget has a @Nullable upper bound
+                  Box<? super Box<X>> box = make();
                 }
               }
             }

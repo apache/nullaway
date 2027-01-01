@@ -1454,7 +1454,7 @@ public final class GenericsChecks {
       }
       return successResult;
     } catch (UnsatisfiableConstraintsException e) {
-      String inferenceFailureMessage = inferenceFailureMessage(e, polyNullContexts);
+      String inferenceFailureMessage = inferenceFailureMessage(e, polyNullContexts, state);
       reportInferenceFailure(callTree, inferenceFailureMessage, state, calledFromDataflow);
       InferenceFailure failureResult = new InferenceFailure(inferenceFailureMessage);
       if (okToCacheInferenceResult(calledFromDataflow)) {
@@ -1469,7 +1469,8 @@ public final class GenericsChecks {
   /** Formats an inference failure without exposing synthetic PolyNull variable names to users. */
   private String inferenceFailureMessage(
       UnsatisfiableConstraintsException e,
-      IdentityHashMap<MethodInvocationTree, PolyNullInferenceContext> polyNullContexts) {
+      IdentityHashMap<MethodInvocationTree, PolyNullInferenceContext> polyNullContexts,
+      VisitorState state) {
     Element typeVariable = e.getTypeVariable();
     MethodInvocationTree polyNullInvocation =
         PolyNullInference.getInvocationForInferenceVariable(polyNullContexts, typeVariable);
@@ -1480,20 +1481,23 @@ public final class GenericsChecks {
     Element typeVariableWithNullableBound = e.getTypeVariableWithNullableBound();
     if (nullableBoundTypeVariable != null && typeVariableWithNullableBound != null) {
       Element passedElement = nullableBoundTypeVariable.tsym;
-      String constrained = withDeclaringElement(typeVariable, false);
-      String passed = withDeclaringElement(passedElement, false);
-      String withNullableBound = withDeclaringElement(typeVariableWithNullableBound, false);
-      if (constrained.equals(passed) || constrained.equals(withNullableBound)) {
-        constrained = withDeclaringElement(typeVariable, true);
-        passed = withDeclaringElement(passedElement, true);
-        withNullableBound = withDeclaringElement(typeVariableWithNullableBound, true);
+      String constrained = "";
+      String passed = "";
+      String withNullableBound = "";
+      for (DeclarationDetail detail : DeclarationDetail.values()) {
+        constrained = withDeclaringElement(typeVariable, detail, state);
+        passed = withDeclaringElement(passedElement, detail, state);
+        withNullableBound = withDeclaringElement(typeVariableWithNullableBound, detail, state);
+        if (!constrained.equals(passed) && !constrained.equals(withNullableBound)) {
+          break;
+        }
       }
       String reason =
           typeVariableWithNullableBound.equals(passedElement)
               ? passed + " has a @Nullable upper bound"
               : passed + " extends " + withNullableBound + ", which has a @Nullable upper bound";
       return String.format(
-          "inference failure: type variable %s is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument %s passed for ? extends %s admits null, since %s",
+          "inference failure: type variable %s is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument %s for ? extends %s admits null, since %s",
           constrained, nullableBoundTypeVariable, typeVariable, reason);
     }
     if (e.isCausedByNonNullUpperBound()) {
@@ -1506,31 +1510,49 @@ public final class GenericsChecks {
         typeVariable);
   }
 
+  /** How much of a declaration an inference failure message names, from least to most. */
+  private enum DeclarationDetail {
+    /** The simple name of the class, and the name of the method. */
+    SIMPLE_CLASS_NAME,
+    /** The flat name of the class, such as {@code java.util.List}, and the name of the method. */
+    FLAT_CLASS_NAME,
+    /** Also the parameter types, which tell overloads and constructors of one class apart. */
+    PARAMETER_TYPES
+  }
+
   /**
    * Returns the name of {@code typeVariable} followed by the class or method that declares it, such
    * as {@code E of List.copyOf}, so that type variables of one name declared by different classes
    * or methods can be told apart.
-   *
-   * @param qualified whether to name the class by its flat name, such as {@code java.util.List},
-   *     rather than its simple name
    */
-  private static String withDeclaringElement(Element typeVariable, boolean qualified) {
+  private static String withDeclaringElement(
+      Element typeVariable, DeclarationDetail detail, VisitorState state) {
     Symbol owner = ((Symbol) typeVariable).owner;
-    String ownerName =
-        owner instanceof Symbol.MethodSymbol method
-            ? method.isConstructor()
-                ? "the constructor of " + className(method.owner, qualified)
-                : className(method.owner, qualified) + "." + method.getSimpleName()
-            : className(owner, qualified);
-    return typeVariable.getSimpleName() + " of " + ownerName;
+    String declaration;
+    if (owner instanceof Symbol.MethodSymbol method) {
+      declaration =
+          method.isConstructor()
+              ? "the constructor of " + className(method.owner, detail)
+              : className(method.owner, detail) + "." + method.getSimpleName();
+      if (detail == DeclarationDetail.PARAMETER_TYPES) {
+        declaration +=
+            method.type.getParameterTypes().stream()
+                .map(parameterType -> prettyTypeForError(parameterType, state))
+                .collect(joining(", ", "(", ")"));
+      }
+    } else {
+      declaration = className(owner, detail);
+    }
+    return typeVariable.getSimpleName() + " of " + declaration;
   }
 
   /**
-   * Returns the flat name of {@code type}, such as {@code Test$Inner}, where {@code qualified} is
-   * set or the class has no simple name, as an anonymous class does; its simple name otherwise.
+   * Returns the simple name of {@code type} for {@link DeclarationDetail#SIMPLE_CLASS_NAME}, and
+   * its flat name, such as {@code Test$Inner}, for more detail or where the class has no simple
+   * name, as an anonymous class does.
    */
-  private static String className(Symbol type, boolean qualified) {
-    return qualified || type.getSimpleName().isEmpty()
+  private static String className(Symbol type, DeclarationDetail detail) {
+    return detail != DeclarationDetail.SIMPLE_CLASS_NAME || type.getSimpleName().isEmpty()
         ? type.flatName().toString()
         : type.getSimpleName().toString();
   }
@@ -3039,7 +3061,7 @@ public final class GenericsChecks {
           state, solver, targetType, tree, null, /* calledFromDataflow= */ false);
       result = new InferenceSuccess(solver.solve(), new IdentityHashMap<>());
     } catch (UnsatisfiableConstraintsException e) {
-      String message = inferenceFailureMessage(e, new IdentityHashMap<>());
+      String message = inferenceFailureMessage(e, new IdentityHashMap<>(), state);
       reportInferenceFailure(tree, message, state, false);
       result = new InferenceFailure(message);
     }
