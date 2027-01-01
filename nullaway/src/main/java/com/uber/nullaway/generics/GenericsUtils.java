@@ -621,28 +621,25 @@ public class GenericsUtils {
     return useBoundIsNullableItself(use, config, handler, state)
         || (bound instanceof Type.TypeVar typeVariable
             && !isAnnotatedAsNonNull(bound, config)
+            && !isAnnotatedAsNonNull(declaredBound(use), config)
             && useBoundIsExplicitlyNullable(typeVariable, config, handler, state));
   }
 
   /**
    * Returns true if the upper bound of {@code use} is annotated {@code @Nullable}, or a library
-   * model makes it nullable. Unlike {@link #useBoundIsExplicitlyNullable}, this does not follow a
-   * bound that is itself a type variable.
+   * model makes it nullable. An annotation on the declared bound decides: the {@code S} of a method
+   * {@code <S extends @Nullable T>} has the bound {@code @Nullable String} in {@code Repo<String>}.
+   * Unlike {@link #useBoundIsExplicitlyNullable}, this does not follow a bound that is itself a
+   * type variable.
    */
   static boolean useBoundIsNullableItself(
       Type.TypeVar use, Config config, Handler handler, VisitorState state) {
-    Type bound = use.getUpperBound();
-    if (hasSubstitutedBound(use)) {
-      if (hasNullnessAnnotation(bound, config)) {
-        return isAnnotatedAsNullable(bound, config);
-      }
-      // substitution drops the annotation of a declared bound it leaves as it is
-      Type declaredBound = (Type) ((TypeVariable) use.asElement().asType()).getUpperBound();
-      if (!state.getTypes().isSameType(bound, declaredBound)) {
-        return libraryModelMakesBoundNullable(use.asElement(), handler, state);
-      }
+    if (declaredBoundIsExplicitlyNullable(use.asElement(), config, handler, state)) {
+      return true;
     }
-    return declaredBoundIsExplicitlyNullable(use.asElement(), config, handler, state);
+    return hasSubstitutedBound(use)
+        && !isAnnotatedAsNonNull(declaredBound(use), config)
+        && isAnnotatedAsNullable(use.getUpperBound(), config);
   }
 
   /**
@@ -652,8 +649,15 @@ public class GenericsUtils {
    */
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // javac shares an unchanged bound
   static boolean hasSubstitutedBound(Type.TypeVar use) {
-    return !(use instanceof CapturedType)
-        && use.getUpperBound() != ((TypeVariable) use.asElement().asType()).getUpperBound();
+    return !(use instanceof CapturedType) && use.getUpperBound() != declaredBound(use);
+  }
+
+  /**
+   * Returns the upper bound in the declaration of {@code use}, with its annotation, which
+   * substitution drops from the bound of {@code use}.
+   */
+  private static Type declaredBound(Type.TypeVar use) {
+    return (Type) ((TypeVariable) use.asElement().asType()).getUpperBound();
   }
 
   /**

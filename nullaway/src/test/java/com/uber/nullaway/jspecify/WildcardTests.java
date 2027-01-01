@@ -6577,6 +6577,7 @@ public class WildcardTests extends NullAwayTestsBase {
             """
             import java.util.Collection;
             import java.util.List;
+            import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
@@ -6602,6 +6603,44 @@ public class WildcardTests extends NullAwayTestsBase {
                 @Override
                 // BUG: Diagnostic contains: Method returns List<S>, but overridden method returns List<? extends Object>
                 public <S extends @Nullable String> List<S> saveAll(List<S> in) {
+                  return in;
+                }
+              }
+              interface NullableBound<T extends @Nullable Object> {
+                <S extends @Nullable T> List<? extends Object> copy(List<S> in);
+                <S extends @Nullable T> Collection<? super S> sink(Class<S> c);
+                <S extends @NonNull T> List<? extends Object> nonNull(List<S> in);
+              }
+              static class NullableBoundOfAClass implements NullableBound<String> {
+                @Override
+                // BUG: Diagnostic contains: Method returns List<S>, but overridden method returns List<? extends Object>
+                public <S extends @Nullable String> List<S> copy(List<S> in) {
+                  return in;
+                }
+                @Override
+                // BUG: Diagnostic contains: Method returns Collection<Object>, but overridden method returns Collection<? super S>
+                public <S extends @Nullable String> Collection<Object> sink(Class<S> c) {
+                  throw new UnsupportedOperationException();
+                }
+                @Override
+                public <S extends String> List<S> nonNull(List<S> in) {
+                  return in;
+                }
+              }
+              static class NullableBoundOfATypeVariable<V extends @Nullable Object>
+                  implements NullableBound<V> {
+                @Override
+                // BUG: Diagnostic contains: Method returns List<S>, but overridden method returns List<? extends Object>
+                public <S extends @Nullable V> List<S> copy(List<S> in) {
+                  return in;
+                }
+                @Override
+                // BUG: Diagnostic contains: Method returns Collection<Object>, but overridden method returns Collection<? super S>
+                public <S extends @Nullable V> Collection<Object> sink(Class<S> c) {
+                  throw new UnsupportedOperationException();
+                }
+                @Override
+                public <S extends @NonNull V> List<S> nonNull(List<S> in) {
                   return in;
                 }
               }
