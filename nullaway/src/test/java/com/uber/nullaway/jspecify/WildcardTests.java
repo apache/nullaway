@@ -2207,6 +2207,11 @@ public class WildcardTests extends NullAwayTestsBase {
                 takeNonNullOfNonNullParameter(b);
                 takeExplicitlyNonNullOfNonNullParameter(b);
               }
+              static <T> void nullableUseIntoNonNullParameterBound(
+                  NonNullParameter<? extends @Nullable T> b) {
+                // BUG: Diagnostic contains: source has @Nullable T where target requires Object
+                takeNonNullOfNonNullParameter(b);
+              }
               static <T extends @Nullable Object> void nullableBoundIntoUnannotatedNonNullRequirement(
                   List<T> l) {
                 // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has T where target requires Object
@@ -2475,7 +2480,7 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
-  public void aTypeVariableIsComparedAsWrittenAgainstAWildcardBoundedByATypeVariable() {
+  public void aTypeVariableIsJudgedByItsBoundChainAgainstAWildcardBoundedByATypeVariable() {
     makeHelper()
         .addSourceLines(
             "Test.java",
@@ -6320,6 +6325,22 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 take(b = c);
               }
+              void conditionalInAnAssignment(boolean c, Box<T> b, Box<Object> o) {
+                Box<? extends Object> x;
+                x = c ? o
+                    // BUG: Diagnostic contains: Conditional expression must have type Box<? extends Object>
+                    : b;
+              }
+              void conditionalInAConditional(boolean c, Box<T> b, Box<Object> o) {
+                Box<? extends Object> x = c ? o : (c ? o
+                    // BUG: Diagnostic contains: Conditional expression must have type Box<? extends Object>
+                    : b);
+              }
+              void conditionalInAnArgument(boolean c, Box<T> b, Box<Object> o) {
+                take(c ? o
+                    // BUG: Diagnostic contains: Conditional expression must have type Box<? extends Object>
+                    : b);
+              }
               void parameterWithTypeArgumentsOfItsOwn(List<T> in) {
                 // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires Object
                 List<Object> copy = new ArrayList<>(in);
@@ -6438,6 +6459,8 @@ public class WildcardTests extends NullAwayTestsBase {
               @NullUnmarked
               static class Legacy<Q> {
                 static Box<Object> box = new Box<>();
+                static Box<? extends Object> anyBox = new Box<>();
+                static void take(Box<? extends Object> b) {}
                 static Comparator<Object> comparator() {
                   return (a, b) -> 0;
                 }
@@ -6488,6 +6511,13 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               <V extends @Nullable Object> void field() {
                 Box<? super V> sink = Legacy.box;
+              }
+              <V extends @Nullable Object> void conditionalForAField(boolean c, Box<V> b) {
+                Legacy.anyBox = c ? b : b;
+                Legacy.anyBox = c ? b : (c ? b : b);
+              }
+              <V extends @Nullable Object> void conditionalForAParameter(boolean c, Box<V> b) {
+                Legacy.take(c ? b : b);
               }
               <V extends @Nullable Object> void receiver(Legacy<V> legacy) {
                 take(legacy.member());
@@ -6637,6 +6667,16 @@ public class WildcardTests extends NullAwayTestsBase {
               static void ofANullableClass(Gen<@Nullable Object> g) {}
               static void chainOfAClass(Chain<Object> c) {}
               static void chainOfANullableClass(Chain<@Nullable Object> c) {}
+              static class OfATypeVariable<T extends @Nullable Object, S extends @Nullable T> {
+                void takeUpToT(Box<? extends T> b) {}
+                void ofT(Gen<T> g) {}
+                void ofS(Gen<S> g) {}
+                void test() {
+                  ofT(this::takeUpToT);
+                  // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends T>
+                  ofS(this::takeUpToT);
+                }
+              }
               static void test() {
                 ofAClass(Test::takeNonNull);
                 // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends Object>

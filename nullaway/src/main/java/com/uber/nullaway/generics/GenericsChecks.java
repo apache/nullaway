@@ -2726,18 +2726,6 @@ public final class GenericsChecks {
    * @param lhsType type for the lhs of the assignment
    * @param rhsType type for the rhs of the assignment
    * @param state the visitor state
-   */
-  boolean subtypeParameterNullability(Type lhsType, Type rhsType, VisitorState state) {
-    return subtypeParameterNullability(lhsType, rhsType, state, ComparisonContext.WRITTEN);
-  }
-
-  /**
-   * Like {@link #subtypeParameterNullability(Type, Type, VisitorState)}, with what the caller knows
-   * about the compared types that the types do not show.
-   *
-   * @param lhsType type for the lhs of the assignment
-   * @param rhsType type for the rhs of the assignment
-   * @param state the visitor state
    * @param context the uninferred type variables and the origin of the two types
    */
   boolean subtypeParameterNullability(
@@ -3167,15 +3155,14 @@ public final class GenericsChecks {
   }
 
   /**
-   * Returns the type variables of a constructor or referenced method that can stand uninstantiated
-   * in the type NullAway computes for it at {@code site}.
+   * Returns the type variables of a constructor or referenced method that the check of {@code site}
+   * treats as uninferred.
    *
-   * <p>Explicit type arguments and, where {@link Config#isNullableBoundInferenceEnabled} holds, a
-   * successful inference instantiate them. NullAway still falls back to the declared type where it
-   * cannot use the type javac inferred, so the type variables stay marked there too: a mark on a
-   * type variable that the compared types do not mention has no effect. An instantiated type can
-   * mention one only inside the declaration of {@code method} itself, as in a recursive call, and
-   * there it is a type variable in scope, which is judged by its bounds.
+   * <p>Outside the declaration of {@code method} these are all its type parameters. The compared
+   * types mention one only where NullAway left it uninstantiated, and a type variable that they do
+   * not mention has no effect. Inside the declaration, as in a recursive call, they are in scope
+   * and judged by their bounds, so the set is empty where explicit type arguments or, with {@link
+   * Config#isNullableBoundInferenceEnabled}, a successful inference instantiate them.
    *
    * @param site the constructor call or method reference
    * @param method the constructor or referenced method
@@ -3216,8 +3203,8 @@ public final class GenericsChecks {
    *
    * @param tree the tree representing the call
    * @param finalMethodType the type of the invoked method at the call
-   * @param uninferredTypeVariables type variables of the invoked constructor that NullAway does not
-   *     instantiate at the call; empty for a method call
+   * @param uninferredTypeVariables type variables of the invoked constructor that the check treats
+   *     as uninferred; empty for a method call
    * @param state the visitor state
    */
   @SuppressWarnings("ReferenceEquality") // deliberate reference equality checks

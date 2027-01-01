@@ -62,8 +62,9 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * What the caller of a comparison knows about the types it compares that the types do not show.
    *
    * @param uninferredTypeVariables type variables of the constructor or method whose call or method
-   *     reference is being checked, where NullAway does not instantiate them; a bare one is
-   *     compared by its annotation rather than by its bounds
+   *     reference is being checked that can remain uninstantiated in the compared types. Where
+   *     either type is one of them without an annotation, the bounds of both are ignored, and only
+   *     a subtype annotated {@code @Nullable} fails.
    * @param typesAreWritten whether both types are written, as {@link WrittenTypes} defines it.
    *     Otherwise a missing annotation has unspecified nullness, and the comparison rejects only an
    *     annotation that it sees. It is asked only about a type variable without an annotation that
@@ -685,10 +686,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     NO_CHANGE,
     /**
      * The comparison does not decide the usage's nullness, since another check owns the question.
-     * {@link #upperBoundContains} assigns it to an actual type argument, and {@link
-     * #isNullExclusive} reads it as excluding null: the specification's "some world" rule accepts a
-     * subtype where any choice for an unspecified operator does, and {@link #MINUS_NULL} is always
-     * one that does.
+     * {@link #upperBoundContains} assigns it only to the subtype, the upper bound of an actual type
+     * argument, and {@link #isNullExclusive} reads it as excluding null: the specification's "some
+     * world" rule accepts a subtype where any choice for an unspecified operator does, and {@link
+     * #MINUS_NULL} is always one that does.
      */
     UNSPECIFIED
   }
@@ -787,10 +788,12 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
 
   /**
    * Returns whether the check treats a value of the type as null-exclusive: never null under any
-   * instantiation of the type variables in scope, or {@link NullnessOperator#UNSPECIFIED}, which
-   * the check reads leniently. That holds for {@link NullnessOperator#MINUS_NULL} and {@link
-   * NullnessOperator#UNSPECIFIED}, never for {@link NullnessOperator#UNION_NULL}, and for {@link
-   * NullnessOperator#NO_CHANGE} where the type is one of these:
+   * instantiation of the type variables in scope, or of unspecified nullness, which the check reads
+   * leniently. A type variable that unannotated code declares without an explicitly nullable bound
+   * is of unspecified nullness too. Null-exclusiveness holds for {@link
+   * NullnessOperator#MINUS_NULL} and {@link NullnessOperator#UNSPECIFIED}, never for {@link
+   * NullnessOperator#UNION_NULL}, and for {@link NullnessOperator#NO_CHANGE} where the type is one
+   * of these:
    *
    * <ul>
    *   <li>a wildcard {@code ? extends S} or a capture of one, where {@code S} is null-exclusive;
@@ -854,12 +857,12 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
 
   /**
    * Returns whether the type reaches the type variable {@code target} through upper bounds none of
-   * which is explicitly nullable: the specification's nullness-subtype-establishing path, which
-   * makes {@code S} a subtype of {@code T} for {@code <S extends T>} and {@code <S extends @NonNull
-   * T>} but not for {@code <S extends @Nullable T>}. The path may pass through any element of an
-   * intersection, so a capture bounded by {@code T & @Nullable Runnable} reaches {@code T}. Returns
-   * {@code false} where no chain of bounds reaches {@code target}, as for a {@code target} declared
-   * by another method.
+   * which is itself nullable, as {@link GenericsUtils#useBoundIsNullableItself} decides: the
+   * specification's nullness-subtype-establishing path, which makes {@code S} a subtype of {@code
+   * T} for {@code <S extends T>} and {@code <S extends @NonNull T>} but not for {@code <S
+   * extends @Nullable T>}. The path may pass through any element of an intersection, so a capture
+   * bounded by {@code T & @Nullable Runnable} reaches {@code T}. Returns {@code false} where no
+   * chain of bounds reaches {@code target}, as for a {@code target} declared by another method.
    */
   private boolean hasSubtypeEstablishingPath(
       Type type, NullnessOperator operator, Type.TypeVar target) {
@@ -892,19 +895,17 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   /**
    * Returns whether {@code subtype} is a <a
    * href="https://jspecify.dev/docs/spec/#nullness-subtyping">JSpecify nullness subtype</a> of
-   * {@code supertype}, judged at the top level only: a value of {@code subtype} that may be null
-   * fits {@code supertype} only where {@code supertype} admits null. That holds where {@code
-   * supertype} is null-inclusive, where {@code subtype} is null-exclusive, or where {@code
+   * {@code supertype}, judged at the top level only. That holds where {@code supertype} is
+   * annotated {@code @Nullable}, where {@code subtype} is null-exclusive, or where {@code
    * supertype} is a type variable, not written {@code @NonNull}, that {@code subtype} reaches
-   * through bounds none of which is explicitly nullable. Nested type arguments are compared by the
+   * through bounds none of which is itself nullable. Nested type arguments are compared by the
    * caller.
    *
-   * <p>Where either side is a bare type variable that NullAway does not infer at the call or method
-   * reference being checked (see {@link ComparisonContext#uninferredTypeVariables}), its bounds are
-   * not read, and only a {@code subtype} annotated {@code @Nullable} fails. The same holds for a
-   * {@code supertype} that inference made non-null by default ({@link
-   * ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT}), for every type below a formal {@code
-   * ?}, and where {@link ComparisonContext#typesAreWritten} is false.
+   * <p>Where either side is one of {@link ComparisonContext#uninferredTypeVariables} without an
+   * annotation, the bounds of both sides are ignored, and only a {@code subtype} annotated
+   * {@code @Nullable} fails. The same holds for a {@code supertype} that inference made non-null by
+   * default ({@link ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT}), for every type below
+   * a formal {@code ?}, and where {@link ComparisonContext#typesAreWritten} is false.
    */
   private boolean isNullnessSubtype(
       Type subtype,
@@ -935,8 +936,6 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    */
   private boolean isUninferredTypeVariable(Type type, NullnessOperator operator) {
     return operator == NullnessOperator.NO_CHANGE
-        && type instanceof Type.TypeVar
-        && !(type instanceof Type.CapturedType)
         && context.uninferredTypeVariables().contains(type.tsym);
   }
 
@@ -972,9 +971,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
 
   /**
    * Returns whether {@code rhsType} is a nullability-aware subtype of {@code lhsType}. For a formal
-   * {@code ? extends}, {@code rhsType} is the actual's upper bound; for a formal {@code ? super S},
-   * {@code rhsType} is {@code S} and {@code lhsType} is the actual. The top level is {@link
-   * #isNullnessSubtype}; nested type arguments are compared with {@link #isSubtype}.
+   * {@code ?} or {@code ? extends}, {@code rhsType} is the actual's upper bound. For a formal
+   * {@code ? super S}, {@code rhsType} is {@code S} and {@code lhsType} is the actual, or its lower
+   * bound where the actual is a {@code ? super} wildcard. The top level is checked by {@link
+   * #isNullnessSubtype}, and nested type arguments by {@link #isSubtype}.
    *
    * @param lhsType the supertype
    * @param rhsType the subtype

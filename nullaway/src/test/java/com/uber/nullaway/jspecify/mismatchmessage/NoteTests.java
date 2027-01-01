@@ -788,7 +788,7 @@ public class NoteTests extends MismatchMessageTestBase {
   }
 
   @Test
-  public void theNoteNamesTheTypeVariableWhoseDeclaredBoundAllowsNull() {
+  public void aNoteOnEitherSideNamesTheTypeVariableWhoseDeclaredBoundAllowsNull() {
     assertMessages(
         Map.of(
             "CHAIN",

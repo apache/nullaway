@@ -833,7 +833,7 @@ final class NullabilityMismatchMessage {
    * Says which declared bound makes a bare type variable allow null, or returns {@code null} where
    * the node the check required to be a subtype is no such type variable. Without the note, {@code
    * T} against {@code Object} gives no reason for the mismatch. A captured wildcard has no name to
-   * print, and {@link #sourceBoundExplanation} explains it.
+   * print; {@link #sourceBoundExplanation} explains one in the source.
    */
   private @Nullable String typeVariableBoundNote(NullabilityMismatches.Mismatch mismatch) {
     boolean inSource = mismatch.relation() == NullabilityMismatches.Relation.SUBTYPE;
