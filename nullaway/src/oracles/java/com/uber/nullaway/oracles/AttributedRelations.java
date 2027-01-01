@@ -20,6 +20,7 @@ package com.uber.nullaway.oracles;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.collect.ImmutableList;
+import com.sun.source.tree.AnnotationTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
@@ -343,7 +344,8 @@ final class AttributedRelations {
    * primitive type, whose boxing would add a nullness of its own; a lambda, a method reference, a
    * conditional or switch expression, a call that infers its own type arguments, and a diamond,
    * which take their type from the target that the call replaces; {@code null}, a constant, {@code
-   * this}, and a type or package name; and an expression that spans several lines, since the call
+   * this}, and a type or package name; an annotation value and the qualifier of {@code super},
+   * where Java allows no method call; and an expression that spans several lines, since the call
    * could move a warning to its first line.
    *
    * <p>A dereference or a null check of {@code id__(p)}, unlike one of {@code p}, refines no access
@@ -661,6 +663,7 @@ final class AttributedRelations {
       }
       if (inner instanceof MemberSelectTree select
           && (select.getIdentifier().contentEquals("this")
+              || select.getIdentifier().contentEquals("super")
               || select.getIdentifier().contentEquals("class"))) {
         return;
       }
@@ -727,6 +730,12 @@ final class AttributedRelations {
         t.getArguments().forEach(this::wrap);
       }
       return super.visitMethodInvocation(t, null);
+    }
+
+    /** Does not descend: an annotation value is an assignment that admits no method call. */
+    @Override
+    public Void visitAnnotation(AnnotationTree t, Void unused) {
+      return null;
     }
 
     @Override

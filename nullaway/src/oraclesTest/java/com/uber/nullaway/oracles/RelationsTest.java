@@ -1496,6 +1496,36 @@ public class RelationsTest {
   }
 
   @Test
+  public void genericIdentityLeavesPositionsWhereJavaAllowsNoCall() {
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                import java.lang.annotation.*;
+                @Retention(RetentionPolicy.RUNTIME) @Target(value = ElementType.TYPE) @interface M {}
+                interface I { default void foo() {} }
+                class D { int n; }
+                class A extends D implements I {
+                  public void foo() { I.super.foo(); }
+                  class In { int g() { return A.super.n; } }
+                  int f(Object p) { return p.hashCode(); }
+                }
+                """))
+        .isEqualTo(
+            """
+            import java.lang.annotation.*;
+            @Retention(RetentionPolicy.RUNTIME) @Target(value = ElementType.TYPE) @interface M {}
+            interface I { default void foo() {} }
+            class D { int n; }
+            class A extends D implements I {
+              public void foo() { I.super.foo(); }
+              class In { int g() { return A.super.n; } }
+              int f(Object p) { return oracles__.Id__.id__(p).hashCode(); }
+            }
+            """);
+  }
+
+  @Test
   public void genericIdentityLeavesAnExpressionWithoutAStandaloneReferenceType() {
     assertThat(
             rewritten(
