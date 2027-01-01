@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
+import javax.lang.model.type.TypeKind;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -174,7 +175,8 @@ final class NonNullElements {
       return null;
     }
     Type receiverType = typeBeforeInference(ASTHelpers.getReceiver(invocation), state);
-    if (receiverType != null) {
+    // the type of id(box) is the E of id, which says nothing about the type arguments of box
+    if (receiverType != null && state.getTypes().asSuper(receiverType, method.owner) != null) {
       return TypeSubstitutionUtils.memberType(
               state.getTypes(), state.getTypes().capture(receiverType), method, config)
           .getReturnType();
@@ -256,7 +258,9 @@ final class NonNullElements {
       if (!(typeArguments.get(i) instanceof Type.WildcardType wildcard)
           || !wildcard.type.tsym.equals(typeVariable.tsym)
           || (wildcard.isExtendsBound()
-              && !typeArgumentSuppliesNoNull(argument, parameterClass, i, inferredHere, state))) {
+              && (GenericsUtils.isAnnotatedAsNullable(wildcard.type, config)
+                  || !typeArgumentSuppliesNoNull(
+                      argument, parameterClass, i, inferredHere, state)))) {
         return false;
       }
     }
@@ -289,13 +293,17 @@ final class NonNullElements {
       return typeArgumentExcludesNull(argument, parameterClass, index, state);
     }
     Type argumentType = castToNonNull(ASTHelpers.getType(argument));
-    Type typeArgument = typeArgument(argumentType, parameterClass, index, state);
-    // the null literal supplies no value; it has no parametric nullness either
-    if (typeArgument // mutant: equivalent RemoveConditionalMutator_EQUAL_ELSE -- see above
-        == null) {
+    if (argumentType.getKind() == TypeKind.NULL) {
       return true;
     }
+    Type typeArgument = typeArgument(argumentType, parameterClass, index, state);
+    if (typeArgument == null) { // diff-coverage: ignore -- defensive, as for a raw type
+      return false; // diff-coverage: ignore -- as above
+    }
     Type bound = GenericsUtils.effectiveWildcardUpperBound(typeArgument, state, config, handler);
+    if (GenericsUtils.isAnnotatedAsNullable(bound, config)) {
+      return false;
+    }
     return !GenericsUtils.hasParametricNullness(bound, config, handler, state)
         || (inferredHere
             && config.warnOnGenericInferenceFailure()
