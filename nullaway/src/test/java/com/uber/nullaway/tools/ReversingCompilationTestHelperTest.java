@@ -17,6 +17,7 @@
 
 package com.uber.nullaway.tools;
 
+import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 import static org.junit.Assert.assertThrows;
@@ -103,6 +104,18 @@ public class ReversingCompilationTestHelperTest {
             AssertionError.class,
             () -> helper.doTest(() -> assertThat(runs.incrementAndGet()).isEqualTo(1)));
     assertThat(error).hasMessageThat().contains("fails with them reversed");
+  }
+
+  @Test
+  public void anExceptionInTheReversedRunIsReportedAsSuch() {
+    AtomicInteger runs = new AtomicInteger();
+    ReversingCompilationTestHelper helper = twoSourcesWithoutDiagnostics();
+    AssertionError error =
+        assertThrows(
+            AssertionError.class,
+            () -> helper.doTest(() -> checkState(runs.incrementAndGet() == 1, "second run")));
+    assertThat(error).hasMessageThat().contains("fails with them reversed");
+    assertThat(error).hasCauseThat().hasMessageThat().isEqualTo("second run");
   }
 
   @Test

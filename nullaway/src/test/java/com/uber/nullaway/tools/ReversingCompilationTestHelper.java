@@ -102,7 +102,10 @@ public final class ReversingCompilationTestHelper {
     return setArgs(asList(args));
   }
 
-  /** See {@link CompilationTestHelper#expectErrorMessage}. */
+  /**
+   * See {@link CompilationTestHelper#expectErrorMessage}. Both compilations use {@code matcher}, so
+   * its result must not depend on earlier calls.
+   */
   public ReversingCompilationTestHelper expectErrorMessage(
       String key, Predicate<? super String> matcher) {
     settings.add(helper -> helper.expectErrorMessage(key, matcher));
@@ -137,10 +140,12 @@ public final class ReversingCompilationTestHelper {
       try {
         compile(Lists.reverse(sources));
         check.run();
-      } catch (AssertionError e) {
+      } catch (AssertionError | RuntimeException e) {
         throw new AssertionError(
-            "The test passes with its sources in the given order and fails with them reversed;"
-                + " a diagnostic depends on the order of the compilation units",
+            "The test passes with its sources in the given order and fails with them reversed; the"
+                + " cause is the failure of the reversed run. Check whether NullAway or the test"
+                + " depends on the order of the sources, or on state left by the first compilation."
+                + " -PreverseSources=false turns the reversed run off.",
             e);
       }
     }
