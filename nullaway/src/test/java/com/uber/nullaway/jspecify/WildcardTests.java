@@ -6503,8 +6503,18 @@ public class WildcardTests extends NullAwayTestsBase {
 
   /**
    * Each use passes a {@code T} whose declared bound admits null where null is excluded, or the
-   * other way round for a parameter. Inference gives one of the two types, and NullAway cannot tell
-   * its {@code T} from a {@code @NonNull T} whose annotation inference dropped (#1585, #2195).
+   * other way round for a parameter. NullAway does not establish that null-marked code wrote both
+   * types, for one of these reasons:
+   *
+   * <ul>
+   *   <li>Inference or capture conversion gives one of them, and can have dropped a
+   *       {@code @NonNull} (#1585, #2195).
+   *   <li>It is the type of {@code super} in an anonymous class, from which javac drops the
+   *       annotations.
+   *   <li>An anonymous class overrides the method, and NullAway does not look whether code or
+   *       inference wrote the type arguments of its supertype.
+   *   <li>A lambda stands in a {@code switch}, and NullAway does not look for its target type.
+   * </ul>
    */
   @Test
   public void aTypeVariableThatInferenceMayHaveStrippedIsAKnownFalseNegative() {
@@ -6635,9 +6645,10 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   /**
-   * Each use passes a {@code T} whose declared bound admits null where null is excluded. The type
-   * {@code Inner} names no type argument of the class around it, so NullAway does not tell whether
-   * null-marked code wrote that argument, and compares by annotation (#2177).
+   * Each use compares a {@code T} whose declared bound admits null with a type that excludes null,
+   * where one of the two types comes from an inner class of a generic class. The name {@code Inner}
+   * alone spells no type argument for the class around it. NullAway compares by annotation for
+   * every such class, also where the use spells the argument, as {@code Test<V>.Inner} does.
    */
   @Test
   public void aMemberOfAnInnerClassOfAGenericClassIsAKnownFalseNegative() {
@@ -7826,12 +7837,6 @@ public class WildcardTests extends NullAwayTestsBase {
               static <T extends @Nullable Object> void nullableSubclassParameter(NullableList<? extends T> l) {
                 // BUG: Diagnostic contains: source has T where target requires Object
                 List<? extends Object> m = l;
-              }
-              static class Outer<X> {
-                class Inner extends ArrayList<X> {}
-              }
-              static <T extends @Nullable Object> void parameterOfAnEnclosingClass(Outer<? extends T>.Inner i) {
-                List<? extends Object> l = i;
               }
               static class ListOfStrings<X> extends ArrayList<@Nullable String> {}
               static void superclassArgumentThatIsNoParameter(ListOfStrings<?> s) {
