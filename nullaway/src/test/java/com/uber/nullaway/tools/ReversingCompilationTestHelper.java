@@ -48,17 +48,19 @@ import java.util.function.UnaryOperator;
  * <p>This class records the calls a test makes and, on {@link #doTest()}, replays them into a new
  * upstream helper with the sources in the given order. When the check is enabled and the test has
  * more than one source, it replays them again into another new helper with the sources reversed,
- * and that run checks the {@code // BUG: Diagnostic} markers of every file a second time. It does
- * not compare the diagnostics of the two runs, so it misses an order-dependent difference that the
- * markers do not show, such as a second diagnostic on a line whose marker already matched. With
- * three or more sources, it also misses a defect that only some other order shows: a test compiles
- * twice, where checking every order of <i>n</i> sources would take <i>n!</i> compilations.
+ * and that run repeats the check of the {@code // BUG: Diagnostic} markers of every file and the
+ * check passed to {@link #doTest(Runnable)}. It does not compare the diagnostics of the two runs,
+ * so it misses an order-dependent difference that the markers do not show, such as a second
+ * diagnostic on a line whose marker already matched. With three or more sources, it also misses a
+ * defect that only some other order shows: a test compiles twice, where checking every order of
+ * <i>n</i> sources would take <i>n!</i> compilations.
  *
  * <p>Only the calls NullAway's tests make are recorded; a test that needs another method of the
  * upstream helper adds it here.
  *
  * <p>The check is off unless the {@code nullaway.reverse.sources} system property is {@code true}.
- * Gradle's {@code test} task sets it; {@code -PreverseSources=false} turns the check off there.
+ * Gradle does that for the {@code test} task, and {@code pitestDiff} copies it from there; {@code
+ * -PreverseSources=false} turns the check off for both.
  */
 @CheckReturnValue
 public final class ReversingCompilationTestHelper {
@@ -131,8 +133,9 @@ public final class ReversingCompilationTestHelper {
    * Compiles the sources in the given order and, when the check is enabled and there is more than
    * one source, in reverse order, asserting the test's expectations after each compilation.
    *
-   * @throws AssertionError if either compilation fails the expectations; a failure of the reversed
-   *     compilation says so in its message and carries the upstream failure as its cause
+   * @throws AssertionError if either compilation fails the expectations, or if the reversed run
+   *     throws a {@code RuntimeException}; for the reversed run, the message says that the sources
+   *     were reversed, and the cause is the original failure
    * @throws IllegalStateException if this helper has already run
    */
   public void doTest() {

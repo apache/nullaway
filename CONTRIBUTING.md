@@ -76,7 +76,7 @@ The build applies [cribro](https://github.com/cribro-dev/cribro) in `settings.gr
 Order of the sources in multi-file tests
 ----------------------------------------
 
-In `./gradlew :nullaway:test`, `ReversingCompilationTestHelper` compiles each multi-file test that uses it a second time with its sources reversed and checks its `// BUG: Diagnostic` markers again, because NullAway's diagnostics must not depend on the order of the sources. A failure of the second compilation says that the sources were reversed. `-PreverseSources=false` turns that compilation off, for instance while debugging. The `testJdk*` and `testErrorProne*` tasks and the other modules compile each test once.
+In `./gradlew :nullaway:test` and `pitestDiff`, `ReversingCompilationTestHelper` compiles each multi-file test that uses it a second time with its sources reversed and checks its `// BUG: Diagnostic` markers and the check passed to `doTest(Runnable)` again, because NullAway's diagnostics must not depend on the order of the sources. A failure of the second compilation says that the sources were reversed. `-PreverseSources=false` turns that compilation off in both, for instance while debugging. The `testJdk*` and `testErrorProne*` tasks and the other modules compile each test once.
 
 Testing with the Error Prone snapshot
 -----------------------------------
