@@ -124,6 +124,15 @@ public class ReversingCompilationTestHelperTest {
   }
 
   @Test
+  public void aCheckThatFailsInTheGivenOrderIsNotBlamedOnTheReversedRun() {
+    ReversingCompilationTestHelper helper = twoSourcesWithoutDiagnostics();
+    AssertionError error =
+        assertThrows(
+            AssertionError.class, () -> helper.doTest(() -> assertWithMessage("the check").fail()));
+    assertThat(error).hasMessageThat().isEqualTo("the check");
+  }
+
+  @Test
   public void aCheckThatFailsOnlyAfterTheReversedRunIsReportedAsSuch() {
     AtomicInteger runs = new AtomicInteger();
     ReversingCompilationTestHelper helper = twoSourcesWithoutDiagnostics();

@@ -241,10 +241,10 @@ tasks.named('check').configure {
     dependsOn(epOldestTest)
 }
 
-// Compiles each multi-file test a second time with its compilation units reversed and checks its
-// markers again; see com.uber.nullaway.tools.ReversingCompilationTestHelper.  Only the default
-// test task does so, and pitestDiff, which copies its system properties; a build thus pays for one
-// extra compilation per multi-file test rather than one per test task.
+// Makes com.uber.nullaway.tools.ReversingCompilationTestHelper compile each multi-file test a
+// second time with its compilation units reversed and check its markers again.  Only the default
+// test task does so, and pitestDiff, which copies its system properties; the other test tasks
+// compile each test once.
 // -PreverseSources=false turns it off, for instance so that a breakpoint is not hit again in the
 // second compilation while debugging a multi-file test.
 def reverseSources = providers.gradleProperty('reverseSources')
