@@ -6253,6 +6253,32 @@ public class WildcardTests extends NullAwayTestsBase {
                 new Merged<>(a, b);
                 any(a, b);
               }
+              interface Node<E extends @Nullable Object> {}
+              interface Named {}
+              static class Leaf<E extends @Nullable Object> implements Node<E>, Named {}
+              static class Tree<E extends @Nullable Object> implements Node<E>, Named {}
+              static <T extends @Nullable Object> void leastUpperBoundIsAnIntersection(
+                  List<Leaf<T>> a, List<Tree<String>> b) {
+                two(a, b);
+                new Merged<>(a, b);
+              }
+              static <T extends @Nullable Object> void leastUpperBoundInAnAnonymousClass(
+                  List<List<T>> a, List<List<String>> b) {
+                new Merged<>(a, b) {};
+              }
+              static class Outer<E extends @Nullable Object> {
+                class Inner {}
+              }
+              static <E extends @Nullable Object> void inner(
+                  Outer<? extends E>.Inner a, Outer<? extends E>.Inner b) {}
+              static <T extends @Nullable Object> void leastUpperBoundInAnEnclosingType(
+                  Outer<List<T>>.Inner a, Outer<List<String>>.Inner b) {
+                inner(a, b);
+              }
+              static <T extends @Nullable Object> void conditionalArgumentOfADiamond(
+                  boolean c, List<List<T>> a, List<List<String>> b) {
+                new Merged<>(c ? a : a, b);
+              }
               static <T extends @Nullable Object> void leastUpperBoundInASecondTypeArgument(
                   Map<String, List<T>> a, Map<String, List<String>> b) {
                 maps(a, b);
@@ -6391,6 +6417,27 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
                 h.set(b);
               }
+              static class Outer<X extends @Nullable Object> {
+                class Inner<Y> {
+                  Inner(List<? extends X> x, Y y) {}
+                }
+              }
+              void diamondOfAnInnerClass(Outer<Box<? extends Object>> o, List<Box<T>> boxes) {
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard upper bound for E of Box: source has T where target requires Object
+                o.new Inner<>(boxes, "");
+              }
+              void anonymousDiamond(List<T> in) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires Object
+                List<Object> copy = new ArrayList<>(in) {};
+              }
+              void methodReferenceQualifier(Box<T> b) {
+                // BUG: Diagnostic contains: referenced method returns Box<T>
+                takeSource(b::self);
+              }
+              interface Source<E extends @Nullable Object> {
+                Box<? extends Object> get();
+              }
+              static void takeSource(Source<String> s) {}
               void cloneOfAnArray(Box<T>[] boxes) {
                 // BUG: Diagnostic contains: incompatible nullability in nested wildcard upper bound for E of Box: source has T where target requires Object
                 Box<? extends Object>[] copy = boxes.clone();
@@ -6438,6 +6485,7 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.List;
             import java.util.Optional;
             import java.util.function.Consumer;
+            import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
@@ -6469,8 +6517,34 @@ public class WildcardTests extends NullAwayTestsBase {
               void wildcardOfTheTargetThatInferenceRepeats(List<Box<T>> boxes) {
                 List<Box<? extends Object>> copy = new ArrayList<>(boxes);
               }
+              static <E extends @Nullable Object> void addAll(List<E> to, List<? extends E> from) {}
+              void wildcardOfAnotherArgumentThatInferenceRepeats(
+                  List<Box<? extends Object>> to, List<Box<T>> from) {
+                addAll(to, from);
+              }
+              void explicitLambdaParameter(List<Box<? extends T>> boxes) {
+                boxes.stream().map(x -> x).forEach((Box<? extends @NonNull T> b) -> {});
+              }
+              interface Source {
+                Box<? extends Object> get();
+              }
+              static class Chained<E extends @Nullable Object> extends Box<E> {
+                Box<E> self() {
+                  return this;
+                }
+              }
+              static void takeSource(Source s) {}
+              void methodReferenceQualifier(Chained<T> c) {
+                takeSource(id(c)::self);
+              }
               void lambdaParameterAsAReceiver(List<T> l, Consumer<Object> c) {
                 l.stream().map(x -> x).forEach(c);
+              }
+              class Inner {
+                Inner(Box<? extends Object> b) {}
+              }
+              void anonymousClassWithANamedEnclosingInstance(Test<T> outer, Box<T> b) {
+                outer.new Inner(b) {};
               }
             }
             """)
@@ -6623,6 +6697,76 @@ public class WildcardTests extends NullAwayTestsBase {
                 Base<? extends Object>[] b = u;
                 // BUG: Diagnostic contains: source has V where target requires Object
                 b = m;
+              }
+              <V extends @Nullable Object> void conditionalForAnInheritedMethod(
+                  boolean c, UnmarkedSub<V> u, MarkedSub<V> m, Box<Object> b) {
+                u.accept(c ? b : b);
+                m.accept(c
+                    // BUG: Diagnostic contains: Conditional expression must have type Box<? super V>
+                    ? b
+                    // BUG: Diagnostic contains: Conditional expression must have type Box<? super V>
+                    : b);
+              }
+              interface Root<E extends @Nullable Object> {
+                Box<E> get();
+              }
+              @NullUnmarked
+              interface UnmarkedRoot<E> extends Root<E> {}
+              interface NamesTheRootItself<E extends @Nullable Object> extends UnmarkedRoot<E>, Root<E> {}
+              <V extends @Nullable Object> void supertypeThatMarkedCodeNamesToo(NamesTheRootItself<V> r) {
+                // BUG: Diagnostic contains: source has V where target requires Object
+                take(r.get());
+                // BUG: Diagnostic contains: source has V where target requires Object
+                Root<? extends Object> root = r;
+              }
+              static class VarOfAnEnclosingClass<V extends @Nullable Object> extends MarkedSub<V> {
+                void usedInALocalClassFirst() {
+                  var x = method();
+                  class Local extends UnmarkedSub<String> {
+                    void use() {
+                      // BUG: Diagnostic contains: source has V where target requires Object
+                      take(x);
+                    }
+                  }
+                  // BUG: Diagnostic contains: source has V where target requires Object
+                  take(x);
+                }
+              }
+              static class Outer<E extends @Nullable Object> {
+                class Inner {
+                  Inner(Box<? super E> b) {}
+                }
+              }
+              @NullUnmarked
+              static class UnmarkedOuter<E> extends Outer<E> {}
+              static class MarkedOuter<E extends @Nullable Object> extends Outer<E> {}
+              <V extends @Nullable Object> void enclosingInstance(
+                  UnmarkedOuter<V> u, MarkedOuter<V> m, Box<Object> b) {
+                u.new Inner(b);
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of V
+                m.new Inner(b);
+              }
+              static class InsideOfAnUnmarkedOuter<V extends @Nullable Object> extends UnmarkedOuter<V> {
+                void implicitEnclosingInstance(Box<Object> b) {
+                  new Inner(b);
+                }
+                class SubInner extends Inner {
+                  SubInner(Box<Object> b) {
+                    super(b);
+                  }
+                }
+              }
+              static class InsideOfAMarkedOuter<V extends @Nullable Object> extends MarkedOuter<V> {
+                void implicitEnclosingInstance(Box<Object> b) {
+                  // BUG: Diagnostic contains: source has Object where target requires a supertype of V
+                  new Inner(b);
+                }
+                class SubInner extends Inner {
+                  SubInner(Box<Object> b) {
+                    // BUG: Diagnostic contains: source has Object where target requires a supertype of V
+                    super(b);
+                  }
+                }
               }
               interface Sink<E extends @Nullable Object> {
                 void put(Box<? extends E> b);

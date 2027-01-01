@@ -36,19 +36,24 @@ import com.sun.source.tree.SwitchExpressionTree;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.TreePath;
-import com.sun.source.util.TreeScanner;
+import com.sun.source.util.TreePathScanner;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.tree.JCTree;
 import com.uber.nullaway.CodeAnnotationInfo;
 import com.uber.nullaway.Config;
+import com.uber.nullaway.NullAway;
 import com.uber.nullaway.NullabilityUtil;
 import com.uber.nullaway.handlers.Handler;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -69,12 +74,12 @@ class WrittenTypes {
   private final Handler handler;
 
   /**
-   * The initializer of each variable of the compilation unit that is declared without a type:
-   * {@code var} locals and pattern bindings, and implicitly typed lambda parameters. Empty for a
-   * variable without an initializer, which includes the variable of an enhanced {@code for}. {@code
-   * null} until the first question about a variable.
+   * The path to the initializer of each variable of the compilation unit that is declared without a
+   * type: {@code var} locals and pattern bindings, and implicitly typed lambda parameters. Empty
+   * for a variable without an initializer, which includes the variable of an enhanced {@code for}.
+   * {@code null} until the first question about a variable.
    */
-  private @Nullable Map<Symbol, Optional<ExpressionTree>> variablesWithoutWrittenType;
+  private @Nullable Map<Symbol, Optional<TreePath>> variablesWithoutWrittenType;
 
   /**
    * Answers for expressions, so that the links of a chain, such as the receivers in {@code
@@ -141,17 +146,33 @@ class WrittenTypes {
 
   /** Returns whether the type arguments that the receiver of {@code call} has are written. */
   private boolean isReceiverWritten(MethodInvocationTree call, VisitorState state) {
-    return isReceiverWritten(
+    Symbol.MethodSymbol method = ASTHelpers.getSymbol(call);
+    ExpressionTree receiver =
         ASTHelpers.stripParentheses(call.getMethodSelect()) instanceof MemberSelectTree select
             ? select.getExpression()
-            : null,
-        ASTHelpers.getSymbol(call),
-        state);
+            : null;
+    return method.isConstructor()
+        ? isEnclosingInstanceWritten(method, receiver, state)
+        : isReceiverWritten(receiver, method, state);
+  }
+
+  /**
+   * Returns whether the type arguments that the enclosing instance has at a constructor call are
+   * written. A class that is not an inner member class has no such type arguments, so the result
+   * for it is {@code true}.
+   *
+   * @param outer the enclosing instance, or {@code null} where the call does not name one
+   */
+  private boolean isEnclosingInstanceWritten(
+      Symbol.MethodSymbol constructor, @Nullable ExpressionTree outer, VisitorState state) {
+    Symbol constructed = constructor.owner;
+    return !(constructed.owner instanceof Symbol.ClassSymbol)
+        || isReceiverWritten(outer, constructed, state);
   }
 
   /**
    * Returns whether the type arguments that the receiver has in the class that declares {@code
-   * member} are written: the type of the receiver is, and so is each supertype clause between the
+   * member} are written: the type of the receiver is, and so are the supertype clauses between the
    * two classes. A static member has no receiver, so the result for it is {@code true}.
    *
    * @param receiver the receiver expression, or {@code null} for a member named without one
@@ -179,7 +200,7 @@ class WrittenTypes {
         }
       }
     }
-    return member.owner.type;
+    return member.owner.type; // diff-coverage: ignore -- JLS 15.12.1, 6.5.6.1
   }
 
   /** Returns whether the type of a variable named without a receiver expression is written. */
@@ -190,25 +211,28 @@ class WrittenTypes {
     if (variablesWithoutWrittenType == null) {
       variablesWithoutWrittenType = variablesWithoutWrittenType(state);
     }
-    Optional<ExpressionTree> initializer = variablesWithoutWrittenType.get(variable);
-    return initializer == null || (initializer.isPresent() && isWritten(initializer.get(), state));
+    Optional<TreePath> initializer = variablesWithoutWrittenType.get(variable);
+    return initializer == null
+        || (initializer.isPresent()
+            && isWritten(
+                (ExpressionTree) initializer.get().getLeaf(), state.withPath(initializer.get())));
   }
 
   /** Collects {@link #variablesWithoutWrittenType} from the compilation unit. */
-  private static Map<Symbol, Optional<ExpressionTree>> variablesWithoutWrittenType(
-      VisitorState state) {
-    Map<Symbol, Optional<ExpressionTree>> result = new HashMap<>();
-    new TreeScanner<@Nullable Void, @Nullable Void>() {
+  private static Map<Symbol, Optional<TreePath>> variablesWithoutWrittenType(VisitorState state) {
+    Map<Symbol, Optional<TreePath>> result = new HashMap<>();
+    new TreePathScanner<@Nullable Void, @Nullable Void>() {
       @Override
       public @Nullable Void visitVariable(VariableTree tree, @Nullable Void unused) {
         if (ASTHelpers.hasImplicitType(tree, state)) {
           result.put(
               castToNonNull(ASTHelpers.getSymbol(tree)),
-              Optional.ofNullable(tree.getInitializer()));
+              Optional.ofNullable(tree.getInitializer())
+                  .map(initializer -> new TreePath(getCurrentPath(), initializer)));
         }
         return super.visitVariable(tree, null);
       }
-    }.scan(state.getPath().getCompilationUnit(), null);
+    }.scan(new TreePath(state.getPath().getCompilationUnit()), null);
     return result;
   }
 
@@ -222,10 +246,21 @@ class WrittenTypes {
    * @param call a method or constructor call
    */
   boolean isParameterWritten(ExpressionTree call, int index, VisitorState state) {
-    Symbol.MethodSymbol method = castToNonNull((Symbol.MethodSymbol) ASTHelpers.getSymbol(call));
+    Symbol.MethodSymbol called = castToNonNull((Symbol.MethodSymbol) ASTHelpers.getSymbol(call));
+    Symbol.MethodSymbol method =
+        call instanceof NewClassTree creation && creation.getClassBody() != null
+            ? NullAway.getSymbolOfSuperConstructor(called, state)
+            : called;
+    // javac passes the enclosing instance of an anonymous subclass of an inner class as the first
+    // argument
+    if (method.getParameters().size() != called.getParameters().size()) {
+      return false;
+    }
     if (!isMarked(method, state)
-        || (call instanceof MethodInvocationTree methodCall
-            && !isReceiverWritten(methodCall, state))) {
+        || !(call instanceof MethodInvocationTree methodCall
+            ? isReceiverWritten(methodCall, state)
+            : isEnclosingInstanceWritten(
+                method, ((NewClassTree) call).getEnclosingExpression(), state))) {
       return false;
     }
     if (!GenericsChecks.isCallNeedingInference(call)) {
@@ -238,7 +273,8 @@ class WrittenTypes {
                 ? castToNonNull(ASTHelpers.getType(methodCall.getMethodSelect()))
                 : ((JCTree.JCNewClass) call).constructorType,
             index);
-    if (hasInferredWildcard(declaredType, instantiatedType, method)) {
+    Symbol diamondClass = call instanceof NewClassTree ? method.owner : null;
+    if (hasInferredWildcard(declaredType, instantiatedType, method, diamondClass)) {
       return false;
     }
     while (declaredType instanceof Type.ArrayType arrayType) {
@@ -255,42 +291,51 @@ class WrittenTypes {
 
   /**
    * Returns whether inference replaced a type variable of {@code declared} by a type that contains
-   * a wildcard. A call of a method infers the type variables of the method, and a diamond those of
-   * the class too.
+   * a wildcard.
    *
    * @param declared a type in the declared signature of {@code method}
    * @param instantiated the type in the same position of the signature at the call
+   * @param method the called method or constructor, whose type variables are inferred
+   * @param diamondClass the class whose type variables a diamond infers, or {@code null}
    */
   private static boolean hasInferredWildcard(
-      Type declared, Type instantiated, Symbol.MethodSymbol method) {
+      Type declared, Type instantiated, Symbol method, @Nullable Symbol diamondClass) {
     if (declared instanceof Type.TypeVar) {
-      return (method.isConstructor() || declared.tsym.owner.equals(method))
-          && containsWildcard(instantiated);
+      Symbol owner = declared.tsym.owner;
+      return (owner.equals(method) || owner.equals(diamondClass)) && containsWildcard(instantiated);
     }
-    List<Type> declaredParts = componentTypes(declared);
-    List<Type> instantiatedParts = componentTypes(instantiated);
+    List<Type> declaredParts = partsOf(declared);
+    List<Type> instantiatedParts = partsOf(instantiated);
     for (int i = 0; i < declaredParts.size(); i++) {
-      if (hasInferredWildcard(declaredParts.get(i), instantiatedParts.get(i), method)) {
+      if (hasInferredWildcard(
+          declaredParts.get(i), instantiatedParts.get(i), method, diamondClass)) {
         return true;
       }
     }
     return false;
   }
 
-  /** Returns whether {@code type} is a wildcard or has one in its type arguments at any depth. */
+  /** Returns whether {@code type} is a wildcard or has one in a part of it at any depth. */
   private static boolean containsWildcard(Type type) {
     return type instanceof Type.WildcardType
-        || componentTypes(type).stream().anyMatch(WrittenTypes::containsWildcard);
+        || partsOf(type).stream().anyMatch(WrittenTypes::containsWildcard);
   }
 
-  /** Returns the type arguments, the element type, or the bound that {@code type} consists of. */
-  private static List<Type> componentTypes(Type type) {
+  /**
+   * Returns the types that {@code type} is composed of: the element type of an array, the bound of
+   * a wildcard, the components of an intersection, or the type arguments of a class and of the
+   * classes that enclose it. Empty for a type variable.
+   */
+  private static List<Type> partsOf(Type type) {
     if (type instanceof Type.ArrayType arrayType) {
       return List.of(arrayType.getComponentType());
     }
-    return type instanceof Type.WildcardType wildcard && wildcard.type != null
-        ? List.of(wildcard.type)
-        : type.getTypeArguments();
+    if (type instanceof Type.WildcardType wildcard) {
+      return List.of(wildcard.type);
+    }
+    return type instanceof Type.IntersectionClassType intersection
+        ? intersection.getExplicitComponents()
+        : type.allparams();
   }
 
   /**
@@ -304,8 +349,8 @@ class WrittenTypes {
   }
 
   /**
-   * Returns whether each supertype clause between {@code targetType} and the interface that
-   * declares the method {@code function} implements is written.
+   * Returns whether the supertype clauses between {@code targetType} and the interface that
+   * declares the method {@code function} implements are written.
    *
    * @param function a lambda or a method reference
    */
@@ -334,9 +379,6 @@ class WrittenTypes {
       parentPath = parentPath.getParentPath();
     }
     Tree parent = parentPath.getLeaf();
-    if (parent instanceof VariableTree variable) {
-      return !((JCTree.JCVariableDecl) variable).declaredUsingVar();
-    }
     if (parent instanceof AssignmentTree assignment) {
       return isWritten(assignment.getVariable(), state);
     }
@@ -350,26 +392,29 @@ class WrittenTypes {
 
   /**
    * Returns whether {@code type}, viewed as {@code supertype}, gets its type arguments from
-   * null-marked code alone: each class between the two that names the next one in an {@code
-   * extends} or {@code implements} clause is null-marked.
+   * null-marked code: a chain of {@code extends} and {@code implements} clauses leads from the one
+   * to the other, and null-marked classes alone write the clauses.
    *
-   * @param type a class type, or a type variable or an intersection that extends {@code supertype}
+   * @param type a type that has {@code supertype} as a supertype
    */
   static boolean areSupertypeClausesWritten(
       Type type, Symbol supertype, VisitorState state, Config config, Handler handler) {
-    if (type.tsym.equals(supertype)) {
-      return true;
-    }
-    for (Type between : state.getTypes().closure(type)) {
-      if (between.tsym instanceof Symbol.ClassSymbol
-          && !between.isCompound()
-          && !between.tsym.equals(supertype)
-          && between.tsym.isSubClass(supertype, state.getTypes())
-          && !isMarked(between.tsym, state, config, handler)) {
-        return false;
+    Set<Symbol> visited = new HashSet<>();
+    Deque<Type> toVisit = new ArrayDeque<>();
+    toVisit.add(type);
+    while (!toVisit.isEmpty()) {
+      Type current = toVisit.remove();
+      if (current.tsym.equals(supertype)) {
+        return true;
+      }
+      // the bounds of a type variable and the components of an intersection are no such clauses
+      boolean hasClauses = current.tsym instanceof Symbol.ClassSymbol && !current.isCompound();
+      if (visited.add(current.tsym)
+          && (!hasClauses || isMarked(current.tsym, state, config, handler))) {
+        toVisit.addAll(state.getTypes().directSupertypes(current));
       }
     }
-    return true;
+    return false;
   }
 
   private boolean isMarked(Symbol symbol, VisitorState state) {
