@@ -48,10 +48,7 @@ import com.uber.nullaway.Config;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.NullabilityUtil;
 import com.uber.nullaway.handlers.Handler;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,9 +68,8 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Each question is answered with {@code true} only for the trees whose type is known to be
  * written, and with {@code false} for any other tree. A wrong {@code false} loses a report, and a
- * wrong {@code true} rejects valid code. In particular, a member of an inner class has no written
- * type where a class around the inner class has type parameters: the name {@code Inner} spells no
- * type argument for {@code Outer<T>.Inner}.
+ * wrong {@code true} rejects valid code. A member of an inner class of a generic class has no
+ * written type, because the name {@code Inner} spells no type argument for {@code Outer<T>}.
  *
  * <p>The answer describes the origin of a type, not the type, so a caller has to ask about the
  * expression or the parameter that the type was computed for.
@@ -257,9 +253,8 @@ class WrittenTypes {
   /**
    * Returns whether the type of the formal parameter that receives argument {@code index} is
    * written. A parameter of a call that needs inference has one where it is declared with a class
-   * type and inference puts no wildcard into it. Inference replaces only the type variables in
-   * {@code Collection<? extends E>}, but the whole of {@code E}; and the wildcard in a {@code Box<?
-   * extends Object>} that it finds for {@code E} can be one that nobody wrote.
+   * type and inference replaces each type variable in it by a type without type arguments. A {@code
+   * Box<T>} that inference finds for {@code E} can have lost a {@code @NonNull} that code wrote.
    *
    * @param call a method or constructor call
    */
@@ -285,7 +280,9 @@ class WrittenTypes {
                 ? castToNonNull(ASTHelpers.getType(methodCall.getMethodSelect()))
                 : ((JCTree.JCNewClass) call).constructorType,
             index);
-    if (countWildcards(instantiatedType) != countWildcards(declaredType)) {
+    // javac passes the enclosing instance of an anonymous class as the first argument
+    if (method.getParameters().size() != called.getParameters().size()
+        || countParts(instantiatedType) != countParts(declaredType)) {
       return false;
     }
     while (declaredType instanceof Type.ArrayType arrayType) {
@@ -300,19 +297,17 @@ class WrittenTypes {
     return parameterTypes.get(Math.min(index, parameterTypes.size() - 1));
   }
 
-  /** Counts the wildcards in {@code type}, in the types it is composed of, and in itself. */
-  private static int countWildcards(Type type) {
-    if (type instanceof Type.ArrayType arrayType) {
-      return countWildcards(arrayType.getComponentType());
-    }
-    if (type instanceof Type.WildcardType wildcard) {
-      return 1 + countWildcards(wildcard.type);
-    }
+  /** Counts the types that {@code type} is composed of, at any depth, and {@code type} itself. */
+  private static int countParts(Type type) {
     List<Type> parts =
-        type instanceof Type.IntersectionClassType intersection
-            ? intersection.getExplicitComponents()
-            : type.allparams();
-    return parts.stream().mapToInt(WrittenTypes::countWildcards).sum();
+        type instanceof Type.ArrayType arrayType
+            ? List.of(arrayType.getComponentType())
+            : type instanceof Type.WildcardType wildcard
+                ? List.of(wildcard.type)
+                : type instanceof Type.IntersectionClassType intersection
+                    ? intersection.getExplicitComponents()
+                    : type.allparams();
+    return 1 + parts.stream().mapToInt(WrittenTypes::countParts).sum();
   }
 
   /**
@@ -339,10 +334,9 @@ class WrittenTypes {
   }
 
   /**
-   * Returns whether the target type of a conditional expression or a lambda is written. It can be
-   * where the tree initializes a variable, is assigned to one, is passed for a parameter, or is
-   * returned from a method, also as a branch of another conditional expression. In any other place,
-   * such as the result of a lambda or of a {@code switch}, the answer is {@code false}.
+   * Returns whether the target type of a conditional expression or a lambda is written. Only the
+   * type of a variable, of a parameter, or of the result of a method can be, also for a branch of
+   * another conditional expression; the result of a lambda or of a {@code switch} has none.
    *
    * @param path the path to the conditional expression or the lambda
    */
@@ -378,7 +372,8 @@ class WrittenTypes {
    * Returns whether {@code type}, viewed as {@code supertype}, gets its type arguments from
    * null-marked code: a chain of {@code extends} and {@code implements} clauses leads from the one
    * to the other, null-marked classes alone write the clauses, and no class in the chain is an
-   * inner class of a generic one.
+   * inner class of a generic one or an anonymous class, whose clause inference can write. Where
+   * several chains lead to {@code supertype}, the one that javac finds first decides.
    *
    * @param type a type that has {@code supertype} as a supertype
    */
@@ -389,36 +384,43 @@ class WrittenTypes {
     if (type.tsym.equals(supertype)) {
       return true;
     }
-    Set<Symbol> known = writtenSupertypes.get(type.tsym);
-    if (known == null) {
-      known = computeWrittenSupertypes(type, state);
-      writtenSupertypes.put(type.tsym, known);
-    }
-    return known.contains(supertype);
+    return writtenSupertypes
+        .computeIfAbsent(type.tsym, unused -> computeWrittenSupertypes(type, state))
+        .contains(supertype);
   }
 
   /** Computes the supertypes of {@code type} that it has through clauses of null-marked classes. */
   Set<Symbol> computeWrittenSupertypes(Type type, VisitorState state) {
-    Set<Symbol> result = new HashSet<>();
-    Deque<Type> toVisit = new ArrayDeque<>();
-    toVisit.add(type);
-    while (!toVisit.isEmpty()) {
-      Type current = toVisit.remove();
-      // the bounds of a type variable and the components of an intersection are no such clauses
-      boolean hasClauses = current.tsym instanceof Symbol.ClassSymbol && !current.isCompound();
-      if (result.add(current.tsym)
-          && (!hasClauses
-              || (isMarked(current.tsym, state) && !isInnerClassOfGenericClass(current.tsym)))) {
-        toVisit.addAll(state.getTypes().directSupertypes(current));
-      }
+    Map<Symbol, Boolean> found = new HashMap<>();
+    findSupertypes(type, true, found, state);
+    found.values().removeIf(isWritten -> !isWritten);
+    return found.keySet();
+  }
+
+  /**
+   * Visits {@code type} and its supertypes in the order in which javac looks for a supertype, and
+   * records in {@code found} whether the clauses that first lead to each of them are written.
+   */
+  private void findSupertypes(
+      Type type, boolean isWritten, Map<Symbol, Boolean> found, VisitorState state) {
+    if (found.putIfAbsent(type.tsym, isWritten) != null) {
+      return;
     }
-    return result;
+    // the bounds of a type variable and the components of an intersection are no such clauses
+    boolean hasClauses = type.tsym instanceof Symbol.ClassSymbol && !type.isCompound();
+    boolean areClausesWritten =
+        !hasClauses
+            || (isMarked(type.tsym, state)
+                && !isInnerClassOfGenericClass(type.tsym)
+                && !type.tsym.name.isEmpty());
+    for (Type supertype : state.getTypes().directSupertypes(type)) {
+      findSupertypes(supertype, isWritten && areClausesWritten, found, state);
+    }
   }
 
   /**
    * Returns whether {@code symbol} is an inner member class whose enclosing type has type
-   * arguments. A local or anonymous class is none, because its enclosing instance is that of the
-   * code around it.
+   * arguments. A local or an anonymous class is no member class.
    */
   private static boolean isInnerClassOfGenericClass(Symbol symbol) {
     return symbol.owner instanceof Symbol.ClassSymbol

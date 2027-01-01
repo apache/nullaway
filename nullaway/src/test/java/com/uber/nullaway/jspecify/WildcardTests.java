@@ -6086,20 +6086,12 @@ public class WildcardTests extends NullAwayTestsBase {
             @NullMarked
             interface Test<V extends @Nullable Object> {
               List<? extends @NonNull V> get();
-              static <V extends @Nullable Object> Test<V> widened() {
-                return new Test<>() {
-                  // BUG: Diagnostic contains: Method returns List<V>, but overridden method returns List<? extends @NonNull V>, which has mismatched type parameter nullability
-                  @Override public List<V> get() {
-                    throw new UnsupportedOperationException();
-                  }
-                };
+              interface Widened<V extends @Nullable Object> extends Test<V> {
+                // BUG: Diagnostic contains: Method returns List<V>, but overridden method returns List<? extends @NonNull V>, which has mismatched type parameter nullability
+                @Override List<V> get();
               }
-              static <V extends @Nullable Object> Test<V> kept() {
-                return new Test<>() {
-                  @Override public List<@NonNull V> get() {
-                    throw new UnsupportedOperationException();
-                  }
-                };
+              interface Kept<V extends @Nullable Object> extends Test<V> {
+                @Override List<@NonNull V> get();
               }
             }
             """)
@@ -6598,6 +6590,18 @@ public class WildcardTests extends NullAwayTestsBase {
                   }
                 };
               }
+              void overrideInAnAnonymousClass() {
+                new Repo<Box<? extends @NonNull T>>() {
+                  @Override
+                  Box<T> get() {
+                    return new Box<>();
+                  }
+                };
+              }
+              static <U extends @Nullable Object> void feed(U u, Consumer<? super U> c) {}
+              void typeThatInferenceFindsForATypeVariable(Box<T> b, Consumer<Box<? extends Object>> c) {
+                feed(b, c);
+              }
               void lambdaInASwitch(int k, List<Box<? extends T>> boxes) {
                 boxes.forEach(
                     switch (k) {
@@ -6681,8 +6685,8 @@ public class WildcardTests extends NullAwayTestsBase {
   /**
    * Each lambda returns a {@code Box<T>}, where {@code T} admits null, for a {@code Box<? extends
    * Object>}. NullAway compares the result of a lambda with the declared return type of the
-   * interface method, which names a type variable in {@code Source}, and so compares every result
-   * by annotation.
+   * interface method. In a generic interface that type can name a type variable of the interface,
+   * so every result is compared by annotation.
    */
   @Test
   public void theResultOfALambdaIsAKnownFalseNegative() {
@@ -6740,6 +6744,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 E get() {
                   return item;
                 }
+                void accept(E item) {}
               }
               void superOfAnAnonymousClass(Box<? extends @NonNull T> b) {
                 new Repo<Box<? extends @NonNull T>>(b) {
@@ -6781,6 +6786,40 @@ public class WildcardTests extends NullAwayTestsBase {
               void innerClassOfAnInferredType() {
                 take(id(outer()).new Inner().get());
                 Outer<? extends Object>.Inner inner = id(outer()).new Inner();
+              }
+              static <U extends @Nullable Object> void feed(U u, Consumer<? super U> c) {}
+              Box<@NonNull T> field = new Box<>();
+              Box<@NonNull T> method() {
+                return field;
+              }
+              void typeThatInferenceFindsForATypeVariable(Consumer<Box<? extends Object>> c) {
+                feed(field, c);
+                feed(method(), c);
+              }
+              static class Plain {
+                class Two<E extends @Nullable Object> {
+                  Two(Box<E> first, Box<? super E> second) {}
+                }
+              }
+              Box<Box<@NonNull T>> projected() {
+                return new Box<>();
+              }
+              Box<Box<? extends @NonNull T>> wildcard() {
+                return new Box<>();
+              }
+              void anonymousSubclassOfAnInnerClass(Plain plain, Box<Box<? extends Object>> second) {
+                plain.new Two<>(projected(), second) {};
+                plain.new Two<>(wildcard(), second) {};
+              }
+              void takeRepoOfABox(Repo<Box<? extends @NonNull T>> r) {}
+              void supertypeClauseThatInferenceWrites(Box<? extends @NonNull T> b) {
+                takeRepoOfABox(
+                    new Repo<>(b) {
+                      @Override
+                      void accept(Box<? extends @NonNull T> item) {
+                        take(get());
+                      }
+                    });
               }
             }
             """)
@@ -6948,11 +6987,17 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               @NullUnmarked
               interface UnmarkedRoot<E> extends Root<E> {}
-              interface NamesTheRootItself<E extends @Nullable Object> extends UnmarkedRoot<E>, Root<E> {}
-              <V extends @Nullable Object> void supertypeThatMarkedCodeNamesToo(NamesTheRootItself<V> r) {
+              interface NamesTheRootFirst<E extends @Nullable Object> extends Root<E>, UnmarkedRoot<E> {}
+              <V extends @Nullable Object> void supertypeThatMarkedCodeNamesFirst(NamesTheRootFirst<V> r) {
                 // BUG: Diagnostic contains: source has V where target requires Object
                 take(r.get());
                 // BUG: Diagnostic contains: source has V where target requires Object
+                Root<? extends Object> root = r;
+              }
+              interface NamesTheRootLast<E extends @Nullable Object>
+                  extends UnmarkedRoot<E>, Root<@NonNull E> {}
+              <V extends @Nullable Object> void supertypeThatUnmarkedCodeNamesFirst(NamesTheRootLast<V> r) {
+                take(r.get());
                 Root<? extends Object> root = r;
               }
               static class VarOfAnEnclosingClass<V extends @Nullable Object> extends MarkedSub<V> {
