@@ -24,6 +24,8 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
 import com.google.errorprone.CompilationTestHelper;
+import com.google.errorprone.annotations.CanIgnoreReturnValue;
+import com.google.errorprone.annotations.CheckReturnValue;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.scanner.ScannerSupplier;
 import java.util.ArrayList;
@@ -56,6 +58,7 @@ import java.util.function.UnaryOperator;
  * <p>The check is off unless the {@code nullaway.reverse.sources} system property is {@code true}.
  * Gradle's {@code test} task sets it; {@code -PreverseSources=false} turns the check off there.
  */
+@CheckReturnValue
 public final class ReversingCompilationTestHelper {
 
   private final Supplier<CompilationTestHelper> factory;
@@ -89,12 +92,14 @@ public final class ReversingCompilationTestHelper {
   }
 
   /** See {@link CompilationTestHelper#addSourceLines}. */
+  @CanIgnoreReturnValue
   public ReversingCompilationTestHelper addSourceLines(String path, String... lines) {
     sources.add(helper -> helper.addSourceLines(path, lines));
     return this;
   }
 
   /** See {@link CompilationTestHelper#setArgs(List)}. */
+  @CanIgnoreReturnValue
   public ReversingCompilationTestHelper setArgs(List<String> args) {
     checkState(!argsSet, "setArgs should only be called once");
     argsSet = true;
@@ -104,6 +109,7 @@ public final class ReversingCompilationTestHelper {
   }
 
   /** See {@link CompilationTestHelper#setArgs(String...)}. */
+  @CanIgnoreReturnValue
   public ReversingCompilationTestHelper setArgs(String... args) {
     return setArgs(asList(args));
   }
@@ -112,6 +118,7 @@ public final class ReversingCompilationTestHelper {
    * See {@link CompilationTestHelper#expectErrorMessage}. Both compilations use {@code matcher}, so
    * its result must not depend on earlier calls.
    */
+  @CanIgnoreReturnValue
   public ReversingCompilationTestHelper expectErrorMessage(
       String key, Predicate<? super String> matcher) {
     settings.add(helper -> helper.expectErrorMessage(key, matcher));
