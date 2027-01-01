@@ -9,6 +9,16 @@ test class or method within that module, you can use the `--tests` flag. For exa
 ./gradlew :nullaway:test --tests "com.uber.nullaway.NullAwayTest"
 ```
 
+Most test classes extend `NullAwayTestsBase`, which runs every method in two modes and appends the mode to its name,
+e.g. `arrayDeclarationAnnotation[SOURCE]` and `arrayDeclarationAnnotation[BYTECODE]`.  The plain method name matches
+neither, and the build fails with `No tests found for given includes`, so end it with a `*`:
+
+```bash
+./gradlew :nullaway:test --tests "com.uber.nullaway.ArrayTests.arrayDeclarationAnnotation*"
+```
+
+A `[BYTECODE]` run reported as skipped is not a failure; its message gives the reason.
+
 Do _not_ try to run multiple Gradle build commands in parallel; it is not supported and often leads to a failure.
 
 Generally, whenever you run a test suite, it's best to also check that `./gradlew :nullaway:buildWithNullAway`
