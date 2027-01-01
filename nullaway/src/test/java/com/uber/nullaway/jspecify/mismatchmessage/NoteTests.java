@@ -2865,7 +2865,30 @@ public class NoteTests extends MismatchMessageTestBase {
   }
 
   @Test
-  public void aCapturedWildcardShowsNoNonNullThatInferenceAddedAndHasNoNote() {
+  public void aCapturedWildcardShowsNoNonNullThatInferenceAdded() {
+    assertMessage(
+        """
+        incompatible nullability in type argument for B of Pair: source has @Nullable String where target requires String
+            source: Pair<Object, @Nullable String>
+                                 ^^^^^^^^^^^^^^^^
+            target: Pair<? super capture of ? extends T, String>
+                                                         ^^^^^^
+        """,
+        """
+        static class Box<E extends @Nullable Object> {}
+        static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        static <E extends @Nullable Object> void drain(
+            Pair<? super E, String> sink, Box<E> source) {}
+        static <T extends @Nullable Object> void test(
+            Box<? extends T> source, Pair<Object, @Nullable String> sink) {
+          // BUG: Diagnostic matches: MESSAGE
+          drain(sink, source);
+        }
+        """);
+  }
+
+  @Test
+  public void aCapturedWildcardInALowerBoundHasNoNote() {
     assertMessage(
         """
         incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of capture of ? extends T
@@ -2876,11 +2899,15 @@ public class NoteTests extends MismatchMessageTestBase {
             reason: the target's ? super bound capture of ? extends T must be a subtype of Object.
         """,
         """
-        static class Box<E extends @Nullable Object> {}
-        static <E extends @Nullable Object> void drain(Box<? super E> sink, Box<E> source) {}
+        static class Box<E extends @Nullable Object> {
+          Box<E> self() {
+            return this;
+          }
+          void drainTo(Box<? super E> sink) {}
+        }
         static <T extends @Nullable Object> void test(Box<? extends T> source, Box<Object> sink) {
           // BUG: Diagnostic matches: MESSAGE
-          drain(sink, source);
+          source.self().drainTo(sink);
         }
         """);
   }
