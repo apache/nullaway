@@ -38,6 +38,8 @@ import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WildcardTree;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Flags;
+import com.sun.tools.javac.tree.JCTree;
 import com.uber.nullaway.oracles.AnnotationMutator.Mutation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -135,7 +137,8 @@ final class TypeMutator {
     public Void visitVariable(VariableTree tree, Void unused) {
       wildcardSites(tree.getType());
       ExpressionTree initializer = tree.getInitializer();
-      if (initializer != null) {
+      // javac gives an enum constant an initializer that starts at the constant's name.
+      if (initializer != null && (((JCTree.JCVariableDecl) tree).mods.flags & Flags.ENUM) == 0) {
         wrap(initializer, null);
       }
       return super.visitVariable(tree, null);

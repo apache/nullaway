@@ -732,6 +732,53 @@ public class RelationsTest {
   }
 
   @Test
+  public void castLeavesAClassWhoseNameAnImportOrTheClassAroundItTakes() {
+    Source other = new Source("p/Conf.java", "package p; public interface Conf {}");
+    Source make =
+        new Source(
+            "W.java",
+            """
+            class Conf { interface N {} }
+            class W { static Conf make() { return null; } static Conf.N nested() { return null; } }
+            """);
+    String test =
+        """
+        class V {
+          static class K { static class Conf { interface N {} } Object n() { return W.nested(); } }
+          Object c() { return W.make(); }
+          Object n() { return W.nested(); }
+        }
+        """;
+    assertThat(variants(AttributedRelations.CAST, other, make, new Source("V.java", test)))
+        .contains(
+            ImmutableList.of(
+                other,
+                make,
+                new Source(
+                    "V.java",
+                    """
+                    class V {
+                      static class K { static class Conf { interface N {} } Object n() { return W.nested(); } }
+                      Object c() { return (Conf) (W.make()); }
+                      Object n() { return (Conf.N) (W.nested()); }
+                    }
+                    """)));
+    assertThat(
+            variants(
+                AttributedRelations.CAST,
+                other,
+                make,
+                new Source("V.java", "import p.Conf;" + test)))
+        .isEmpty();
+  }
+
+  @Test
+  public void castLeavesAnEnumConstantAndCastsItsArgument() {
+    assertThat(rewritten(AttributedRelations.CAST, "enum E { P(\"x\"); E(Object o) {} }"))
+        .isEqualTo("enum E { P((java.lang.String) (\"x\")); E(Object o) {} }");
+  }
+
+  @Test
   public void aLambdaIsRewrittenOnlyWhenItsInterfaceIsOutsideEveryGenericClass() {
     assertThat(
             rewritten(
@@ -785,14 +832,17 @@ public class RelationsTest {
                     """
                     class A {
                       static class O<T> { class I {} }
-                      interface Base<T, X extends Exception> {
-                        default void other() {}
-                        O<T>.I get(O<T>.I i) throws X;
-                      }
-                      interface Enclosing extends Base<String, RuntimeException> {}
+                      interface Result<T> { default void other() {} O<T>.I get(); }
+                      interface StringResult extends Result<String> {}
+                      interface Parameter<T> { void set(O<T>.I i); }
+                      interface StringParameter extends Parameter<String> {}
+                      interface Bound<T> { void set(Class<? extends T> c); }
+                      interface StringBound extends Bound<String> {}
                       interface Throws<X extends Exception> { void run() throws X; }
                       interface Thrown extends Throws<RuntimeException> {}
-                      Enclosing f = i -> i;
+                      StringResult r = () -> null;
+                      StringParameter p = i -> {};
+                      StringBound b = c -> {};
                       Thrown t = () -> {};
                     }
                     """)))

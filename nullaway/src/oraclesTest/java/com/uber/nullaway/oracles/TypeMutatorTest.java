@@ -131,4 +131,14 @@ public class TypeMutatorTest {
     assertThat(mutations).contains("class A { <T__ extends Object> T__ m(T__ o) { return o; } }");
     assertThat(mutations).doesNotContain("class A { Object m(Object... o) { return o; } }");
   }
+
+  @Test
+  public void anEnumConstantWithAnArgumentHasItsArgumentWrapped() {
+    assertThat(singleMutations("enum E { P(null); E(Object o) {} }"))
+        .containsExactly(
+            "enum E { P(java.util.Objects.requireNonNull(null)); E(Object o) {} }",
+            "enum E { P(java.util.Optional.ofNullable(null).orElseThrow()); E(Object o) {} }",
+            "enum E { P(java.util.Collections.singletonList(null).get(0)); E(Object o) {} }",
+            "enum E { P(null); E(Object... o) {} }");
+  }
 }

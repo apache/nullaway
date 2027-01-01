@@ -22,7 +22,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import com.google.common.collect.ImmutableList;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
@@ -339,12 +341,20 @@ final class AttributedRelations {
   }
 
   /**
-   * Returns whether the name of {@code type}, if it is in the unnamed package and so has no
-   * qualified name, means another type at {@code path}.
+   * Returns whether the qualified name of {@code type}, if it is in the unnamed package and so
+   * starts with the simple name of a top-level class, starts with the name of another type at
+   * {@code path}.
    */
   private static boolean isHidden(TypeElement type, TreePath path, Trees trees, Types types) {
-    if (!type.getQualifiedName().contentEquals(type.getSimpleName())) {
+    Symbol.ClassSymbol outermost = ((Symbol) type).outermostClass();
+    if (!outermost.getQualifiedName().contentEquals(outermost.getSimpleName())) {
       return false;
+    }
+    for (ImportTree imported : path.getCompilationUnit().getImports()) {
+      if (imported.getQualifiedIdentifier() instanceof MemberSelectTree name
+          && name.getIdentifier().equals(outermost.getSimpleName())) {
+        return true;
+      }
     }
     for (Scope scope = trees.getScope(path);
         scope != null && scope.getEnclosingClass() != null;
@@ -357,7 +367,7 @@ final class AttributedRelations {
       }
       for (Element e : declared) {
         boolean isType = e instanceof TypeElement || e instanceof TypeParameterElement;
-        if (isType && e.getSimpleName().equals(type.getSimpleName()) && !e.equals(type)) {
+        if (isType && e.getSimpleName().equals(outermost.getSimpleName()) && !e.equals(outermost)) {
           return true;
         }
       }

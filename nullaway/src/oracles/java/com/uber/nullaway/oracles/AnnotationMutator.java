@@ -243,9 +243,8 @@ final class AnnotationMutator {
         parameterized.getTypeArguments().forEach(this::typeSites);
       } else if (type instanceof ArrayTypeTree array) {
         typeSites(array.getType());
-        // javac positions an array type at its own brackets or ellipsis, which follow the
-        // variable's
-        // name in String g[].
+        // javac positions an array type at its own brackets or ellipsis, which follow the name of
+        // the variable in String g[].
         insert(
             ((JCTree) array).pos,
             " " + NULLABLE.trim(),
