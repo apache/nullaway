@@ -315,8 +315,8 @@ public interface Config {
    * included, whose bound admits null, and read a declared bound {@code U extends R} between two
    * type variables of a call as {@code U <: R}? True where both JSpecifyMode and
    * JSpecifyExperimental are set. Where it is false, every inference variable that no constraint
-   * fixes is {@code @NonNull}, and the checks of a generic constructor at a diamond and of a
-   * generic method reference use the declared types.
+   * fixes is {@code @NonNull}, and a generic constructor at a diamond or a generic method reference
+   * is not checked against the types javac inferred for it.
    *
    * <p>Where it is true, an inference variable that no constraint fixes and that such a type
    * variable flows into is {@link
@@ -325,10 +325,11 @@ public interface Config {
    * and {@link
    * com.uber.nullaway.generics.ConstraintSolver.InferredNullability#TYPE_VARIABLE_OR_NONNULL}
    * otherwise. {@code GenericsUtils.typeVariableWithNullableBound} decides which bounds are
-   * explicitly nullable. With HandleWildcardGenerics also set, inference fails where an uncaptured
-   * type variable whose bound is explicitly nullable is passed for {@code ? extends U} and the
-   * bound of {@code U} excludes null. A generic constructor at a diamond and a generic method
-   * reference are checked against the types javac inferred for them.
+   * explicitly nullable. With HandleWildcardGenerics also set, inference fails where an
+   * unannotated, uncaptured type variable whose bound is explicitly nullable is passed for {@code ?
+   * extends U} and the bound of {@code U} excludes null. A generic constructor at a diamond, and a
+   * generic method reference passed to a generic call, are checked against the types javac inferred
+   * for them where inference of that call succeeds.
    *
    * <p>Where it is true, inference also reads a declared bound {@code U extends R} between two type
    * variables of one call, where the use of {@code R} carries no nullness annotation, as {@code U

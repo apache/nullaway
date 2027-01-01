@@ -104,10 +104,10 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
     /**
      * Whether a type with parametric nullness ({@link GenericsUtils#hasParametricNullness}) that is
-     * not under inference flowed into this variable. Such a flow fixes no nullness, but where javac
-     * inferred a type with parametric nullness, the variable takes that type with no synthetic
-     * annotation rather than the non-null default. Recorded only where {@link
-     * Config#isNullableBoundInferenceEnabled} holds.
+     * not under inference flowed into this variable. Such a flow fixes no nullness: a variable that
+     * nothing else fixes resolves to {@link InferredNullability#TYPE_VARIABLE_OR_NULLABLE} or
+     * {@link InferredNullability#TYPE_VARIABLE_OR_NONNULL} instead of {@code NONNULL}. Recorded
+     * only where {@link Config#isNullableBoundInferenceEnabled} holds.
      */
     boolean parametric;
 
@@ -388,12 +388,11 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
               Element typeVariableWithNullableBound =
                   typeVariableWithNullableBoundFor(subtypeTypeArg);
               if (typeVariableWithNullableBound != null) {
-                // Under JSpecify, an unannotated T whose bound is @Nullable is a subtype of U only
-                // where U is @Nullable, and the non-null bound of U forbids that. Where the bound
-                // of U allows null, U is left unconstrained: the solver infers one nullness per
-                // variable, so a @Nullable U would replace the T that javac inferred for U with
-                // @Nullable T, and List<T> c = copy(in), with <U extends @Nullable Object>
-                // List<U> copy(List<? extends U> in), would be reported.
+                // U's non-null bound rules out T and every @Nullable type, so no U fits. Where the
+                // bound of U allows null, only the flow of T is recorded: a @Nullable U would turn
+                // the T that javac inferred for U into @Nullable T, and List<T> c = copy(in), with
+                // <U extends @Nullable Object> List<U> copy(List<? extends U> in), would be
+                // reported.
                 throw new UnsatisfiableConstraintsException(
                     supertypeVar.typeVariable(), subtypeTypeArg, typeVariableWithNullableBound);
               }

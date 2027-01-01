@@ -2319,7 +2319,7 @@ public class WildcardTests extends NullAwayTestsBase {
   /**
    * The {@code @Nullable} inferred for a class-type result reaches a wildcard in the result type
    * and a wildcard that a member of a diamond's class returns, where javac's type carries a capture
-   * or a wildcard bound that the inferred nullness was never substituted into.
+   * or a wildcard bound that the inferred nullness has to be copied into.
    */
   @Test
   public void aClassTypeResultIsNullableInsideAWildcard() {
@@ -2711,8 +2711,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 var c =
                     new ListAndElement<>(
                         l,
-                        // a false positive: W of a generic constructor at a diamond is not inferred
-                        // (#1825)
+                        // a false positive: the check of a null argument ignores the nullness inferred for W (#1825)
                         // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                         null,
                         "x");
@@ -2720,8 +2719,7 @@ public class WildcardTests extends NullAwayTestsBase {
               void constructorTakingAGenericMethodReference(@Nullable String s) {
                 var c =
                     new Mapped<>(
-                        // a false positive: W of a generic constructor at a diamond is not inferred
-                        // (#1825)
+                        // a false positive: the check of a null argument ignores the nullness inferred for W (#1825)
                         // BUG: Diagnostic contains: passing @Nullable parameter 's' where @NonNull is required
                         s,
                         Test::identity);
@@ -3278,7 +3276,7 @@ public class WildcardTests extends NullAwayTestsBase {
                 List<T> copy = apply(in, l -> List.copyOf(l));
               }
               static <T extends @Nullable Object> void bareTypeVariableIntoJdkListOf(T t) {
-                // a false negative: only a ? extends U formal constrains U against a T that admits null (#1932)
+                // a false negative: only a ? extends U formal makes inference fail for a T that admits null (#2196)
                 List<T> list = List.of(t);
               }
               static <U extends @Nullable Object> List<U> copy(Box<? extends U> b) {
@@ -4013,8 +4011,7 @@ public class WildcardTests extends NullAwayTestsBase {
                         // a false positive that JSpecifyExperimental removes
                         // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable String where target requires W
                         l,
-                        // a false positive: W of a generic constructor at a diamond is not inferred
-                        // (#1825)
+                        // a false positive: the check of a null argument ignores the nullness inferred for W (#1825)
                         // BUG: Diagnostic contains: passing @Nullable parameter 'null' where @NonNull is required
                         null,
                         "x");
@@ -4022,8 +4019,7 @@ public class WildcardTests extends NullAwayTestsBase {
               void genericMethodReferenceUnderADiamond(@Nullable String s) {
                 var mapped =
                     new Mapped<>(
-                        // a false positive: W of a generic constructor at a diamond is not inferred
-                        // (#1825)
+                        // a false positive: the check of a null argument ignores the nullness inferred for W (#1825)
                         // BUG: Diagnostic contains: passing @Nullable parameter 's' where @NonNull is required
                         s,
                         Test::nullableIdentity);

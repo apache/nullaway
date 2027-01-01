@@ -452,12 +452,13 @@ public class GenericsUtils {
    * that type takes no synthetic annotation.
    *
    * <p>{@code NULLABLE} and {@code NONNULL} annotate every type. {@code TYPE_VARIABLE_OR_NULLABLE}
-   * and {@code TYPE_VARIABLE_OR_NONNULL} add no annotation to an {@code inferredType} that has
-   * parametric nullness, the test ({@link #hasParametricNullness}) the solver also applies to a
-   * type that flows into the variable, or to an intersection type, whose nullness comes from its
-   * elements and stays non-null where they exclude null. Any other type, including a wildcard and a
-   * type variable with a nullness annotation, takes {@code @Nullable} for {@code
-   * TYPE_VARIABLE_OR_NULLABLE} and {@code @NonNull} for {@code TYPE_VARIABLE_OR_NONNULL}.
+   * and {@code TYPE_VARIABLE_OR_NONNULL} add no annotation to two kinds of {@code inferredType}: an
+   * intersection type, whose nullness comes from its elements and stays non-null where they exclude
+   * null, and a type with parametric nullness. {@link #hasParametricNullness} decides the second
+   * kind, and the solver applies the same test to a type that flows into the variable. Any other
+   * type, including a wildcard and a type variable with a nullness annotation, takes
+   * {@code @Nullable} for {@code TYPE_VARIABLE_OR_NULLABLE} and {@code @NonNull} for {@code
+   * TYPE_VARIABLE_OR_NONNULL}.
    */
   static @Nullable Type inferredNullnessAnnotation(
       Type inferredType,
@@ -484,9 +485,10 @@ public class GenericsUtils {
    * variable, a captured one included, that carries no nullness annotation at this use and whose
    * bound admits null by {@link #upperBoundIsNullable}, which counts the default for a type
    * variable declared in unannotated code. Such a use includes null exactly where the type argument
-   * substituted for it does. The closest JSpecify notion is the {@code NO_CHANGE} nullness
-   * operator, which also covers an unannotated type variable whose bound excludes null and does not
-   * cover one declared in null-unmarked code.
+   * substituted for it does. JSpecify calls this <a
+   * href="https://jspecify.dev/docs/user-guide/">parametric nullness</a>. Unlike JSpecify, this
+   * test does not look at the scope of the use, and counts a type variable declared in unannotated
+   * code as one whose bound admits null.
    *
    * @see <a href="https://jspecify.dev/docs/spec/#nullness-operator">JSpecify: nullness
    *     operator</a>

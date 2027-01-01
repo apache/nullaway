@@ -186,15 +186,16 @@ public interface ConstraintSolver {
     /** A constraint fixed the variable to be nullable. */
     NULLABLE,
     /**
-     * No constraint fixed the variable, a type variable {@code T} whose bound is explicitly
-     * nullable flowed into it, and the variable's own bound is explicitly nullable, as {@link
-     * GenericsUtils#typeVariableWithNullableBound} decides it. Where javac inferred a type with
-     * parametric nullness ({@link GenericsUtils#hasParametricNullness}), a capture included, the
-     * variable is that type with no synthetic annotation; where javac inferred an intersection
-     * type, it carries no annotation; where javac inferred any other type, such as the least upper
-     * bound of {@code T} and {@code String}, or a type variable {@code R} whose bound excludes null
-     * for {@code T extends @Nullable R}, the variable is {@code @Nullable}, the least type that
-     * holds a null {@code T}.
+     * No constraint fixed the variable, an unannotated type variable {@code T} that is not under
+     * inference and whose bound is explicitly nullable flowed into it, and the variable's own bound
+     * is explicitly nullable, as {@link GenericsUtils#typeVariableWithNullableBound} decides it.
+     * Where javac inferred a type with parametric nullness ({@link
+     * GenericsUtils#hasParametricNullness}), a capture included, the variable is that type with no
+     * synthetic annotation; where javac inferred an intersection type, it carries no annotation;
+     * where javac inferred any other type, such as the least upper bound of {@code T} and {@code
+     * String}, or a type variable {@code R} whose bound excludes null for {@code T
+     * extends @Nullable R}, the variable is {@code @Nullable}, the least type that holds a null
+     * {@code T}.
      */
     TYPE_VARIABLE_OR_NULLABLE,
     /**

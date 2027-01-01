@@ -361,7 +361,9 @@ public class TypeSubstitutionUtils {
   }
 
   /**
-   * Substitutes inferred nullability for type variables in the given target type.
+   * Substitutes inferred nullability for type variables in the given target type. A variable
+   * inferred as {@code TYPE_VARIABLE_OR_NULLABLE} or {@code TYPE_VARIABLE_OR_NONNULL} stays as it
+   * is in {@code targetType}.
    *
    * @param targetType type to which to apply substitutions
    * @param typeVarNullability a map from type variable elements to their inferred nullability
@@ -382,7 +384,7 @@ public class TypeSubstitutionUtils {
           switch (entry.getValue()) {
             case NULLABLE -> GenericsChecks.getSyntheticNullableAnnotType(state);
             case NONNULL -> GenericsChecks.getSyntheticNonNullAnnotType(state);
-            // step 3 resolves these against the type javac inferred
+            // updateTypeWithInferredNullability resolves these against the type javac inferred
             case TYPE_VARIABLE_OR_NULLABLE, TYPE_VARIABLE_OR_NONNULL -> null;
           };
       if (annotType == null) {
@@ -642,11 +644,11 @@ public class TypeSubstitutionUtils {
      * ConstraintSolver.InferredNullability#TYPE_VARIABLE_OR_NONNULL} variables this visitor
      * resolves against the visited type, or {@code null} to resolve none. Set only in the step that
      * copies inferred nullness onto the destination type, which is the type javac inferred wherever
-     * one is available; that step alone can tell whether javac inferred a type variable or a class
-     * type. A generic method reference keeps its declared type as the destination where {@link
-     * Config#isNullableBoundInferenceEnabled} is false or javac's type for the referenced method
-     * has another number of parameters. Where that predicate is false, the solver produces none of
-     * these variables.
+     * one is available; that step alone sees the type javac inferred, which decides the annotation
+     * ({@link GenericsUtils#inferredNullnessAnnotation}). A generic method reference keeps its
+     * declared type as the destination where {@link Config#isNullableBoundInferenceEnabled} is
+     * false or javac's type for the referenced method has another number of parameters. Where that
+     * predicate is false, the solver produces none of these variables.
      */
     private final @Nullable InferredTypeVariableNullness inferredNullness;
 

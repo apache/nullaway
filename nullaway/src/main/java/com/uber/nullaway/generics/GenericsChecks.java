@@ -3167,8 +3167,8 @@ public final class GenericsChecks {
       JCTree.JCMemberReference javacReference = (JCTree.JCMemberReference) memberReferenceTree;
       Type referentType = javacReference.referentType;
       // the inferred nullness is copied parameter by parameter, so a referent type of another
-      // arity falls back to the declared type; no call shape is known to produce one, a
-      // varargs method referenced with two arguments included
+      // arity falls back to the declared type; no call shape is known to produce a different arity,
+      // even for a varargs method referenced with two arguments
       Type.MethodType typeToUpdate =
           config.isNullableBoundInferenceEnabled()
                   && referentType instanceof Type.MethodType referentMethodType
@@ -4137,12 +4137,12 @@ public final class GenericsChecks {
    * assignment-compatibility constraints fix as {@code @Nullable} or {@code @NonNull} where an
    * argument or the result target requires it. Where no constraint fixes it and an argument passes
    * a type variable with parametric nullness, each location takes the annotation {@link
-   * GenericsUtils#inferredNullnessAnnotation} gives it: a location where javac inferred a type
-   * variable with parametric nullness or an intersection type stays unannotated, and any other
-   * location is {@code @Nullable} where the bound of the passed type variable is explicitly
-   * nullable, and {@code @NonNull} otherwise. So with a {@code Supplier<T>} argument, {@code T
-   * extends @Nullable Object}, and no non-null result target, a location inferred as {@code T}
-   * stays {@code T} and a class-type location becomes {@code @Nullable}.
+   * GenericsUtils#inferredNullnessAnnotation} gives it: a location whose type is a type variable
+   * with parametric nullness or an intersection type stays unannotated, and any other location is
+   * {@code @Nullable} where the bound of the passed type variable is explicitly nullable, and
+   * {@code @NonNull} otherwise. So with a {@code Supplier<T>} argument, {@code T extends @Nullable
+   * Object}, and no non-null result target, a location of type {@code T} stays {@code T} and a
+   * class-type location becomes {@code @Nullable}.
    *
    * <p>Caches successful results computed outside dataflow. Results that depend on provisional
    * lambda parameter types are cached only while those types are in use.

@@ -73,7 +73,10 @@ public enum Nullness implements AbstractValue<Nullness> {
    * (for example {@code T}), or a capture of {@code ? super} either of those types, as {@link
    * com.uber.nullaway.generics.GenericsChecks#acceptsNoChangeValue} decides. At any other target
    * the value is {@link #NULLABLE}, and so is a variable of another type that dataflow assigns it
-   * to. Generic method inference takes no nullness constraint from the value and infers {@code T}.
+   * to. Generic method inference takes no nullness constraint from the value. Where {@link
+   * Config#isNullableBoundInferenceEnabled} holds, the value still counts as a type variable whose
+   * bound admits null, so a class type inferred from it, as in {@code pick(box.get(), "x")}, may be
+   * {@code @Nullable}.
    *
    * <p>NullAway computes this nullness only with {@code HandleWildcardGenerics} on; with that
    * option off, such a value is {@link #NONNULL}.
