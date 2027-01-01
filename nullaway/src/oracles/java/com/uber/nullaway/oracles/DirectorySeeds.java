@@ -20,21 +20,27 @@ package com.uber.nullaway.oracles;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.collect.ImmutableList;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.Tree;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.Set;
 import java.util.stream.Stream;
+import javax.lang.model.element.Modifier;
 
 /**
  * Reads seeds from Java sources outside the NullAway tests, such as the JSpecify samples and the
  * javac tests in the JDK repository.
  *
- * <p>A unit's path comes from its package and its first public type, as {@link #pathOf} derives it,
- * so that javac accepts the unit wherever the file lies. A seed that mentions {@code
+ * <p>A unit's path comes from its package and its public top-level type, as {@link #pathOf} derives
+ * it, so that javac accepts the unit wherever the file lies. Each unit of a seed has a path of its
+ * own, since a warning and a change name their unit by its path. A seed that mentions {@code
  * NullnessUnspecified}, which the JSpecify samples use and the JSpecify 1.0 jar lacks, gets one
  * more unit that declares that annotation.
  */
@@ -55,25 +61,23 @@ final class DirectorySeeds {
           public @interface NullnessUnspecified {}
           """);
 
-  private static final Pattern PACKAGE = Pattern.compile("(?m)^\\s*package\\s+([\\w.]+)\\s*;");
-
-  private static final Pattern PUBLIC_TYPE =
-      Pattern.compile(
-          "\\bpublic\\s+(?:(?:final|abstract|sealed|non-sealed|static|strictfp)\\s+|@[\\w.]+\\s+)*"
-              + "(?:class|interface|enum|record|@interface)\\s+(\\w+)");
-
   private DirectorySeeds() {}
 
   /**
-   * Returns {@code <package dirs>/<first public type>.java} for {@code text}, or {@code <package
-   * dirs>/<fileName>} when the unit declares no public type, so that units of one seed keep
-   * distinct paths.
+   * Returns {@code <package dirs>/<public top-level type>.java} for {@code text}, or {@code
+   * <package dirs>/<fileName>} when the unit declares no such type.
    */
   static String pathOf(String text, String fileName) {
-    Matcher pkg = PACKAGE.matcher(text);
-    Matcher type = PUBLIC_TYPE.matcher(text);
-    String dir = pkg.find() ? pkg.group(1).replace('.', '/') + "/" : "";
-    return dir + (type.find() ? type.group(1) + ".java" : fileName);
+    CompilationUnitTree unit = ParsedUnit.parse(new Source(fileName, text)).unit();
+    ExpressionTree pkg = unit.getPackageName();
+    String dir = pkg == null ? "" : pkg.toString().replace('.', '/') + "/";
+    for (Tree declaration : unit.getTypeDecls()) {
+      if (declaration instanceof ClassTree type
+          && type.getModifiers().getFlags().contains(Modifier.PUBLIC)) {
+        return dir + type.getSimpleName() + ".java";
+      }
+    }
+    return dir + fileName;
   }
 
   /**
@@ -144,10 +148,12 @@ final class DirectorySeeds {
 
   /**
    * Returns a seed named {@code name} of {@code files}, plus a declaration of {@code
-   * NullnessUnspecified} if one of them mentions it.
+   * NullnessUnspecified} if one of them mentions it. A unit whose path another unit has already
+   * gets a number at the end of its file name.
    */
   private static Seed seed(String name, List<Path> files) {
     ImmutableList.Builder<Source> sources = ImmutableList.builder();
+    Set<String> paths = new HashSet<>();
     boolean unspecified = false;
     for (Path file : files) {
       String text;
@@ -158,7 +164,12 @@ final class DirectorySeeds {
         throw new UncheckedIOException(e);
       }
       unspecified |= text.contains("NullnessUnspecified");
-      sources.add(new Source(pathOf(text, file.getFileName().toString()), text));
+      String path = pathOf(text, file.getFileName().toString());
+      String unique = path;
+      for (int i = 2; !paths.add(unique); i++) {
+        unique = path.replaceFirst("\\.java$", "_" + i + ".java");
+      }
+      sources.add(new Source(unique, text));
     }
     if (unspecified) {
       sources.add(NULLNESS_UNSPECIFIED);

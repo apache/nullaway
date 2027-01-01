@@ -50,9 +50,41 @@ public class DirectorySeedsTest {
   }
 
   @Test
+  public void aPublicTypeBehindAnAnnotationGetsItsOwnPath() {
+    assertThat(
+            DirectorySeeds.pathOf(
+                "package p; public @SuppressWarnings(\"x\") class Main { public static class In {} }",
+                "Bar.java"))
+        .isEqualTo("p/Main.java");
+  }
+
+  @Test
   public void aUnitWithoutAPublicTypeKeepsItsFileName() {
     assertThat(DirectorySeeds.pathOf("package p;\nclass Foo {}", "Bar.java"))
         .isEqualTo("p/Bar.java");
+  }
+
+  @Test
+  public void aNestedPublicTypeDoesNotNameTheUnit() {
+    assertThat(
+            DirectorySeeds.pathOf(
+                "package p; class A { public static class Builder {} }", "Bar.java"))
+        .isEqualTo("p/Bar.java");
+  }
+
+  @Test
+  public void aPackageOrAPublicTypeInACommentDoesNotNameTheUnit() {
+    assertThat(
+            DirectorySeeds.pathOf(
+                """
+                /*
+                package q;
+                the public class Foo
+                */
+                public class Bar {}
+                """,
+                "Baz.java"))
+        .isEqualTo("Bar.java");
   }
 
   @Test
@@ -81,6 +113,18 @@ public class DirectorySeedsTest {
   }
 
   @Test
+  public void unitsOfOneFileNameAndPackageGetDistinctPaths() throws IOException {
+    write("dir/one/X.java", "package p; class A {}");
+    write("dir/three/X.java", "package p; class C {}");
+    write("dir/two/X.java", "package p; class B {}");
+    assertThat(DirectorySeeds.samples(folder.getRoot().toPath()).get(0).sources())
+        .containsExactly(
+            new Source("p/X.java", "package p; class A {}"),
+            new Source("p/X_2.java", "package p; class C {}"),
+            new Source("p/X_3.java", "package p; class B {}"));
+  }
+
+  @Test
   public void aSeedThatMentionsNullnessUnspecifiedGetsItsDeclaration() throws IOException {
     write("U.java", "class U { @NullnessUnspecified Object o; }");
     assertThat(DirectorySeeds.samples(folder.getRoot().toPath()).get(0).sources().get(1).path())
@@ -90,6 +134,7 @@ public class DirectorySeedsTest {
   @Test
   public void aNullMarkedVariantFollowsEachFileThatLacksTheAnnotation() throws IOException {
     write("langtools/gen/T.java", "class T {}");
+    write("langtools/gen/U.java", "@NullMarked class U {}");
     assertThat(
             DirectorySeeds.perFile(folder.getRoot().toPath().resolve("langtools"), true).stream()
                 .map(s -> s.name() + ": " + s.sources().get(0).text())
@@ -97,7 +142,8 @@ public class DirectorySeedsTest {
         .containsExactly(
             "langtools/gen/T.java: class T {}",
             "langtools/gen/T.java null-marked: "
-                + "@org.jspecify.annotations.NullMarked class T {}")
+                + "@org.jspecify.annotations.NullMarked class T {}",
+            "langtools/gen/U.java: @NullMarked class U {}")
         .inOrder();
   }
 
