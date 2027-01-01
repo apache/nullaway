@@ -26,27 +26,23 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assume.assumeTrue;
 
 import com.google.common.base.Preconditions;
-import com.google.common.io.ByteStreams;
+import com.google.common.io.MoreFiles;
+import com.google.common.io.RecursiveDeleteOption;
 import com.google.errorprone.CompilationTestHelper;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.scanner.ScannerSupplier;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
@@ -105,7 +101,7 @@ public final class DualModeCompilationTestHelper {
    * Returns a helper for the given check.
    *
    * @param checker the {@link BugChecker} to test
-   * @param resourceClass the class used to locate the resources of {@link #addSourceFile}
+   * @param resourceClass the class passed to {@link CompilationTestHelper#newInstance}
    * @param testMode whether the snippet runs as source or partly as class files
    * @return the test helper
    */
@@ -118,7 +114,7 @@ public final class DualModeCompilationTestHelper {
    * Returns a helper for the given checks, which run together over the analyzed sources.
    *
    * @param checkers the checks to run
-   * @param resourceClass the class used to locate the resources of {@link #addSourceFile}
+   * @param resourceClass the class passed to {@link CompilationTestHelper#newInstance}
    * @param testMode whether the snippet runs as source or partly as class files
    * @return the test helper
    */
@@ -135,18 +131,7 @@ public final class DualModeCompilationTestHelper {
    * @return this helper
    */
   public DualModeCompilationTestHelper addSourceLines(String path, String... lines) {
-    sources.add(new SourceLines(path, lines));
-    return this;
-  }
-
-  /**
-   * Adds a source file to the test compilation, from an existing resource file.
-   *
-   * @param path the resource path of the source file
-   * @return this helper
-   */
-  public DualModeCompilationTestHelper addSourceFile(String path) {
-    sources.add(new ResourceFile(resourceClass, path));
+    sources.add(new TestSource(path, String.join("\n", lines)));
     return this;
   }
 
@@ -194,24 +179,24 @@ public final class DualModeCompilationTestHelper {
         List<TestSource> candidate = candidates.get(i);
         Attempt attempt = shrinkUntilItCompiles(candidate, workingDir, i);
         if (errors.isEmpty()) {
-          errors = attempt.errors;
+          errors = attempt.errors();
         }
-        if (attempt.dependencies.isEmpty()) {
+        if (attempt.dependencies().isEmpty()) {
           continue;
         }
-        if (attempt.dependencies.size() == candidate.size()) {
+        if (attempt.dependencies().size() == candidate.size()) {
           // A candidate that compiled unshrunk is a whole starting set, and no result is larger
           // than a starting set, so no later candidate can beat it.
-          errorProneHelper(analyzed(attempt.dependencies), argsWithClasspath(attempt.classes))
+          errorProneHelper(analyzed(attempt.dependencies()), argsWithClasspath(attempt.classes()))
               .doTest();
           return;
         }
         // What one result has over another is subset inclusion: everything the smaller reads from a
         // class file the larger reads from one too. Size linearizes that order, and declaration
         // order breaks a tie between results the order cannot compare.
-        if (attempt.dependencies.size() > best.size()) {
-          best = attempt.dependencies;
-          bestClasses = attempt.classes;
+        if (attempt.dependencies().size() > best.size()) {
+          best = attempt.dependencies();
+          bestClasses = attempt.classes();
         }
       }
       if (!best.isEmpty()) {
@@ -249,38 +234,31 @@ public final class DualModeCompilationTestHelper {
       CompileResult result =
           compileToClassFiles(
               dependencies, workingDir.resolve("src" + index + "-" + step), classes);
-      if (result.errors.isEmpty()) {
+      if (result.errors().isEmpty()) {
         return new Attempt(dependencies, classes, errors);
       }
       if (errors.isEmpty()) {
-        errors = result.errors;
+        errors = result.errors();
       }
       // Everything failed, so by the same monotonicity no subset compiles; or javac named no
       // source, which leaves nothing to drop and is where this gives up early.
-      if (result.failed.isEmpty() || result.failed.size() == dependencies.size()) {
+      if (result.failed().isEmpty() || result.failed().size() == dependencies.size()) {
         break;
       }
-      List<TestSource> failed = result.failed;
       dependencies =
-          dependencies.stream()
-              .filter(source -> !failed.contains(source))
-              .collect(Collectors.toList());
+          dependencies.stream().filter(source -> !result.failed().contains(source)).toList();
     }
     return new Attempt(List.of(), classes, errors);
   }
 
-  /** What one candidate dependency set settled on. */
-  private static final class Attempt {
-    private final List<TestSource> dependencies;
-    private final Path classes;
-    private final List<String> errors;
-
-    Attempt(List<TestSource> dependencies, Path classes, List<String> errors) {
-      this.dependencies = dependencies;
-      this.classes = classes;
-      this.errors = errors;
-    }
-  }
+  /**
+   * What one candidate dependency set settled on.
+   *
+   * @param dependencies the sources that compiled, or an empty list when none did
+   * @param classes the directory holding their class files
+   * @param errors the errors of the first compilation that failed
+   */
+  private record Attempt(List<TestSource> dependencies, Path classes, List<String> errors) {}
 
   /**
    * Returns the dependency sets bytecode mode may start from, most thorough first. The list is
@@ -289,8 +267,7 @@ public final class DualModeCompilationTestHelper {
    * @return the candidate dependency sets
    */
   private List<List<TestSource>> candidateDependencies() {
-    List<TestSource> unmarked =
-        sources.stream().filter(source -> !hasBugMarker(source)).collect(Collectors.toList());
+    List<TestSource> unmarked = sources.stream().filter(source -> !hasBugMarker(source)).toList();
     if (unmarked.size() < sources.size()) {
       // Some file is marked, so every unmarked file may become a class file.
       return unmarked.isEmpty() ? List.of() : List.of(unmarked);
@@ -311,14 +288,11 @@ public final class DualModeCompilationTestHelper {
    * @return the sources to analyze, in declaration order
    */
   private List<TestSource> analyzed(List<TestSource> dependencies) {
-    return sources.stream()
-        .filter(source -> !dependencies.contains(source))
-        .collect(Collectors.toList());
+    return sources.stream().filter(source -> !dependencies.contains(source)).toList();
   }
 
   private static boolean hasBugMarker(TestSource source) {
-    String content = source.content();
-    return BUG_MARKERS.stream().anyMatch(content::contains);
+    return BUG_MARKERS.stream().anyMatch(source.content()::contains);
   }
 
   /**
@@ -338,7 +312,7 @@ public final class DualModeCompilationTestHelper {
       helper = helper.expectErrorMessage(expected.getKey(), expected.getValue());
     }
     for (TestSource source : sources) {
-      helper = source.addTo(helper);
+      helper = helper.addSourceLines(source.path(), source.content());
     }
     return helper;
   }
@@ -371,16 +345,12 @@ public final class DualModeCompilationTestHelper {
             "no system Java compiler; tests must run on a JDK");
     DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
     boolean compiled;
-    // The file objects are paired with the sources that produced them, so a diagnostic names a
-    // TestSource without any matching on file names.
-    IdentityHashMap<JavaFileObject, TestSource> sourceOf = new IdentityHashMap<>();
     Map<URI, TestSource> sourceOfUri = new LinkedHashMap<>();
     try (StandardJavaFileManager fileManager =
         javac.getStandardFileManager(diagnostics, null, UTF_8)) {
       List<JavaFileObject> fileObjects = new ArrayList<>();
       fileManager.getJavaFileObjectsFromPaths(files).forEach(fileObjects::add);
       for (int i = 0; i < fileObjects.size(); i++) {
-        sourceOf.put(fileObjects.get(i), dependencies.get(i));
         sourceOfUri.put(fileObjects.get(i).toUri(), dependencies.get(i));
       }
       compiled =
@@ -393,9 +363,8 @@ public final class DualModeCompilationTestHelper {
     List<Diagnostic<? extends JavaFileObject>> errorDiagnostics =
         diagnostics.getDiagnostics().stream()
             .filter(d -> d.getKind() == Diagnostic.Kind.ERROR)
-            .collect(Collectors.toList());
-    List<String> errors =
-        errorDiagnostics.stream().map(d -> d.getMessage(Locale.ROOT)).collect(Collectors.toList());
+            .toList();
+    List<String> errors = errorDiagnostics.stream().map(d -> d.getMessage(Locale.ROOT)).toList();
     if (!compiled && errors.isEmpty()) {
       // Reporting this as an error would send it down the retry-then-skip path, where a broken
       // compiler reads as a snippet that cannot be split.
@@ -408,10 +377,7 @@ public final class DualModeCompilationTestHelper {
       if (file == null) {
         continue;
       }
-      TestSource source = sourceOf.get(file);
-      if (source == null) {
-        source = sourceOfUri.get(file.toUri());
-      }
+      TestSource source = sourceOfUri.get(file.toUri());
       if (source != null && !failed.contains(source)) {
         failed.add(source);
       }
@@ -419,16 +385,13 @@ public final class DualModeCompilationTestHelper {
     return new CompileResult(errors, failed);
   }
 
-  /** What one javac run over a candidate dependency set reported. */
-  private static final class CompileResult {
-    private final List<String> errors;
-    private final List<TestSource> failed;
-
-    CompileResult(List<String> errors, List<TestSource> failed) {
-      this.errors = errors;
-      this.failed = failed;
-    }
-  }
+  /**
+   * What one javac run over a candidate dependency set reported.
+   *
+   * @param errors the messages of the errors
+   * @param failed the sources the errors name, each once
+   */
+  private record CompileResult(List<String> errors, List<TestSource> failed) {}
 
   /**
    * Returns the javac arguments for the sources that become class files. Error Prone arguments are
@@ -551,97 +514,18 @@ public final class DualModeCompilationTestHelper {
    * @param dir the directory to delete
    */
   private static void deleteRecursively(Path dir) {
-    try (Stream<Path> paths = Files.walk(dir)) {
-      for (Path path : paths.sorted(Comparator.reverseOrder()).collect(Collectors.toList())) {
-        try {
-          Files.delete(path);
-        } catch (IOException e) {
-          // best-effort
-        }
-      }
-    } catch (IOException | UncheckedIOException e) {
-      // best-effort; Files.walk reports a failure during traversal as UncheckedIOException
+    try {
+      MoreFiles.deleteRecursively(dir, RecursiveDeleteOption.ALLOW_INSECURE);
+    } catch (IOException e) {
+      // best-effort
     }
   }
 
-  /** A source file of a snippet, replayable into an Error Prone {@link CompilationTestHelper}. */
-  private abstract static class TestSource {
-    /** Returns the path the source file is written to when it becomes a class file. */
-    abstract String path();
-
-    /** Returns the content of the source file. */
-    abstract String content();
-
-    /**
-     * Adds this source to an Error Prone test helper the same way the test declared it.
-     *
-     * @param helper the test helper
-     * @return the test helper
-     */
-    abstract CompilationTestHelper addTo(CompilationTestHelper helper);
-  }
-
-  /** A source file given as literal lines. */
-  private static final class SourceLines extends TestSource {
-    private final String path;
-    private final String[] lines;
-
-    SourceLines(String path, String[] lines) {
-      this.path = path;
-      this.lines = lines;
-    }
-
-    @Override
-    String path() {
-      return path;
-    }
-
-    @Override
-    String content() {
-      return String.join("\n", lines) + "\n";
-    }
-
-    @Override
-    CompilationTestHelper addTo(CompilationTestHelper helper) {
-      return helper.addSourceLines(path, lines);
-    }
-  }
-
-  /** A source file read from a test resource. */
-  private static final class ResourceFile extends TestSource {
-    private final Class<?> resourceClass;
-    private final String path;
-    private String content;
-
-    ResourceFile(Class<?> resourceClass, String path) {
-      this.resourceClass = resourceClass;
-      this.path = path;
-    }
-
-    @Override
-    String path() {
-      return path;
-    }
-
-    @Override
-    String content() {
-      if (content == null) {
-        try (InputStream stream = resourceClass.getResourceAsStream(path)) {
-          if (stream == null) {
-            throw new AssertionError("could not find resource: " + path + " for: " + resourceClass);
-          }
-          content = new String(ByteStreams.toByteArray(stream), UTF_8);
-        } catch (IOException e) {
-          throw new UncheckedIOException(e);
-        }
-      }
-      return content;
-    }
-
-    @Override
-    @SuppressWarnings("deprecation")
-    CompilationTestHelper addTo(CompilationTestHelper helper) {
-      return helper.addSourceFile(path);
-    }
-  }
+  /**
+   * A source file of a snippet.
+   *
+   * @param path the path the test declared for the file
+   * @param content the content of the file
+   */
+  private record TestSource(String path, String content) {}
 }

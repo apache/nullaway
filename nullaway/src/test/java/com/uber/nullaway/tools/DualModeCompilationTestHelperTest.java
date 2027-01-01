@@ -31,7 +31,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 import org.junit.AssumptionViolatedException;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -328,9 +327,7 @@ public class DualModeCompilationTestHelperTest {
         DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
             .setArgs(args)
             .javacOptions(Paths.get("classes"));
-    return options.stream()
-        .filter(option -> option.startsWith("-proc"))
-        .collect(Collectors.toList());
+    return options.stream().filter(option -> option.startsWith("-proc")).toList();
   }
 
   @Test
