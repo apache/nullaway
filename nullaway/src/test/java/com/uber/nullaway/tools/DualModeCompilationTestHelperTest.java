@@ -376,4 +376,20 @@ public class DualModeCompilationTestHelperTest {
                 """);
     assertThrows(AssumptionViolatedException.class, helper::doTest);
   }
+
+  @Test
+  public void argsCannotBeSetAgainAfterAnEmptyList() {
+    DualModeCompilationTestHelper helper =
+        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.SOURCE)
+            .setArgs(List.of());
+    List<String> args = List.of("-XepOpt:NullAway:AnnotatedPackages=com.uber");
+    assertThrows(IllegalStateException.class, () -> helper.setArgs(args));
+  }
+
+  @Test
+  public void aSecondDoTestIsRejected() {
+    DualModeCompilationTestHelper helper = snippetSplitByItsMarkers(TestMode.BYTECODE);
+    runExpectingNoSkip(helper);
+    assertThrows(IllegalStateException.class, helper::doTest);
+  }
 }

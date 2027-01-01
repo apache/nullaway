@@ -89,6 +89,7 @@ public final class DualModeCompilationTestHelper {
   private final List<TestSource> sources = new ArrayList<>();
   private final Map<String, Predicate<? super String>> expectedMessages = new LinkedHashMap<>();
   private List<String> args = List.of();
+  private boolean argsSet;
   private boolean hasRun;
 
   private DualModeCompilationTestHelper(
@@ -147,7 +148,8 @@ public final class DualModeCompilationTestHelper {
    * @return this helper
    */
   public DualModeCompilationTestHelper setArgs(List<String> args) {
-    Preconditions.checkState(this.args.isEmpty(), "Args already set: %s", this.args);
+    Preconditions.checkState(!argsSet, "Args already set: %s", this.args);
+    argsSet = true;
     this.args = List.copyOf(args);
     return this;
   }
@@ -165,8 +167,12 @@ public final class DualModeCompilationTestHelper {
     return this;
   }
 
-  /** Compiles the snippet and checks that the diagnostics match the expectations. */
+  /**
+   * Compiles the snippet and checks that the diagnostics match the expectations. This may be called
+   * only once.
+   */
   public void doTest() {
+    Preconditions.checkState(!hasRun, "doTest() may be called only once");
     hasRun = true;
     if (testMode == TestMode.SOURCE) {
       errorProneHelper(sources, args).doTest();
