@@ -1377,8 +1377,7 @@ public class RelationsTest {
   }
 
   @Test
-  public void genericIdentityWrapsAnAccessPathOnlyWhereItAppearsLastInItsMethod() {
-    // o and this.o are one access path, and so are (Object) q and q.
+  public void genericIdentityWrapsAReceiverOrAnArgumentOnlyWhereItIsNotReadAgain() {
     assertThat(
             rewritten(
                 AttributedRelations.GENERIC_IDENTITY,
@@ -1386,13 +1385,51 @@ public class RelationsTest {
                 class A {
                   Object o;
                   static void sink(Object x) {}
-                  void f(Object p, Object q) {
+                  static native Object cur();
+                  static native Object at(int i);
+                  void again(Object p, Object q, Object[] a) {
                     p.hashCode();
                     p.hashCode();
-                    o.hashCode();
-                    this.o.hashCode();
                     sink((Object) q);
                     sink(q);
+                    a[0].hashCode();
+                    a[1].hashCode();
+                    A.cur().hashCode();
+                    cur().hashCode();
+                    at(1).hashCode();
+                  }
+                  void field() {
+                    o.hashCode();
+                  }
+                  void loop(Object p) {
+                    while (p != null) {
+                      Object v = cur();
+                      v.hashCode();
+                      p.hashCode();
+                      p = v;
+                    }
+                    while (o == null) {
+                      Object w = cur();
+                      w.hashCode();
+                      w.hashCode();
+                    }
+                  }
+                  void loopVariables(Iterable<Object> all) {
+                    for (Object e : all) {
+                      if (e == null) { e.hashCode(); }
+                    }
+                    for (Object i = cur(); i != null; i = cur()) {
+                      i.hashCode();
+                    }
+                  }
+                  void nested(Object p, Object q) {
+                    p.hashCode();
+                    new Object() {
+                      void f() {
+                        p.hashCode();
+                        q.hashCode();
+                      }
+                    };
                   }
                 }
                 """))
@@ -1401,13 +1438,82 @@ public class RelationsTest {
             class A {
               Object o;
               static void sink(Object x) {}
-              void f(Object p, Object q) {
+              static native Object cur();
+              static native Object at(int i);
+              void again(Object p, Object q, Object[] a) {
                 p.hashCode();
                 oracles__.Id__.id__(p).hashCode();
-                o.hashCode();
-                oracles__.Id__.id__(this.o).hashCode();
                 sink((Object) q);
                 sink(oracles__.Id__.id__(q));
+                a[0].hashCode();
+                oracles__.Id__.id__(a[1]).hashCode();
+                A.cur().hashCode();
+                oracles__.Id__.id__(cur()).hashCode();
+                oracles__.Id__.id__(at(1)).hashCode();
+              }
+              void field() {
+                o.hashCode();
+              }
+              void loop(Object p) {
+                while (p != null) {
+                  Object v = oracles__.Id__.id__(cur());
+                  v.hashCode();
+                  p.hashCode();
+                  p = oracles__.Id__.id__(v);
+                }
+                while (o == null) {
+                  Object w = oracles__.Id__.id__(cur());
+                  w.hashCode();
+                  oracles__.Id__.id__(w).hashCode();
+                }
+              }
+              void loopVariables(Iterable<Object> all) {
+                for (Object e : all) {
+                  if (e == null) { oracles__.Id__.id__(e).hashCode(); }
+                }
+                for (Object i = oracles__.Id__.id__(cur()); i != null; i = oracles__.Id__.id__(cur())) {
+                  i.hashCode();
+                }
+              }
+              void nested(Object p, Object q) {
+                p.hashCode();
+                new Object() {
+                  void f() {
+                    oracles__.Id__.id__(p).hashCode();
+                    oracles__.Id__.id__(q).hashCode();
+                  }
+                };
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void genericIdentityWrapsAValueThatIsReadAgain() {
+    // A returned or assigned value teaches NullAway nothing about the expression.
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                class A {
+                  Object o;
+                  Object f(Object p) {
+                    Object v = p;
+                    o = p;
+                    if (v == p) return p;
+                    return o;
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              Object o;
+              Object f(Object p) {
+                Object v = oracles__.Id__.id__(p);
+                o = oracles__.Id__.id__(p);
+                if (v == p) return oracles__.Id__.id__(p);
+                return oracles__.Id__.id__(o);
               }
             }
             """);
@@ -1415,7 +1521,7 @@ public class RelationsTest {
 
   @Test
   public void genericIdentityLeavesTheReceiverAndTheKeyOfAReadThatYieldsAReference() {
-    // NullAway refines m.get(k) and a.o through facts it keys on m, k, and a.
+    // NullAway refines m.get(k) and a.o through facts it keys on m, k, and a; a.o is a field.
     assertThat(
             rewritten(
                 AttributedRelations.GENERIC_IDENTITY,
@@ -1436,7 +1542,7 @@ public class RelationsTest {
               Object o;
               void f(Map<String, Object> m, String k, A a) {
                 oracles__.Id__.id__(m.get(k)).hashCode();
-                oracles__.Id__.id__(a.o).hashCode();
+                a.o.hashCode();
               }
             }
             """);
@@ -1490,6 +1596,60 @@ public class RelationsTest {
                 c.init();
                 d.run();
                 oracles__.Id__.id__(e).plain();
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void genericIdentityLeavesTheFormsThatNullAwayRecognizes() {
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                import java.util.Map;
+                import java.util.stream.Stream;
+                class A {
+                  static void sink(Object x) {}
+                  static native Object castToNonNull(Object x);
+                  void stream(Stream<String> s, Stream<String> t) {
+                    s.filter(String::isBlank).count();
+                    sink(s.filter(String::isEmpty));
+                    sink(new Object() {});
+                    t.skip(1).count();
+                  }
+                  void key(Map<Object, Object> m, Object k, Object v) {
+                    m.containsKey(k);
+                    m.put(k.toString(), v);
+                    sink(Map.of(k, 1));
+                  }
+                  void boxed(int i, Object p) {
+                    sink(Integer.valueOf(i));
+                    castToNonNull(p);
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            import java.util.Map;
+            import java.util.stream.Stream;
+            class A {
+              static void sink(Object x) {}
+              static native Object castToNonNull(Object x);
+              void stream(Stream<String> s, Stream<String> t) {
+                s.filter(String::isBlank).count();
+                sink(s.filter(String::isEmpty));
+                sink(oracles__.Id__.id__(new Object() {}));
+                oracles__.Id__.id__(t.skip(1)).count();
+              }
+              void key(Map<Object, Object> m, Object k, Object v) {
+                m.containsKey(k);
+                m.put(k.toString(), oracles__.Id__.id__(v));
+                sink(Map.of(oracles__.Id__.id__(k), 1));
+              }
+              void boxed(int i, Object p) {
+                sink(Integer.valueOf(i));
+                castToNonNull(p);
               }
             }
             """);
@@ -1576,16 +1736,22 @@ public class RelationsTest {
   }
 
   @Test
-  public void genericIdentityLeavesThisTypeNamesAndAssignedFields() {
+  public void genericIdentityLeavesThisSuperAndTypeNames() {
     assertThat(
             rewritten(
                 AttributedRelations.GENERIC_IDENTITY,
                 """
                 class A {
                   int n;
-                  int f(A a, A b, String s) {
-                    a.n += 1;
-                    b.n++;
+                  int f(A a, A b, A c, String s) {
+                    Object v = this;
+                    v = A.class;
+                    v = (Object) null;
+                    a.n = 1;
+                    b.n += 1;
+                    c.n++;
+                    super.notify();
+                    ((Object) this).notify();
                     return this.hashCode() + Integer.parseInt(s);
                   }
                 }
@@ -1594,9 +1760,15 @@ public class RelationsTest {
             """
             class A {
               int n;
-              int f(A a, A b, String s) {
-                a.n += 1;
-                b.n++;
+              int f(A a, A b, A c, String s) {
+                Object v = this;
+                v = A.class;
+                v = oracles__.Id__.id__((Object) null);
+                oracles__.Id__.id__(a).n = 1;
+                oracles__.Id__.id__(b).n += 1;
+                oracles__.Id__.id__(c).n++;
+                super.notify();
+                ((Object) this).notify();
                 return this.hashCode() + Integer.parseInt(oracles__.Id__.id__(s));
               }
             }

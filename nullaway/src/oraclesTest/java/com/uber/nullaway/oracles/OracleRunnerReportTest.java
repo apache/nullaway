@@ -520,4 +520,158 @@ public class OracleRunnerReportTest {
             - nothing
             """);
   }
+
+  /** Returns the report of a comparison of {@code source} under {@code generic-identity}. */
+  private String reportOfGenericIdentity(String source) throws Exception {
+    OracleRunner runner = new OracleRunner(KnownFindings.parse(List.of()), new Compiler());
+    runner.check(
+        new Seed("A.java#a", ImmutableList.of(new Source("com/uber/A.java", source))),
+        List.of("jspecify-nullmarked"),
+        ImmutableList.of(AttributedRelations.GENERIC_IDENTITY),
+        false,
+        1,
+        0);
+    return writeReport(runner, 1);
+  }
+
+  @Test
+  public void nullAwayWarnsOnTheSameLinesAfterGenericIdentity() throws Exception {
+    // OK 1, INVALID 0, CRASH 0, TIMEOUT 0, Agree 1, Diverge 0
+    assertThat(
+            reportOfGenericIdentity(
+                """
+                package com.uber;
+                import org.jspecify.annotations.*;
+                @NullMarked class A {
+                  static void sink(Object o) {}
+                  void f(@Nullable Object p, @Nullable Object q, @Nullable Object r, @Nullable Object s) {
+                    sink(p); // a warning on both sides
+                    @Nullable Object v = q; // none
+                    if (r != null) { sink(r); } // none
+                    if (s == null) { s.hashCode(); } // a warning on both sides
+                  }
+                }
+                """))
+        .contains("| generic-identity | 1 | 0 | 0 | 0 | 1 | 0 |");
+  }
+
+  /**
+   * NullAway accepts each method because of a fact about an expression, or the form of one. A
+   * relation that wraps the expression adds a warning to the method. A new handler that relies on
+   * either needs a method here.
+   */
+  @Test
+  public void genericIdentityCutsNoFactThatNullAwayReads() throws Exception {
+    assertThat(
+            reportOfGenericIdentity(
+                """
+                package com.uber;
+                import com.uber.nullaway.annotations.*;
+                import java.util.*;
+                import java.util.function.*;
+                import java.util.stream.*;
+                import org.jspecify.annotations.*;
+                @NullMarked class A {
+                  @Nullable Object item;
+                  @Nullable A next;
+                  Object set;
+                  interface At { @Nullable Object at(long k); }
+                  static class Foo { @Nullable String bar; String baz = ""; }
+                  static @Nullable Object cur() { return null; }
+                  A() {
+                    inject(this);
+                    check();
+                  }
+                  private static void inject(A a) { a.set = ""; }
+                  private void check() { Objects.requireNonNull(set); }
+                  @RequiresNonNull("item") void run() {}
+                  @EnsuresNonNullIf("item") boolean has() { return item != null; }
+                  void arrayElement(@Nullable Object[] a) {
+                    a[0].hashCode();
+                    a[0].hashCode();
+                  }
+                  void staticCall() {
+                    A.cur().hashCode();
+                    A.cur().hashCode();
+                  }
+                  void constantsOfTwoTypes(At r) {
+                    r.at(0L).hashCode();
+                    r.at(0).hashCode();
+                  }
+                  void assignment(@Nullable String y) {
+                    @Nullable String x;
+                    if (Objects.equals(x = y, "a")) {
+                      x.hashCode();
+                    }
+                  }
+                  void loop(int i) {
+                    Object p = new Object();
+                    while (i-- > 0) {
+                      p.hashCode();
+                      p = cur();
+                      p.hashCode();
+                    }
+                  }
+                  void loopUpdate(@Nullable A n) {
+                    for (A q = n; q != null; q = q.next) {
+                      q.hashCode();
+                    }
+                    for (A q = n; ; q = q.next)
+                      q.hashCode();
+                  }
+                  void nestedClass(@Nullable Object p) {
+                    p.hashCode();
+                    new Object() {
+                      void f() {
+                        p.toString();
+                      }
+                    };
+                  }
+                  void requiredField() {
+                    if (Objects.nonNull(item)) {
+                      run();
+                    }
+                  }
+                  @EnsuresNonNull("item") void ensuredField() {
+                    item.hashCode();
+                  }
+                  @EnsuresNonNullIf("item") boolean castCondition() {
+                    return (Boolean) (item != null);
+                  }
+                  void castThis() {
+                    if (((A) this).has()) {
+                      item.hashCode();
+                    }
+                  }
+                  void receiverOfAContractMethod(A[] a) {
+                    if (a[0].has()) {
+                      a[0].item.hashCode();
+                    }
+                  }
+                  void mapKey(Map<Integer, Object> m, int i, Map<String, Object> n, String[] ks) {
+                    if (m.containsKey(Integer.valueOf(i))) {
+                      m.get(Integer.valueOf(i)).hashCode();
+                    }
+                    if (n.containsKey(ks[0])) {
+                      n.get(ks[0]).hashCode();
+                    }
+                  }
+                  void filteredStream(Stream<Foo> foos) {
+                    foos.filter(foo -> foo.bar != null).forEach(foo -> foo.bar.length());
+                  }
+                  void sortedStream(Stream<Foo> foos) {
+                    foos.filter(foo -> foo.bar != null).sorted().forEach(foo -> foo.bar.length());
+                  }
+                  Object functionObject(Stream<Foo> foos) {
+                    return foos.filter(foo -> foo.bar != null).map(
+                        new Function<Foo, Integer>() { public Integer apply(Foo f) { return f.bar.length(); } });
+                  }
+                  Object collector(Stream<Foo> foos) {
+                    return foos.filter(foo -> foo.bar != null).collect(
+                        Collectors.<Foo, String, Integer>toMap(f -> f.baz, f -> f.bar.length()));
+                  }
+                }
+                """))
+        .contains("| generic-identity | 1 | 0 | 0 | 0 | 1 | 0 |");
+  }
 }

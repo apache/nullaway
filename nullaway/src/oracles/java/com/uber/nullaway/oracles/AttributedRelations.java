@@ -21,14 +21,18 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.collect.ImmutableList;
 import com.sun.source.tree.AnnotationTree;
+import com.sun.source.tree.ArrayAccessTree;
 import com.sun.source.tree.AssignmentTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
-import com.sun.source.tree.CompoundAssignmentTree;
+import com.sun.source.tree.DoWhileLoopTree;
+import com.sun.source.tree.EnhancedForLoopTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.ForLoopTree;
 import com.sun.source.tree.IdentifierTree;
 import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -40,8 +44,8 @@ import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.Scope;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.TypeCastTree;
-import com.sun.source.tree.UnaryTree;
 import com.sun.source.tree.VariableTree;
+import com.sun.source.tree.WhileLoopTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
@@ -61,10 +65,10 @@ import java.lang.annotation.Target;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -73,10 +77,12 @@ import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.Name;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.element.TypeParameterElement;
+import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -218,21 +224,11 @@ final class AttributedRelations {
                 private final Set<Element> untyped = new HashSet<>();
 
                 private void cast(@Nullable ExpressionTree e) {
-                  if (e == null
-                      || parsed.start(e) < 0
-                      || parsed.end(e) < 0
-                      || parsed.textOf(e).contains("\n")) {
+                  TreePath path = pathToRewrite(parsed, getCurrentPath(), e);
+                  if (path == null) {
                     return;
                   }
-                  // Parentheses leave a poly expression a poly expression, so the checks apply to
-                  // what they enclose.
-                  TreePath path = new TreePath(getCurrentPath(), e);
-                  ExpressionTree inner = e;
-                  while (inner instanceof ParenthesizedTree parens) {
-                    inner = parens.getExpression();
-                    path = new TreePath(path, inner);
-                  }
-                  switch (inner.getKind()) {
+                  switch (path.getLeaf().getKind()) {
                     // A cast would replace the context that gives a lambda, a method reference, a
                     // conditional, or a generic call its target type.
                     case LAMBDA_EXPRESSION,
@@ -331,33 +327,55 @@ final class AttributedRelations {
    * Passes an expression through a generic identity method: {@code e} becomes {@code
    * oracles__.Id__.id__(e)}, where {@code id__} is {@code <X extends @Nullable Object> X id__(X x)}
    * in a {@code @NullMarked} unit the variant adds. NullAway infers {@code X}, nullness included,
-   * from the argument, so the call has the nullness of {@code e} at that point, the facts dataflow
-   * knows about {@code e} included.
+   * from the argument, and also from the target type where the call is itself an argument, a
+   * returned expression, or an assigned value. Elsewhere, such as at a receiver, the call has the
+   * nullness of {@code e} at that point, the facts dataflow knows about {@code e} included.
    *
-   * <p>The relation wraps the receiver of a method call or a field read that yields a primitive or
-   * nothing, a call argument, a returned expression, a variable initializer, and the right side of
-   * an assignment. NullAway refines the result of a call or a field read that yields a reference
+   * <p>The relation wraps a returned expression, a variable initializer, the right side of an
+   * assignment, an argument of a method or constructor call, and the receiver of a method call of
+   * type {@code void} or of a method call or field access of a primitive type. It does not test the
+   * receiver of a call or a field access that yields a reference: NullAway refines such a result
    * through facts it keys on the receiver, such as {@code map.get(k)} after {@code
-   * map.containsKey(k)}, and {@code id__(map).get(k)} matches none of them. For the same reason it
-   * leaves the receiver of a method annotated {@code @RequiresNonNull} or {@code @EnsuresNonNull},
-   * whose fields NullAway checks or refines through that receiver. It leaves out an expression of a
-   * primitive type, whose boxing would add a nullness of its own; a lambda, a method reference, a
-   * conditional or switch expression, a call that infers its own type arguments, and a diamond,
-   * which take their type from the target that the call replaces; {@code null}, a constant, {@code
-   * this}, and a type or package name; an annotation value and the qualifier of {@code super},
-   * where Java allows no method call; and an expression that spans several lines, since the call
-   * could move a warning to its first line.
+   * map.containsKey(k)}, and {@code id__(map).get(k)} matches none of them.
    *
-   * <p>A dereference or a null check of {@code id__(p)}, unlike one of {@code p}, refines no access
-   * path, so an access path {@code p}, such as a local, a field, or {@code a.b.c}, is wrapped only
-   * where it appears last in its method, and an argument of a call that is itself an access path,
-   * such as {@code k} in {@code map.get(k)}, is never wrapped, and neither is a constant such as
-   * {@code Long.valueOf(42)}, which NullAway reads as a key in {@code map.put(Long.valueOf(42),
-   * v)}. An operand of {@code == null} is never wrapped, and neither is an assigned variable.
+   * <p>A dereference or a null check of {@code id__(e)}, unlike one of {@code e}, teaches NullAway
+   * nothing about {@code e}. So a receiver or an argument stays as it is where NullAway may read
+   * that fact later:
+   *
+   * <ul>
+   *   <li>A field is never wrapped there, since a contract annotation, a constructor, or an
+   *       initializer may read its nullness where no code names it. A lost warning about a field
+   *       that is dereferenced or passed therefore goes unseen.
+   *   <li>A variable or the result of a call is wrapped only if the same method, constructor,
+   *       initializer, or field declaration does not name the variable or the called method again:
+   *       after the expression, or anywhere in a loop around it that does not declare the variable
+   *       anew in each iteration.
+   * </ul>
+   *
+   * <p>The relation also leaves out what NullAway recognizes by its form: {@code this}, also under
+   * a cast; the receiver of a method annotated {@code @RequiresNonNull} or {@code @EnsuresNonNull};
+   * a receiver or an argument that holds a function, such as a filtered stream; the first argument
+   * of a method of {@code Map}; a {@code valueOf} call as an argument; and the arguments of {@code
+   * castToNonNull}.
+   *
+   * <p>In every position it leaves out:
+   *
+   * <ul>
+   *   <li>an expression of a primitive type, whose boxing would add a nullness of its own;
+   *   <li>a lambda, a method reference, a conditional or switch expression, an array initializer, a
+   *       call that infers its own type arguments, and a diamond, which take their type from the
+   *       target that {@code id__} replaces;
+   *   <li>{@code null}, a constant, and a type or package name;
+   *   <li>an annotation value and the qualifier of {@code super}, where Java allows no method call;
+   *       and
+   *   <li>an expression that spans several lines, since the call could move a warning to its first
+   *       line.
+   * </ul>
    *
    * <p>Where NullAway infers {@code X} from the target, it reports a nullable {@code e} at the
    * argument of {@code id__}, or as an inference failure, in place of the warning the target gave
-   * on {@code e}, so the pair compares only the lines that carry a warning.
+   * on {@code e}. So only the lines that carry a warning are compared, and a line that loses one of
+   * two warnings counts as agreement.
    *
    * <p>The relation applies only where NullAway runs in JSpecify mode. Elsewhere it does not infer
    * the type argument of a generic call, and {@code id__(e)} is non-null whatever {@code e} is.
@@ -367,7 +385,7 @@ final class AttributedRelations {
           new Attributed(
               "generic-identity",
               (unit, parsed, trees, types, changes) ->
-                  new IdentityWrapper(unit, parsed, trees, lastUses(parsed, trees), changes)
+                  new IdentityWrapper(unit, parsed, trees, types, namings(parsed, trees), changes)
                       .scan(parsed.unit(), null)));
 
   /**
@@ -406,19 +424,16 @@ final class AttributedRelations {
   }
 
   /**
-   * Returns, for each scope of {@code parsed} and each access path in it, the start position of the
-   * last appearance of that path. A scope is the nearest enclosing method or, outside a method,
-   * class; lambdas share the scope of the method they are in.
+   * Returns the positions at which {@code parsed} names each variable, field, and method: the ends
+   * of the identifiers and member selections that refer to it.
    */
-  private static Map<Tree, Map<List<Object>, Integer>> lastUses(ParsedUnit parsed, Trees trees) {
-    IdentityHashMap<Tree, Map<List<Object>, Integer>> result = new IdentityHashMap<>();
+  private static Map<Element, NavigableSet<Integer>> namings(ParsedUnit parsed, Trees trees) {
+    Map<Element, NavigableSet<Integer>> result = new HashMap<>();
     new TreePathScanner<Void, Void>() {
       private void record(Tree t) {
-        ImmutableList<Object> key = accessPath(getCurrentPath(), trees);
-        if (key != null) {
-          result
-              .computeIfAbsent(scopeOf(getCurrentPath()), s -> new HashMap<>())
-              .merge(key, parsed.start(t), Math::max);
+        Element element = trees.getElement(getCurrentPath());
+        if (element instanceof VariableElement || element instanceof ExecutableElement) {
+          result.computeIfAbsent(element, e -> new TreeSet<>()).add(parsed.end(t));
         }
       }
 
@@ -433,204 +448,172 @@ final class AttributedRelations {
         record(t);
         return super.visitMemberSelect(t, null);
       }
-
-      @Override
-      public Void visitMethodInvocation(MethodInvocationTree t, Void unused) {
-        record(t);
-        return super.visitMethodInvocation(t, null);
-      }
     }.scan(parsed.unit(), null);
     return result;
   }
-
-  /** Returns the nearest method or class enclosing {@code path}. */
-  private static Tree scopeOf(TreePath path) {
-    for (TreePath p = path; p != null; p = p.getParentPath()) {
-      if (p.getLeaf() instanceof MethodTree || p.getLeaf() instanceof ClassTree) {
-        return p.getLeaf();
-      }
-    }
-    return path.getCompilationUnit();
-  }
-
-  /**
-   * Returns the constant the expression at {@code path} evaluates to, as a key of an access path,
-   * or null if it is not one. A {@code valueOf} of a boxed type applied to a constant is a
-   * constant, the boxed value, and parentheses and casts read the constant they enclose.
-   */
-  private static @Nullable Object constant(TreePath path, Trees trees) {
-    Tree leaf = path.getLeaf();
-    if (leaf instanceof ParenthesizedTree parens) {
-      return constant(new TreePath(path, parens.getExpression()), trees);
-    }
-    if (leaf instanceof TypeCastTree cast) {
-      return constant(new TreePath(path, cast.getExpression()), trees);
-    }
-    Type type = ((JCTree.JCExpression) leaf).type;
-    if (type != null && type.constValue() != null) {
-      return type.constValue();
-    }
-    if (leaf instanceof MethodInvocationTree call
-        && call.getArguments().size() == 1
-        && trees.getElement(path) instanceof ExecutableElement method
-        && method.getSimpleName().contentEquals("valueOf")
-        && method.getModifiers().contains(Modifier.STATIC)
-        && method.getEnclosingElement() instanceof TypeElement owner
-        && BOXED.contains(owner.getQualifiedName().toString())) {
-      Object value = constant(new TreePath(path, call.getArguments().get(0)), trees);
-      return value == null ? null : List.of(owner, value);
-    }
-    return null;
-  }
-
-  private static final Set<String> BOXED =
-      Set.of(
-          "java.lang.Boolean",
-          "java.lang.Byte",
-          "java.lang.Character",
-          "java.lang.Short",
-          "java.lang.Integer",
-          "java.lang.Long",
-          "java.lang.Float",
-          "java.lang.Double");
-
-  /**
-   * Returns the access path the expression at {@code path} reads, as the symbols along it, or null
-   * if it reads none. An access path is a local variable or parameter, {@code this}, a field read
-   * from an access path or from a static context, or a call of a method on an access path whose
-   * arguments are all constants, such as {@code a.b().c} or {@code map.get("k")}, or a {@code get}
-   * whose one argument is an access path, such as {@code map.get(k)}; NullAway tracks the nullness
-   * of each of them through dataflow. Parentheses and casts read the path they enclose, and {@code
-   * Long.valueOf(42)} counts as a constant, as NullAway reads it.
-   */
-  private static @Nullable ImmutableList<Object> accessPath(TreePath path, Trees trees) {
-    Tree leaf = path.getLeaf();
-    if (leaf instanceof ParenthesizedTree parens) {
-      return accessPath(new TreePath(path, parens.getExpression()), trees);
-    }
-    if (leaf instanceof TypeCastTree cast) {
-      return accessPath(new TreePath(path, cast.getExpression()), trees);
-    }
-    if (leaf instanceof IdentifierTree id && id.getName().contentEquals("this")) {
-      return ImmutableList.of("this");
-    }
-    if (leaf instanceof MethodInvocationTree call) {
-      ImmutableList<Object> receiver;
-      if (call.getMethodSelect() instanceof MemberSelectTree select) {
-        receiver =
-            accessPath(new TreePath(new TreePath(path, select), select.getExpression()), trees);
-      } else {
-        Element method = trees.getElement(path);
-        receiver =
-            method != null && method.getModifiers().contains(Modifier.STATIC)
-                ? ImmutableList.of()
-                : ImmutableList.of("this");
-      }
-      if (receiver == null) {
-        return null;
-      }
-      ImmutableList.Builder<Object> key = ImmutableList.builder().addAll(receiver);
-      key.add(trees.getElement(path));
-      // Besides constants, the argument of a one-argument get, such as Map.get, may be an access
-      // path.
-      boolean mapGet =
-          call.getArguments().size() == 1
-              && call.getMethodSelect() instanceof MemberSelectTree select
-              && select.getIdentifier().contentEquals("get");
-      for (ExpressionTree arg : call.getArguments()) {
-        TreePath argPath = new TreePath(path, arg);
-        Object value = constant(argPath, trees);
-        if (value == null && mapGet) {
-          value = accessPath(argPath, trees);
-        }
-        if (value == null) {
-          return null;
-        }
-        key.add(value);
-      }
-      return key.build();
-    }
-    if (!(leaf instanceof IdentifierTree) && !(leaf instanceof MemberSelectTree)) {
-      return null;
-    }
-    Element element = trees.getElement(path);
-    if (element == null) {
-      return null;
-    }
-    switch (element.getKind()) {
-      case LOCAL_VARIABLE, PARAMETER, EXCEPTION_PARAMETER, RESOURCE_VARIABLE, BINDING_VARIABLE -> {
-        return ImmutableList.of(element);
-      }
-      case FIELD, ENUM_CONSTANT -> {
-        if (element.getModifiers().contains(Modifier.STATIC)) {
-          return ImmutableList.of(element);
-        }
-        ImmutableList<Object> receiver =
-            leaf instanceof MemberSelectTree select
-                ? accessPath(new TreePath(path, select.getExpression()), trees)
-                : ImmutableList.of("this");
-        if (receiver == null) {
-          return null;
-        }
-        ImmutableList.Builder<Object> key = ImmutableList.builder().addAll(receiver);
-        key.add(element);
-        return key.build();
-      }
-      default -> {
-        return null;
-      }
-    }
-  }
-
-  private static final Set<Tree.Kind> INCREMENTS =
-      Set.of(
-          Tree.Kind.PREFIX_INCREMENT,
-          Tree.Kind.PREFIX_DECREMENT,
-          Tree.Kind.POSTFIX_INCREMENT,
-          Tree.Kind.POSTFIX_DECREMENT);
 
   /** Adds the changes of {@link #GENERIC_IDENTITY} for one unit. */
   private static final class IdentityWrapper extends TreePathScanner<Void, Void> {
     private final int unit;
     private final ParsedUnit parsed;
     private final Trees trees;
-    private final Map<Tree, Map<List<Object>, Integer>> lastUses;
+    private final Types types;
+    private final Map<Element, NavigableSet<Integer>> namings;
     private final List<Change> changes;
 
     IdentityWrapper(
         int unit,
         ParsedUnit parsed,
         Trees trees,
-        Map<Tree, Map<List<Object>, Integer>> lastUses,
+        Types types,
+        Map<Element, NavigableSet<Integer>> namings,
         List<Change> changes) {
       this.unit = unit;
       this.parsed = parsed;
       this.trees = trees;
-      this.lastUses = lastUses;
+      this.types = types;
+      this.namings = namings;
       this.changes = changes;
     }
 
-    private void wrap(@Nullable ExpressionTree e) {
-      wrap(getCurrentPath(), e);
+    /**
+     * Wraps {@code e}, a receiver or an argument and a child of the tree at {@code parent}, unless
+     * NullAway may read a fact that the call or the field access gives it about {@code e}, or a
+     * function that {@code e} holds.
+     */
+    private void wrapUse(TreePath parent, ExpressionTree e) {
+      if (!holdsFunction(e) && !isReadAgain(new TreePath(parent, e))) {
+        wrapValue(parent, e);
+      }
+    }
+
+    /**
+     * Returns whether {@code e} is a function or takes one, itself or in the chain of calls it
+     * ends. NullAway's handlers for streams look for the function, and for the {@code filter}
+     * before it, in the source of the chain.
+     */
+    private static boolean holdsFunction(ExpressionTree e) {
+      ExpressionTree value = withoutCasts(e);
+      if (value instanceof MethodInvocationTree call) {
+        return call.getArguments().stream().anyMatch(IdentityWrapper::holdsFunction)
+            || (call.getMethodSelect() instanceof MemberSelectTree select
+                && holdsFunction(select.getExpression()));
+      }
+      return value instanceof LambdaExpressionTree
+          || value instanceof MemberReferenceTree
+          || (value instanceof NewClassTree newClass
+              && newClass.getClassBody() != null
+              && newClass.getClassBody().getMembers().stream()
+                  .anyMatch(m -> m instanceof MethodTree method && method.getReturnType() != null));
+    }
+
+    /**
+     * Returns whether NullAway may later read a fact about the expression at {@code path} that it
+     * learns where the expression is used as a receiver or an argument. That holds for every field,
+     * since a contract annotation, a constructor, or an initializer may read its nullness where no
+     * code names it. It holds for a variable or a call if the innermost member around the
+     * expression, with the classes nested in that member, names the variable or the method again:
+     * after the expression, or before it in a loop that runs both.
+     */
+    private boolean isReadAgain(TreePath path) {
+      Tree use = path.getLeaf();
+      TreePath read = path;
+      for (Tree next = use; next != null; next = operand(next)) {
+        read = new TreePath(read, next);
+      }
+      Element element = trees.getElement(read);
+      NavigableSet<Integer> named = element == null ? null : namings.get(element);
+      if (named == null) {
+        return false;
+      }
+      if (element.getKind().isField()) {
+        return true;
+      }
+      for (TreePath p = path; p.getParentPath() != null; p = p.getParentPath()) {
+        Tree tree = p.getLeaf();
+        Tree repeated = repeatedPart(tree);
+        if (repeated != null
+            && !(element instanceof Symbol.VarSymbol local && local.pos >= parsed.start(repeated))
+            && !named.subSet(parsed.start(tree), parsed.start(use)).isEmpty()) {
+          return true;
+        }
+        if (p.getParentPath().getLeaf() instanceof ClassTree) {
+          Integer next = named.higher(parsed.end(use));
+          return next != null && next <= parsed.end(tree);
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Returns the part of {@code t} that names what {@code t} reads, if {@code t} only converts it,
+     * assigns it, or takes an element of it, or null for any other tree.
+     */
+    private static @Nullable Tree operand(Tree t) {
+      if (t instanceof ParenthesizedTree parens) {
+        return parens.getExpression();
+      }
+      if (t instanceof TypeCastTree cast) {
+        return cast.getExpression();
+      }
+      if (t instanceof AssignmentTree assignment) {
+        return assignment.getVariable();
+      }
+      if (t instanceof ArrayAccessTree access) {
+        return access.getExpression();
+      }
+      return null;
+    }
+
+    /**
+     * Returns the part of {@code t} whose variables are new in each iteration if {@code t} is a
+     * loop, or null for any other tree. It is the body, and for an enhanced {@code for} it starts
+     * at the variable of the loop.
+     */
+    private static @Nullable Tree repeatedPart(Tree t) {
+      if (t instanceof ForLoopTree loop) {
+        return loop.getStatement();
+      }
+      if (t instanceof EnhancedForLoopTree loop) {
+        return loop.getVariable();
+      }
+      if (t instanceof WhileLoopTree loop) {
+        return loop.getStatement();
+      }
+      if (t instanceof DoWhileLoopTree loop) {
+        return loop.getStatement();
+      }
+      return null;
+    }
+
+    /** Returns {@code e} without the parentheses and casts around it. */
+    private static ExpressionTree withoutCasts(ExpressionTree e) {
+      ExpressionTree result = e;
+      while (true) {
+        if (result instanceof ParenthesizedTree parens) {
+          result = parens.getExpression();
+        } else if (result instanceof TypeCastTree cast) {
+          result = cast.getExpression();
+        } else {
+          return result;
+        }
+      }
+    }
+
+    private void wrapValue(@Nullable ExpressionTree e) {
+      wrapValue(getCurrentPath(), e);
     }
 
     /**
      * Wraps {@code e}, a child of the tree at {@code parent}, unless {@link #GENERIC_IDENTITY}
-     * leaves it out.
+     * leaves out an expression of its form in every position.
      */
-    private void wrap(TreePath parent, @Nullable ExpressionTree e) {
-      if (e == null
-          || parsed.start(e) < 0
-          || parsed.end(e) < 0
-          || parsed.textOf(e).contains("\n")) {
+    private void wrapValue(TreePath parent, @Nullable ExpressionTree e) {
+      TreePath path = pathToRewrite(parsed, parent, e);
+      if (path == null) {
         return;
       }
-      TreePath path = new TreePath(parent, e);
-      ExpressionTree inner = e;
-      while (inner instanceof ParenthesizedTree parens) {
-        inner = parens.getExpression();
-        path = new TreePath(path, inner);
-      }
+      ExpressionTree inner = (ExpressionTree) path.getLeaf();
       switch (inner.getKind()) {
         case LAMBDA_EXPRESSION,
             MEMBER_REFERENCE,
@@ -657,44 +640,39 @@ final class AttributedRelations {
       if (element instanceof TypeElement || element instanceof PackageElement) {
         return;
       }
-      if (inner instanceof IdentifierTree id
-          && (id.getName().contentEquals("this") || id.getName().contentEquals("super"))) {
+      // A cast hides neither this nor the facts of a condition from NullAway.
+      ExpressionTree value = withoutCasts(inner);
+      if ((value instanceof IdentifierTree id && isKeyword(id.getName()))
+          || (value instanceof MemberSelectTree select && isKeyword(select.getIdentifier()))) {
         return;
       }
-      if (inner instanceof MemberSelectTree select
-          && (select.getIdentifier().contentEquals("this")
-              || select.getIdentifier().contentEquals("super")
-              || select.getIdentifier().contentEquals("class"))) {
+      if (!isReference(inner)
+          || (!isReference(value) && value.getKind() != Tree.Kind.NULL_LITERAL)) {
         return;
-      }
-      Type type = ((JCTree.JCExpression) inner).type;
-      if (type == null
-          || constant(path, trees) != null
-          || type.isErroneous()
-          || type.getKind().isPrimitive()
-          || type.getKind() == TypeKind.VOID
-          || type.getKind() == TypeKind.NULL) {
-        return;
-      }
-      ImmutableList<Object> key = accessPath(path, trees);
-      if (key != null) {
-        ExpressionTree read = inner;
-        while (read instanceof TypeCastTree || read instanceof ParenthesizedTree) {
-          read =
-              read instanceof TypeCastTree cast
-                  ? cast.getExpression()
-                  : ((ParenthesizedTree) read).getExpression();
-        }
-        Integer last = lastUses.getOrDefault(scopeOf(path), Map.of()).get(key);
-        if (last == null || last != parsed.start(read)) {
-          return;
-        }
       }
       changes.add(
           Change.of(
               unit,
               new TextEdit(parsed.start(e), parsed.start(e), IDENTITY_CALL),
               new TextEdit(parsed.end(e), parsed.end(e), ")")));
+    }
+
+    /**
+     * Returns whether {@code e} has a reference type and is neither a constant nor {@code null}.
+     */
+    private static boolean isReference(ExpressionTree e) {
+      Type type = ((JCTree.JCExpression) e).type;
+      return type != null
+          && type.constValue() == null
+          && !type.isErroneous()
+          && !type.isPrimitiveOrVoid()
+          && type.getKind() != TypeKind.NULL;
+    }
+
+    private static boolean isKeyword(Name name) {
+      return name.contentEquals("this")
+          || name.contentEquals("super")
+          || name.contentEquals("class");
     }
 
     /**
@@ -724,12 +702,32 @@ final class AttributedRelations {
       if (t.getMethodSelect() instanceof MemberSelectTree select
           && yieldsNoReference()
           && !readsReceiverFields()) {
-        wrap(new TreePath(getCurrentPath(), select), select.getExpression());
+        wrapUse(new TreePath(getCurrentPath(), select), select.getExpression());
       }
-      if (accessPath(getCurrentPath(), trees) == null) {
-        t.getArguments().forEach(this::wrap);
+      // NullAway recognizes the key of a Map method, and the argument of castToNonNull, by its
+      // form.
+      Element method = trees.getElement(getCurrentPath());
+      if (method == null || !method.getSimpleName().contentEquals("castToNonNull")) {
+        t.getArguments().stream()
+            .skip(method != null && isMapMethod(method) ? 1 : 0)
+            .filter(e -> !isBoxing(e))
+            .forEach(e -> wrapUse(getCurrentPath(), e));
       }
       return super.visitMethodInvocation(t, null);
+    }
+
+    /** Returns whether {@code e} calls a method named {@code valueOf}. */
+    private static boolean isBoxing(ExpressionTree e) {
+      return withoutCasts(e) instanceof MethodInvocationTree call
+          && call.getMethodSelect() instanceof MemberSelectTree select
+          && select.getIdentifier().contentEquals("valueOf");
+    }
+
+    /** Returns whether {@code method} is an instance method of a {@code Map}. */
+    private boolean isMapMethod(Element method) {
+      return !method.getModifiers().contains(Modifier.STATIC)
+          && types.closure(((Symbol) method).owner.type).stream()
+              .anyMatch(t -> t.tsym.getQualifiedName().contentEquals("java.util.Map"));
     }
 
     /** Does not descend: an annotation value is an assignment that admits no method call. */
@@ -740,7 +738,7 @@ final class AttributedRelations {
 
     @Override
     public Void visitNewClass(NewClassTree t, Void unused) {
-      t.getArguments().forEach(this::wrap);
+      t.getArguments().forEach(e -> wrapUse(getCurrentPath(), e));
       return super.visitNewClass(t, null);
     }
 
@@ -749,43 +747,54 @@ final class AttributedRelations {
       Tree parent = getCurrentPath().getParentPath().getLeaf();
       boolean methodSelect =
           parent instanceof MethodInvocationTree call && call.getMethodSelect().equals(t);
-      boolean assigned =
-          (parent instanceof AssignmentTree a && a.getVariable().equals(t))
-              || (parent instanceof CompoundAssignmentTree c && c.getVariable().equals(t))
-              || (parent instanceof UnaryTree u
-                  && u.getExpression().equals(t)
-                  && INCREMENTS.contains(u.getKind()));
       Element element = trees.getElement(getCurrentPath());
       if (!methodSelect
-          && !assigned
           && element != null
           && element.getKind() == ElementKind.FIELD
           && !element.getModifiers().contains(Modifier.STATIC)
           && yieldsNoReference()) {
-        wrap(t.getExpression());
+        wrapUse(getCurrentPath(), t.getExpression());
       }
       return super.visitMemberSelect(t, null);
     }
 
     @Override
     public Void visitReturn(ReturnTree t, Void unused) {
-      wrap(t.getExpression());
+      wrapValue(t.getExpression());
       return super.visitReturn(t, null);
     }
 
     @Override
     public Void visitVariable(VariableTree t, Void unused) {
       if ((((JCTree.JCVariableDecl) t).mods.flags & Flags.ENUM) == 0) {
-        wrap(t.getInitializer());
+        wrapValue(t.getInitializer());
       }
       return super.visitVariable(t, null);
     }
 
     @Override
     public Void visitAssignment(AssignmentTree t, Void unused) {
-      wrap(t.getExpression());
+      wrapValue(t.getExpression());
       return super.visitAssignment(t, null);
     }
+  }
+
+  /**
+   * Returns the path of {@code e}, a child of the tree at {@code parent}, without the parentheses
+   * around it, or null if {@code e} is null, has no position in the source, or spans several lines,
+   * where a rewrite could move a warning to another line. Parentheses leave a poly expression a
+   * poly expression, so a relation decides by what they enclose.
+   */
+  private static @Nullable TreePath pathToRewrite(
+      ParsedUnit parsed, TreePath parent, @Nullable ExpressionTree e) {
+    if (e == null || parsed.start(e) < 0 || parsed.end(e) < 0 || parsed.textOf(e).contains("\n")) {
+      return null;
+    }
+    TreePath path = new TreePath(parent, e);
+    while (path.getLeaf() instanceof ParenthesizedTree parens) {
+      path = new TreePath(path, parens.getExpression());
+    }
+    return path;
   }
 
   /**
