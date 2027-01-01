@@ -37,12 +37,14 @@ import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
+import com.uber.nullaway.Config;
 import com.uber.nullaway.LibraryModels.PolyNullLocation;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.Nullness;
 import com.uber.nullaway.handlers.Handler;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.lang.model.element.Element;
 import org.jspecify.annotations.Nullable;
 import org.junit.Test;
 
@@ -98,6 +100,26 @@ public class GenericInferencePerformanceTests {
                   return choice ? result : result;
                 });
               }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void repeatedQueriesWalkAChainOfTypeVariableBoundsOnce() {
+    CompilationTestHelper.newInstance(BoundWorkChecker.class, getClass())
+        .setArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<
+                A extends @Nullable Object, B extends A, C extends B, D extends C, E extends D> {
+              void nullableBounds(A a, B b, C c, D d, E e) {}
             }
             """)
         .doTest();
@@ -169,6 +191,57 @@ public class GenericInferencePerformanceTests {
               .orElseThrow();
       assertThat(executableTypes.get()).isAtMost(maxLookupsPerCall * scanner.calls);
       assertThat(executableTypes.get()).isAtLeast(scanner.calls);
+      return NO_MATCH;
+    }
+  }
+
+  /**
+   * Counts the links that queries about the bounds of type variables visit through {@link
+   * Handler#onOverrideClassTypeVariableUpperBound}.
+   */
+  @BugPattern(summary = "Checks reuse of the nullness of bounds", severity = SUGGESTION)
+  public static final class BoundWorkChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      if (!tree.getName().contentEquals("nullableBounds")) {
+        return NO_MATCH;
+      }
+      Config config = new NullAway(state.errorProneOptions().getFlags()).getConfig();
+      List<Element> typeVariables =
+          tree.getParameters().stream()
+              .map(parameter -> (Element) ASTHelpers.getType(parameter).asElement())
+              .toList();
+      Element declaresNullableBound = typeVariables.get(0);
+      for (int handlerNumber = 1; handlerNumber <= 2; handlerNumber++) {
+        AtomicInteger visitedLinks = new AtomicInteger();
+        Handler handler =
+            new Handler() {
+              @Override
+              public boolean onOverrideClassTypeVariableUpperBound(String className, int index) {
+                visitedLinks.incrementAndGet();
+                return false;
+              }
+            };
+        for (int query = 1; query <= 3; query++) {
+          for (Element typeVariable : typeVariables) {
+            assertWithMessage("bound of %s admits null, query %s", typeVariable, query)
+                .that(GenericsUtils.upperBoundIsNullable(typeVariable, config, handler, state))
+                .isTrue();
+            assertWithMessage("nullable bound reached from %s, query %s", typeVariable, query)
+                .that(
+                    GenericsUtils.typeVariableWithNullableBound(
+                        typeVariable, config, handler, state))
+                .isEqualTo(declaresNullableBound);
+          }
+        }
+        // the nullness of a bound takes one visit per type variable, and so does the search for
+        // the declaration, which reads the @Nullable of A before it asks the handler
+        assertWithMessage("links visited with handler %s", handlerNumber)
+            .that(visitedLinks.get())
+            .isEqualTo(typeVariables.size() + (typeVariables.size() - 1));
+      }
       return NO_MATCH;
     }
   }

@@ -35,6 +35,7 @@ import com.sun.tools.javac.code.Type.ClassType;
 import com.sun.tools.javac.code.Type.WildcardType;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.ListBuffer;
 import com.uber.nullaway.CodeAnnotationInfo;
 import com.uber.nullaway.Config;
@@ -45,6 +46,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeVariable;
@@ -507,6 +509,21 @@ public class GenericsUtils {
    */
   static boolean upperBoundIsNullable(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, handler, state);
+    Boolean cached = cache == null ? null : cache.nullable.get(typeVarElement);
+    if (cached != null) {
+      return cached;
+    }
+    boolean nullable = computeUpperBoundIsNullable(typeVarElement, config, handler, state);
+    if (cache != null) {
+      cache.nullable.put(typeVarElement, nullable);
+    }
+    return nullable;
+  }
+
+  /** Computes the result of {@link #upperBoundIsNullable} for one link of a chain of bounds. */
+  private static boolean computeUpperBoundIsNullable(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
     if (declaredUpperBoundIsNullable(typeVarElement, config, handler, state)) {
       return true;
     }
@@ -562,6 +579,24 @@ public class GenericsUtils {
    */
   static @Nullable Element typeVariableWithNullableBound(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, handler, state);
+    Optional<Element> cached = cache == null ? null : cache.withNullableBound.get(typeVarElement);
+    if (cached != null) {
+      return cached.orElse(null);
+    }
+    Element result = computeTypeVariableWithNullableBound(typeVarElement, config, handler, state);
+    if (cache != null) {
+      cache.withNullableBound.put(typeVarElement, Optional.ofNullable(result));
+    }
+    return result;
+  }
+
+  /**
+   * Computes the result of {@link #typeVariableWithNullableBound} for one link of a chain of
+   * bounds.
+   */
+  private static @Nullable Element computeTypeVariableWithNullableBound(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
     Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
     if (isAnnotatedAsNullable(upperBound, config)
         || libraryModelMakesBoundNullable(typeVarElement, handler, state)) {
@@ -570,6 +605,51 @@ public class GenericsUtils {
     return !hasNullnessAnnotation(upperBound, config) && upperBound.getKind() == TypeKind.TYPEVAR
         ? typeVariableWithNullableBound(upperBound.asElement(), config, handler, state)
         : null;
+  }
+
+  /**
+   * The bound nullness of each declared type variable, computed once per compiler context, since
+   * the code being checked can pass values of the same type variable to any number of calls.
+   */
+  private static final class BoundNullness {
+    private static final Context.Key<BoundNullness> KEY = new Context.Key<>();
+
+    /** The handler whose models the results depend on. */
+    private Handler handler;
+
+    /** Results of {@link #upperBoundIsNullable}. */
+    private final IdentityHashMap<Element, Boolean> nullable = new IdentityHashMap<>();
+
+    /** Results of {@link #typeVariableWithNullableBound}. */
+    private final IdentityHashMap<Element, Optional<Element>> withNullableBound =
+        new IdentityHashMap<>();
+
+    private BoundNullness(Handler handler) {
+      this.handler = handler;
+    }
+
+    /**
+     * Returns the results computed with {@code handler}, or {@code null} where {@code
+     * typeVarElement} is a capture or an inference variable of one call, which no later lookup
+     * would find.
+     */
+    static @Nullable BoundNullness forDeclaration(
+        Element typeVarElement, Handler handler, VisitorState state) {
+      if (typeVarElement instanceof FreshTypeVariableSymbol
+          || typeVarElement.asType() instanceof CapturedType) {
+        return null;
+      }
+      BoundNullness cache = state.context.get(KEY);
+      if (cache == null) {
+        cache = new BoundNullness(handler);
+        state.context.put(KEY, cache);
+      } else if (!cache.handler.equals(handler)) {
+        cache.handler = handler;
+        cache.nullable.clear();
+        cache.withNullableBound.clear();
+      }
+      return cache;
+    }
   }
 
   /** Returns true if a library model overrides the upper bound of the given type variable. */
