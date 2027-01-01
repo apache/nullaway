@@ -188,6 +188,14 @@ public class CompilerTest {
     assertThat(outcome.detail()).startsWith("java.lang.InternalError: first line\nsecond line\n");
   }
 
+  /** javac drops a line feed at the end of a message, and so leaves half of a Windows line end. */
+  @Test
+  public void aCarriageReturnAtTheEndOfTheDetailIsDropped() {
+    Compiler.Outcome outcome =
+        new Compiler.Outcome(Compiler.Status.CRASH, ImmutableList.of(), "first\r\nlast\r");
+    assertThat(outcome.detail()).isEqualTo("first\nlast");
+  }
+
   @Test
   public void aCheckerThatCannotBeCreatedIsACrash() {
     assertCrash(UninstantiableChecker.class, "CompilerTest$UninstantiableChecker.<init>(");

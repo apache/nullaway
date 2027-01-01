@@ -91,7 +91,7 @@ final class Compiler {
   record Outcome(Status status, ImmutableList<Warning> warnings, String detail) {
     Outcome {
       // javac and printStackTrace end a line with the separator of the platform.
-      detail = detail.replace("\r\n", "\n");
+      detail = detail.replace("\r", "");
     }
   }
 
