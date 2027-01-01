@@ -32,8 +32,8 @@ import org.junit.Assume;
 import org.junit.Test;
 
 @SkipBytecodeTestMode(
-    "most tests expect an AssertionError from a single-file snippet, which bytecode mode skips with"
-        + " an AssumptionViolatedException instead")
+    "every snippet here is a single file, so a test that expects an AssertionError would get the"
+        + " AssumptionViolatedException of the bytecode mode skip instead")
 public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
 
   @Test
