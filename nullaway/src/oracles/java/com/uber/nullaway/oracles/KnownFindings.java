@@ -46,8 +46,9 @@ import java.util.regex.Pattern;
  * for the seed, {@code right} for the rewrite), and the warning's message template: the message
  * with the parts a rewrite may change masked, as {@code new-findings.tsv} prints it. {@code
  * VERDICT} is an issue number such as {@code #1993}, {@code pending} for a defect not filed yet, or
- * {@code noise} for a crash or a divergence the harness or a test fixture causes rather than
- * NullAway. {@code NOTE} is free text, and {@code pending} and {@code noise} require one.
+ * {@code noise} for a finding that is not a NullAway defect, because the harness or a test fixture
+ * causes it or because NullAway behaves as designed. {@code NOTE} is free text, and {@code pending}
+ * and {@code noise} require one.
  */
 final class KnownFindings {
 

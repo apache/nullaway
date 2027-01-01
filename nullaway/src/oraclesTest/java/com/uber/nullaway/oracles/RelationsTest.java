@@ -410,7 +410,7 @@ public class RelationsTest {
 
   @Test
   public void simpleNamesShortenTheSupertypeOfAnAnonymousClass() {
-    // The rewrite threw StringIndexOutOfBoundsException on the trees javac synthesizes for it.
+    // javac synthesizes trees for it whose positions do not span their text.
     assertThat(
             rewritten(
                 ImportRelations.SIMPLE_NAMES,

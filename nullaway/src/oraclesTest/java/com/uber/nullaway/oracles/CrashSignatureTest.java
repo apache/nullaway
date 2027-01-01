@@ -140,7 +140,7 @@ public class CrashSignatureTest {
   }
 
   @Test
-  public void theOrdinalsJavacGivesLambdasAndAnonymousClassesAreMasked() {
+  public void theOrdinalJavacGivesAnAnonymousClassIsMasked() {
     String detail =
         """
         java.lang.NullPointerException

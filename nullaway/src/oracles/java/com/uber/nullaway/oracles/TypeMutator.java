@@ -60,9 +60,10 @@ import org.jspecify.annotations.Nullable;
  *   <li>a lambda's explicitly typed parameters lose their types, and implicitly typed ones are
  *       declared with {@code var};
  *   <li>an expression that is returned, initializes a variable, or is passed as an argument is
- *       wrapped in a generic call: {@code Objects.requireNonNull}, {@code Optional.ofNullable(..)
- *       .orElseThrow()}, or {@code Collections.singletonList(..).get(0)}; a returned expression may
- *       instead move into a {@code Supplier} lambda, an anonymous class, or a local class;
+ *       wrapped in a generic call: {@code Objects.requireNonNull}, {@code
+ *       Optional.ofNullable(..).orElseThrow()}, or {@code Collections.singletonList(..).get(0)}; a
+ *       returned expression may instead move into a {@code Supplier} lambda, an anonymous class, or
+ *       a local class;
  *   <li>the last parameter of a method that does not read it becomes varargs.
  * </ul>
  *

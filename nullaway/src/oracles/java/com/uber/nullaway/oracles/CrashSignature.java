@@ -24,8 +24,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Reduces the stack trace of a NullAway crash to a signature that stays the same for every input
- * that hits the same defect.
+ * Reduces the stack trace of a NullAway crash to a signature that is the same for every input that
+ * fails with the same exception in the same NullAway method.
  *
  * <p>The signature is the class of the root cause, the last exception of the {@code Caused by}
  * chain, followed by the first {@code com.uber.nullaway} method on that exception's stack, such as
@@ -34,7 +34,9 @@ import java.util.regex.Pattern;
  * package are skipped, since every crash passes through them. The signature holds no line number,
  * and the number javac gives an anonymous class or a lambda body becomes {@code $_}, so an edit
  * elsewhere in the same NullAway file leaves it unchanged. For a {@link StackOverflowError}, whose
- * first frame is wherever the stack ran out, the method is one that recurs on the stack.
+ * first frame is wherever the stack ran out, the method is one that recurs on the stack. A defect
+ * that several methods reach has several signatures, and so has a hang, whose stack is sampled once
+ * when the run times out.
  *
  * <p>The outermost exception does not identify a defect: the Checker Framework's dataflow analysis
  * wraps whatever a transfer function throws, so unrelated defects share its frame in {@code

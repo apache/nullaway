@@ -15,9 +15,10 @@
 
 # Findings of the NullAway oracles that a person has triaged; see
 # nullaway/src/oracles/java/com/uber/nullaway/oracles/KnownFindings.java for the format.
-# Fields are separated by tabs. A run copies every new finding into build/oracles/new-findings.tsv with
-# TODO as the verdict: replace TODO with an issue number, pending and a note, or noise and a note, and
-# add the line here. Remove the lines of a finding once its fix has merged and a run no longer sees it.
+# Fields are separated by tabs. A run copies every new finding into
+# nullaway/build/oracles/new-findings.tsv with TODO as the verdict: replace TODO with an issue
+# number, pending and a note, or noise and a note, and add the line here. Remove the lines of a
+# finding once its fix has merged and a run no longer sees it.
 
 divergence	parentheses	WildcardTests.java#inferredCaptureBoundTakesPrecedenceOverDestinationFormalBound	right	[NullAway] incompatible nullability in wildcard upper bound for R of Result: source has @Nullable Object where target requires Object	pending	NullAway infers a generic call in a return statement against the return type, but not when the call is in parentheses, and then warns about the capture the call returns; a false positive
 divergence	parentheses	WildcardTests.java#inferredCaptureRetainsOriginFormalNullabilityAcrossGenericTypes	right	[NullAway] incompatible nullability in wildcard upper bound for R of Result: source has @Nullable Object where target requires Object	pending	NullAway infers a generic call in a return statement against the return type, but not when the call is in parentheses, and then warns about the capture the call returns; a false positive

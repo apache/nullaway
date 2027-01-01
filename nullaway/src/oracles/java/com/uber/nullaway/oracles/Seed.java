@@ -26,6 +26,7 @@ import com.google.common.collect.ImmutableList;
  *
  * @param name where the seed came from, such as the test file and the test method, as {@link
  *     SeedExtractor} forms it
- * @param sources the compilation units, in the order the test added them
+ * @param sources the compilation units, in the order the test added them or in path order for the
+ *     files of a directory
  */
 record Seed(String name, ImmutableList<Source> sources) {}

@@ -28,8 +28,8 @@ import java.util.Set;
 
 /**
  * Generates small programs that combine a declared type, a construct that moves a value of that
- * type, where the construct sits, and how the code is null-marked, so that every three of these
- * features appear together in some program.
+ * type, where the construct sits, how the code is null-marked, the bound of the type parameters,
+ * and the configuration, so that every valid combination of three such features is in some program.
  *
  * <p>The crashes the oracles found each needed two or three features at once, such as a wildcard
  * receiver in JSpecify mode or a varargs method reference with a {@code @Nullable} type argument,
@@ -38,8 +38,8 @@ import java.util.Set;
  * Construct}, beside a generic {@code Box<T>} and the helper methods the constructs call. The
  * programs are chosen as a covering array of strength 3 over the dimensions of {@link Row}: every
  * valid combination of values of any three dimensions occurs in at least one program. Most programs
- * compile; the ones javac rejects, such as {@code Box<? super String>.get()} assigned to a {@code
- * String}, are left for the compiler to reject.
+ * compile; the ones javac rejects, such as {@code p.set("s")} on a {@code Box<? extends String>},
+ * are left for the compiler to reject.
  */
 final class CombinationGenerator {
 
@@ -164,7 +164,10 @@ final class CombinationGenerator {
     TRY_BLOCK
   }
 
-  /** Which declarations carry {@code @NullMarked} or {@code @NullUnmarked}. */
+  /**
+   * Which declarations carry {@code @NullMarked}, {@code @NullUnmarked}, or
+   * {@code @SuppressWarnings("NullAway")}.
+   */
   enum Marking {
     CLASS,
     METHOD,
