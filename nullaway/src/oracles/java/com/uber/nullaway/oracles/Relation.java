@@ -133,7 +133,8 @@ interface Relation {
     return source.text().chars().filter(c -> c == '\n').count();
   }
 
-  private static ImmutableList<Source> apply(Seed seed, List<Change> changes) {
+  /** Returns the units of {@code seed} with the edits of {@code changes} applied. */
+  static ImmutableList<Source> apply(Seed seed, List<Change> changes) {
     ImmutableList.Builder<Source> result = ImmutableList.builder();
     for (int i = 0; i < seed.sources().size(); i++) {
       int unit = i;

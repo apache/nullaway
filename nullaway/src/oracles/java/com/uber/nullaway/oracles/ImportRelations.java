@@ -36,6 +36,7 @@ import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.Trees;
 import com.uber.nullaway.oracles.AttributedRelations.Attribution;
+import com.uber.nullaway.oracles.Relation.Change;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -94,14 +95,6 @@ final class ImportRelations {
   static final Relation QUALIFIED_NAMES = new Rewrite("qualified-names", false);
 
   /**
-   * The edits that rewrite the names of one class in one unit.
-   *
-   * @param unit index of the unit in the seed
-   * @param edits the edits, with offsets into that unit's text
-   */
-  private record ClassChange(int unit, List<TextEdit> edits) {}
-
-  /**
    * One of the two relations.
    *
    * @param name the relation's name
@@ -114,7 +107,7 @@ final class ImportRelations {
       if (original == null) {
         return ImmutableList.of();
       }
-      List<ClassChange> changes = new ArrayList<>();
+      List<Change> changes = new ArrayList<>();
       for (CompilationUnitTree unit : original.units()) {
         int index = AttributedRelations.indexOf(seed, unit);
         ParsedUnit parsed =
@@ -122,21 +115,21 @@ final class ImportRelations {
                 unit, seed.sources().get(index).text(), original.trees().getSourcePositions());
         changes.addAll(
             toSimple
-                ? simpleNameChanges(index, parsed, unit, original.trees())
-                : qualifiedNameChanges(index, parsed, unit, original.trees()));
+                ? simpleNameChanges(index, parsed, original.trees())
+                : qualifiedNameChanges(index, parsed, original.trees()));
       }
       if (changes.isEmpty()) {
         return ImmutableList.of();
       }
       List<String> before = references(seed, original);
       ImmutableList.Builder<ImmutableList<Source>> result = ImmutableList.builder();
-      ImmutableList<Source> all = apply(seed, changes);
+      ImmutableList<Source> all = Relation.apply(seed, changes);
       if (sameReferences(seed, all, before)) {
         return ImmutableList.of(all);
       }
       if (changes.size() > 1) {
-        for (ClassChange change : changes.stream().limit(SINGLES).toList()) {
-          ImmutableList<Source> single = apply(seed, List.of(change));
+        for (Change change : changes.stream().limit(SINGLES).toList()) {
+          ImmutableList<Source> single = Relation.apply(seed, List.of(change));
           if (sameReferences(seed, single, before)) {
             result.add(single);
           }
@@ -152,8 +145,8 @@ final class ImportRelations {
    * for an anonymous class share the tree of its supertype, so a site may be seen twice; a set of
    * edits applies it once.
    */
-  private static List<ClassChange> simpleNameChanges(
-      int unitIndex, ParsedUnit parsed, CompilationUnitTree unit, Trees trees) {
+  private static List<Change> simpleNameChanges(int unitIndex, ParsedUnit parsed, Trees trees) {
+    CompilationUnitTree unit = parsed.unit();
     Map<String, String> imported = singleTypeImports(unit);
     Set<String> declared = declaredNames(unit);
     Map<String, Set<String>> simpleUses = simpleNameUses(unit, trees);
@@ -193,8 +186,8 @@ final class ImportRelations {
         return super.visitMemberSelect(tree, null);
       }
     }.scan(new TreePath(unit), null);
-    int anchor = importAnchor(parsed, unit);
-    List<ClassChange> result = new ArrayList<>();
+    int anchor = importAnchor(parsed);
+    List<Change> result = new ArrayList<>();
     sites.forEach((qualified, edits) -> {
       String simple = qualified.substring(qualified.lastIndexOf('.') + 1);
       String importedAs = imported.get(simple);
@@ -209,7 +202,7 @@ final class ImportRelations {
         String declaration = "import " + qualified + ";";
         all.add(new TextEdit(anchor, anchor, anchor == 0 ? declaration + " " : " " + declaration));
       }
-      result.add(new ClassChange(unitIndex, all));
+      result.add(new Change(unitIndex, ImmutableList.copyOf(all)));
     });
     return result;
   }
@@ -218,8 +211,8 @@ final class ImportRelations {
    * Returns one change per top-level class in a named package that the unit names by its simple
    * name outside the imports, which qualifies every such name with the package.
    */
-  private static List<ClassChange> qualifiedNameChanges(
-      int unitIndex, ParsedUnit parsed, CompilationUnitTree unit, Trees trees) {
+  private static List<Change> qualifiedNameChanges(int unitIndex, ParsedUnit parsed, Trees trees) {
+    CompilationUnitTree unit = parsed.unit();
     Set<Tree> afterDeclarationAnnotations = namesAfterModifierAnnotations(unit);
     Map<String, Set<TextEdit>> sites = new LinkedHashMap<>();
     new TreePathScanner<Void, Void>() {
@@ -264,9 +257,9 @@ final class ImportRelations {
         return null;
       }
     }.scan(new TreePath(unit), null);
-    List<ClassChange> result = new ArrayList<>();
+    List<Change> result = new ArrayList<>();
     sites.forEach(
-        (qualified, edits) -> result.add(new ClassChange(unitIndex, new ArrayList<>(edits))));
+        (qualified, edits) -> result.add(new Change(unitIndex, ImmutableList.copyOf(edits))));
     return result;
   }
 
@@ -375,7 +368,8 @@ final class ImportRelations {
    * Returns the offset where an added import keeps every line on its number: just past the
    * semicolon of the package declaration, else of the first import, else the start of the unit.
    */
-  private static int importAnchor(ParsedUnit parsed, CompilationUnitTree unit) {
+  private static int importAnchor(ParsedUnit parsed) {
+    CompilationUnitTree unit = parsed.unit();
     Tree first =
         unit.getPackage() != null
             ? unit.getPackage()
@@ -443,18 +437,5 @@ final class ImportRelations {
     Seed rewritten = new Seed(seed.name(), variant);
     Attribution attribution = AttributedRelations.attribute(rewritten);
     return attribution != null && references(rewritten, attribution).equals(before);
-  }
-
-  /** Returns the units of {@code seed} with the edits of {@code changes} applied. */
-  private static ImmutableList<Source> apply(Seed seed, List<ClassChange> changes) {
-    ImmutableList.Builder<Source> result = ImmutableList.builder();
-    for (int i = 0; i < seed.sources().size(); i++) {
-      int unit = i;
-      List<TextEdit> edits =
-          changes.stream().filter(c -> c.unit() == unit).flatMap(c -> c.edits().stream()).toList();
-      Source source = seed.sources().get(i);
-      result.add(source.withText(TextEdit.apply(source.text(), edits)));
-    }
-    return result.build();
   }
 }

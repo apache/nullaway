@@ -92,13 +92,7 @@ final class AttributedRelations {
 
   /** Receives the attributed units of a seed and adds changes for them. */
   private interface Scanner {
-    void scan(
-        int unit,
-        ParsedUnit parsed,
-        CompilationUnitTree tree,
-        Trees trees,
-        Types types,
-        List<Change> changes);
+    void scan(int unit, ParsedUnit parsed, Trees trees, Types types, List<Change> changes);
   }
 
   /**
@@ -120,7 +114,7 @@ final class AttributedRelations {
         ParsedUnit parsed =
             new ParsedUnit(
                 unit, seed.sources().get(index).text(), attribution.trees().getSourcePositions());
-        scanner.scan(index, parsed, unit, attribution.trees(), attribution.types(), changes);
+        scanner.scan(index, parsed, attribution.trees(), attribution.types(), changes);
       }
       return Relation.variants(seed, changes, SINGLES);
     }
@@ -202,7 +196,7 @@ final class AttributedRelations {
   static final Relation CAST =
       new Attributed(
           "cast",
-          (unit, parsed, tree, trees, types, changes) ->
+          (unit, parsed, trees, types, changes) ->
               new TreePathScanner<Void, Void>() {
                 // The variables declared without a type, such as with var.
                 private final Set<Element> untyped = new HashSet<>();
@@ -236,8 +230,8 @@ final class AttributedRelations {
                     }
                     case METHOD_INVOCATION -> {
                       // The signatures with an array or a type argument include every one a
-                      // PolyNull
-                      // library model can be on, and NullAway infers those from the target type.
+                      // PolyNull library model can be on, and NullAway infers those from the target
+                      // type.
                       if (!(trees.getElement(path) instanceof ExecutableElement method)
                           || !method.getTypeParameters().isEmpty()
                           || hasNestedType(method.getReturnType())
@@ -295,7 +289,7 @@ final class AttributedRelations {
                   }
                   return super.visitVariable(t, null);
                 }
-              }.scan(tree, null));
+              }.scan(parsed.unit(), null));
 
   /**
    * Returns whether {@code variable} is declared with a type, as opposed to {@code var} or none.
@@ -402,7 +396,7 @@ final class AttributedRelations {
   static final Relation LAMBDA_TO_ANONYMOUS_CLASS =
       new Attributed(
           "lambda-to-anonymous-class",
-          (unit, parsed, tree, trees, types, changes) ->
+          (unit, parsed, trees, types, changes) ->
               new TreePathScanner<Void, Void>() {
                 @Override
                 public Void visitLambdaExpression(LambdaExpressionTree lambda, Void unused) {
@@ -419,7 +413,7 @@ final class AttributedRelations {
                   }
                   return super.visitLambdaExpression(lambda, null);
                 }
-              }.scan(tree, null));
+              }.scan(parsed.unit(), null));
 
   /** Returns the element of the method, field, or class nearest to {@code path}, or null. */
   private static @Nullable Element enclosingElement(TreePath path, Trees trees) {
@@ -479,6 +473,11 @@ final class AttributedRelations {
     return parent instanceof NewClassTree newClass && isDiamond(newClass);
   }
 
+  /**
+   * Returns the source of the anonymous class that replaces {@code lambda}, with every line of the
+   * lambda's body on its line, or null if {@link #LAMBDA_TO_ANONYMOUS_CLASS} leaves the lambda
+   * alone.
+   */
   private static @Nullable String anonymousClass(
       ParsedUnit parsed, LambdaExpressionTree lambda, TreePath path, Trees trees, Types types) {
     Type target = ((JCTree.JCLambda) lambda).type;

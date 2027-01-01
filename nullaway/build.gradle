@@ -168,6 +168,22 @@ tasks.withType(JavaCompile).configureEach {
     ]
 }
 
+// The access to the JDK's compiler that NullAway and the tests need at run time.
+def javacAccessJvmArgs = [
+    "--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+    "--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
+    "--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED",
+    // Accessed by Lombok tests
+    "--add-opens=jdk.compiler/com.sun.tools.javac.jvm=ALL-UNNAMED",
+]
+
 // Create a task to test with the oldest supported version of Error Prone
 // (while still building against the latest supported version)
 def epOldestTest = tasks.register("testErrorProneOldest", Test) {
@@ -187,20 +203,7 @@ def epOldestTest = tasks.register("testErrorProneOldest", Test) {
 
     testClassesDirs = testTask.testClassesDirs
 
-    jvmArgs += [
-        "--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
-        "--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
-        "--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED",
-        // Accessed by Lombok tests
-        "--add-opens=jdk.compiler/com.sun.tools.javac.jvm=ALL-UNNAMED",
-    ]
+    jvmArgs += javacAccessJvmArgs
 }
 
 // Create a task to test with the latest snapshot version of Error Prone
@@ -221,20 +224,7 @@ tasks.register("testErrorProneLatestSnapshot", Test) {
 
     testClassesDirs = testTask.testClassesDirs
 
-    jvmArgs += [
-        "--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
-        "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
-        "--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
-        "--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED",
-        // Accessed by Lombok tests
-        "--add-opens=jdk.compiler/com.sun.tools.javac.jvm=ALL-UNNAMED",
-    ]
+    jvmArgs += javacAccessJvmArgs
 }
 
 tasks.named('check').configure {
@@ -315,20 +305,6 @@ configurations {
     oraclesTestRuntimeOnly.extendsFrom oraclesRuntimeOnly
 }
 
-def oraclesJvmArgs = [
-    "--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
-    "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
-    "--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED",
-    "--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED",
-    "--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED",
-    "--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED",
-    "--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
-    "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
-    "--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
-    "--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED",
-    "--add-opens=jdk.compiler/com.sun.tools.javac.jvm=ALL-UNNAMED",
-]
-
 // The harness's unit tests take seconds, so `check` runs them and a change to NullAway that breaks the harness fails
 // the pull request that makes it rather than the next oracle run on master.
 def oraclesTest = tasks.register('oraclesTest', Test) {
@@ -337,7 +313,7 @@ def oraclesTest = tasks.register('oraclesTest', Test) {
     testClassesDirs = sourceSets.oraclesTest.output.classesDirs
     classpath = sourceSets.oraclesTest.runtimeClasspath
     maxHeapSize = "1024m"
-    jvmArgs += oraclesJvmArgs
+    jvmArgs += javacAccessJvmArgs
 }
 
 tasks.named('check').configure {
@@ -360,7 +336,7 @@ tasks.register('runOracles', JavaExec) {
     mainClass = 'com.uber.nullaway.oracles.OracleRunner'
     workingDir = projectDir
     maxHeapSize = "2g"
-    jvmArgs += oraclesJvmArgs
+    jvmArgs += javacAccessJvmArgs
     // Without it, a NullPointerException thrown often enough loses its stack trace, and the crash its signature.
     jvmArgs += "-XX:-OmitStackTraceInFastThrow"
 }
