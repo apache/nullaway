@@ -2133,7 +2133,11 @@ public final class GenericsChecks {
         config.isJSpecifyMode()
             ? castToNonNull(
                 getMemberReferenceMethodType(
-                    memberReferenceTree, referencedMethod, qualifierType, state))
+                    memberReferenceTree,
+                    referencedMethod,
+                    qualifierType,
+                    functionalInterfaceMethodType,
+                    state))
             : referencedMethod.type.asMethodType();
     NullnessHint returnNullnessHint = NullnessHint.UNKNOWN;
     if (!referencedMethod.isVarArgs() && !functionalInterfaceMethod.isVarArgs()) {
@@ -2231,6 +2235,28 @@ public final class GenericsChecks {
       Symbol.MethodSymbol overridingMethod,
       @Nullable Type qualifierExpressionType,
       VisitorState state) {
+    return getMemberReferenceMethodType(
+        memberReferenceTree,
+        overridingMethod,
+        qualifierExpressionType,
+        /* functionalInterfaceMethodType= */ null,
+        state);
+  }
+
+  /**
+   * Gets the method type for a member reference handling generics, in JSpecify mode
+   *
+   * <p>Follows the contract of {@link #getMemberReferenceMethodType(MemberReferenceTree,
+   * Symbol.MethodSymbol, Type, VisitorState)}. A generic method's inferred type arguments take
+   * their nested nullability from {@code functionalInterfaceMethodType}, the type of the functional
+   * interface method as a member of the target type, where it is not {@code null}.
+   */
+  private Type.@Nullable MethodType getMemberReferenceMethodType(
+      MemberReferenceTree memberReferenceTree,
+      Symbol.MethodSymbol overridingMethod,
+      @Nullable Type qualifierExpressionType,
+      Type.@Nullable MethodType functionalInterfaceMethodType,
+      VisitorState state) {
     if (!config.isJSpecifyMode()) {
       return null;
     }
@@ -2264,7 +2290,9 @@ public final class GenericsChecks {
                   config)
               .asMethodType();
     } else if (hasOmittedMethodReferenceTypeArguments(memberReferenceTree, overridingMethod)) {
-      result = getInferredMethodTypeForGenericMethodReference(memberReferenceTree, result, state);
+      result =
+          getInferredMethodTypeForGenericMethodReference(
+              memberReferenceTree, result, functionalInterfaceMethodType, state);
     }
     // finally, run any handlers
     return handler.onOverrideMethodType(overridingMethod, result, state, null);
@@ -3116,6 +3144,9 @@ public final class GenericsChecks {
    * @param memberReferenceTree the generic method reference
    * @param methodType the member type of the referenced method, with the receiver's type arguments
    *     substituted, before inference of the method's own type arguments
+   * @param functionalInterfaceMethodType the type of the functional interface method as a member of
+   *     the target type, which supplies nested annotations that javac's inferred type can lack, or
+   *     {@code null} if it is not known
    * @param state the visitor state (generic method reference should be leaf of {@code
    *     state.getPath()})
    * @return the type javac inferred for the referenced method at the reference, with the inferred
@@ -3124,13 +3155,17 @@ public final class GenericsChecks {
    *     {@code methodType} unchanged when no successful result is cached
    */
   private Type.MethodType getInferredMethodTypeForGenericMethodReference(
-      MemberReferenceTree memberReferenceTree, Type.MethodType methodType, VisitorState state) {
+      MemberReferenceTree memberReferenceTree,
+      Type.MethodType methodType,
+      Type.@Nullable MethodType functionalInterfaceMethodType,
+      VisitorState state) {
     InferenceResult inferenceResult = inferenceResultsBySite.get(memberReferenceTree);
     if (inferenceResult instanceof InferenceSuccess successResult) {
       // the type javac inferred for the referenced method decides what an inference variable whose
       // nullness depends on it resolves to; the referenced method's type variables are inferred at
       // the method reference itself
-      Type referentType = ((JCTree.JCMemberReference) memberReferenceTree).referentType;
+      JCTree.JCMemberReference javacReference = (JCTree.JCMemberReference) memberReferenceTree;
+      Type referentType = javacReference.referentType;
       // the inferred nullness is copied parameter by parameter, so a referent type of another
       // arity falls back to the declared type; no call shape is known to produce one, a
       // varargs method referenced with two arguments included
@@ -3140,7 +3175,15 @@ public final class GenericsChecks {
                   // diff-coverage: ignore -- defensive guard, no known call shape reaches it
                   && referentMethodType.getParameterTypes().size()
                       == methodType.getParameterTypes().size()
-              ? referentMethodType
+              ? functionalInterfaceMethodType == null
+                  ? referentMethodType
+                  : NestedTypeVarSubstitutionRepairVisitor.repairReferentType(
+                      javacReference,
+                      methodType,
+                      referentMethodType,
+                      functionalInterfaceMethodType,
+                      state,
+                      config)
               : methodType;
       return TypeSubstitutionUtils.updateMethodTypeWithInferredNullability(
           typeToUpdate,

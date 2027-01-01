@@ -3642,6 +3642,106 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void aGenericMethodReferenceKeepsTheNestedAnnotationsOfTheFunctionalInterface() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Collection;
+            import java.util.List;
+            import java.util.Map;
+            import java.util.function.BiFunction;
+            import java.util.function.Consumer;
+            import java.util.function.Function;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <V> V identity(V v) {
+                return v;
+              }
+              static <V extends @Nullable Object> V nullableIdentity(V v) {
+                return v;
+              }
+              static <V> List<V> wrap(V v) {
+                throw new UnsupportedOperationException();
+              }
+              static <V> V make() {
+                throw new UnsupportedOperationException();
+              }
+              static <V> V second(V a, V b) {
+                return b;
+              }
+              @SafeVarargs
+              static <V> List<V> many(V... vs) {
+                throw new UnsupportedOperationException();
+              }
+              static <V, W> Map<V, W> two(V v, W w) {
+                throw new UnsupportedOperationException();
+              }
+              static <V> @Nullable V orNull(@Nullable V a, V b) {
+                return a;
+              }
+              <V> V member(V v) {
+                return v;
+              }
+              <X> void function(X x, Function<List<@Nullable T>, List<@Nullable T>> f) {}
+              <X> void wrapping(X x, Function<List<@Nullable T>, List<List<@Nullable T>>> f) {}
+              <X> void supplying(X x, Supplier<List<@Nullable T>> f) {}
+              <X> void supplyingLists(X x, Supplier<List<List<@Nullable T>>> f) {}
+              <X> void supplyingCollections(X x, Supplier<Collection<List<@Nullable T>>> f) {}
+              <X> void consuming(X x, Consumer<List<@Nullable T>> f) {}
+              <X> void combining(X x, BiFunction<List<@Nullable T>, List<@Nullable T>, List<@Nullable T>> f) {}
+              <X> void collecting(
+                  X x,
+                  BiFunction<List<@Nullable T>, List<@Nullable T>, Collection<List<@Nullable T>>> f) {}
+              <X> void mapping(
+                  X x, BiFunction<List<T>, List<@Nullable T>, Map<List<T>, List<@Nullable T>>> f) {}
+              <X> void nullable(
+                  X x,
+                  BiFunction<@Nullable List<@Nullable T>, List<@Nullable T>, @Nullable List<@Nullable T>>
+                      f) {}
+              <X> void unbound(X x, BiFunction<Test<T>, List<@Nullable T>, List<@Nullable T>> f) {}
+              <X> void array(X x, Function<@Nullable T[], @Nullable T[]> f) {}
+              void nonGeneric(Function<List<@Nullable T>, List<@Nullable T>> f) {}
+              void oneAnnotationThroughout() {
+                function("x", Test::identity);
+                function("x", Test::nullableIdentity);
+                function("x", this::member);
+                wrapping("x", Test::wrap);
+                supplying("x", Test::make);
+                supplyingLists("x", Test::many);
+                supplyingCollections("x", Test::many);
+                consuming("x", Test::wrap);
+                combining("x", Test::second);
+                collecting("x", Test::many);
+                mapping("x", Test::two);
+                nullable("x", Test::orNull);
+                unbound("x", Test::member);
+                array("x", Test::identity);
+                nonGeneric(Test::identity);
+              }
+              <X> void adding(X x, Function<List<T>, List<@Nullable T>> f) {}
+              void nonGenericAdding(Function<List<T>, List<@Nullable T>> f) {}
+              <X> void mixing(X x, BiFunction<List<@Nullable T>, List<T>, List<@Nullable T>> f) {}
+              <X> void swapping(X x, BiFunction<List<T>, List<@Nullable T>, Map<List<T>, List<T>>> f) {}
+              void anAnnotationThatDiffersBetweenTwoUsesOfOneVariable() {
+                // BUG: Diagnostic contains: referenced method returns List<T>, but functional interface method returns List<@Nullable T>
+                adding("x", Test::identity);
+                // BUG: Diagnostic contains: referenced method returns List<T>, but functional interface method returns List<@Nullable T>
+                nonGenericAdding(Test::identity);
+                // BUG: Diagnostic contains: parameter type of referenced method is List<@Nullable T>, but parameter in functional interface method has type List<T>
+                mixing("x", Test::second);
+                // BUG: Diagnostic contains: referenced method returns Map<List<T>, List<@Nullable T>>, but functional interface method returns Map<List<T>, List<T>>
+                swapping("x", Test::two);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void aTypeVariableWithANullableBoundChangesNoReportWithJSpecifyModeAlone() {
     makeTestHelperWithArgs(
             List.of(

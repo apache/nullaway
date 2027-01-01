@@ -27,42 +27,39 @@ import com.sun.source.util.TreePath;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
+import com.sun.tools.javac.tree.JCTree;
 import com.sun.tools.javac.util.ListBuffer;
 import com.uber.nullaway.Config;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.IntFunction;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Repairs inferred substitutions for method type variables in a call-site type using nested
- * nullability annotations from the corresponding actual argument type.
+ * nullability annotations from the corresponding actual argument type, which for a method reference
+ * is the type its functional interface method gives that argument.
  */
 final class NestedTypeVarSubstitutionRepairVisitor
     extends Types.DefaultTypeVisitor<Type, NestedTypeVarSubstitutionRepairVisitor.RepairContext> {
 
-  private final GenericsChecks genericsChecks;
-  private final MethodInvocationTree invocationTree;
-
   /** declared method type for generic method */
   private final Type.MethodType origMethodType;
 
-  /** method type inferred by javac at the call site */
+  /** method type inferred by javac at the call site or at the method reference */
   private final Type.MethodType methodTypeAtCallSite;
 
-  /** symbol of the invoked generic method */
+  /** symbol of the invoked or referenced generic method */
   private final Symbol.MethodSymbol methodSymbol;
 
-  /** visitor state whose path points to {@link #invocationTree} */
   private final VisitorState state;
-
   private final Config config;
-  private final boolean calledFromDataflow;
 
   /**
    * use this map to store repaired substitutions for method type variables, to ensure we use the
-   * same repaired substitution for all occurrences of the same type variable
+   * same nested annotations for all occurrences of the same type variable
    */
   private final Map<Symbol.TypeVariableSymbol, Type> repairedSubstitutions = new HashMap<>();
 
@@ -94,72 +91,117 @@ final class NestedTypeVarSubstitutionRepairVisitor
       VisitorState state,
       Config config,
       boolean calledFromDataflow) {
-    return new NestedTypeVarSubstitutionRepairVisitor(
-            genericsChecks,
-            invocationTree,
-            origMethodType,
-            methodTypeAtCallSite,
-            invocationPath,
-            state,
-            config,
-            calledFromDataflow)
-        .repairMethodTypeInternal();
-  }
-
-  private NestedTypeVarSubstitutionRepairVisitor(
-      GenericsChecks genericsChecks,
-      MethodInvocationTree invocationTree,
-      Type.MethodType origMethodType,
-      Type.MethodType methodTypeAtCallSite,
-      @Nullable TreePath invocationPath,
-      VisitorState state,
-      Config config,
-      boolean calledFromDataflow) {
-    this.genericsChecks = genericsChecks;
-    this.invocationTree = invocationTree;
-    this.origMethodType = origMethodType;
-    this.methodTypeAtCallSite = methodTypeAtCallSite;
-    this.methodSymbol = ASTHelpers.getSymbol(invocationTree);
-    this.state =
+    Symbol.MethodSymbol methodSymbol = ASTHelpers.getSymbol(invocationTree);
+    if (methodSymbol.isVarArgs()) {
+      // skip handling of varargs for now
+      return methodTypeAtCallSite;
+    }
+    VisitorState invocationState =
         state.withPath(
             pathWithLeaf(
                 invocationPath != null ? invocationPath : state.getPath(), invocationTree));
+    List<? extends ExpressionTree> actualParams = invocationTree.getArguments();
+    // IMPORTANT: the actual argument type is the result of getTreeType(), which will apply
+    // NullAway's own reasoning about nullability of nested types, e.g., by running generic method
+    // inference at nested levels of the expression.  This is how the actual argument type ends up
+    // having the "ground truth" information about nullability of nested types, which is used to
+    // repair the javac-determined call site type.
+    return new NestedTypeVarSubstitutionRepairVisitor(
+            methodSymbol, origMethodType, methodTypeAtCallSite, invocationState, config)
+        .repairParameterTypes(i -> {
+          ExpressionTree actualParam = actualParams.get(i);
+          return genericsChecks.getTreeType(
+              actualParam,
+              invocationState.withPath(pathWithLeaf(invocationState.getPath(), actualParam)),
+              calledFromDataflow);
+        });
+  }
+
+  /**
+   * Repairs nested nullability annotations in the type javac inferred for a generic method at a
+   * reference to it, based on the parameter types of the functional interface method, which are the
+   * types of the arguments the referenced method receives. A type variable of the method that
+   * occurs in no parameter takes the annotations of the functional interface method's return type.
+   * Each type variable takes one set of nested annotations for all its occurrences, so a functional
+   * interface method whose own types disagree on them stays incompatible with the result.
+   *
+   * @param methodReference the reference to the generic method
+   * @param origMethodType the declared method type for the generic method
+   * @param referentType the method type javac inferred at the reference, with as many parameters as
+   *     {@code origMethodType}
+   * @param functionalInterfaceMethodType the type of the functional interface method as a member of
+   *     the target type of the reference
+   * @param state the visitor state
+   * @param config the NullAway configuration
+   * @return a method type based on {@code referentType}, with nested nullability annotations on
+   *     method type-variable substitutions restored where possible
+   */
+  static Type.MethodType repairReferentType(
+      JCTree.JCMemberReference methodReference,
+      Type.MethodType origMethodType,
+      Type.MethodType referentType,
+      Type.MethodType functionalInterfaceMethodType,
+      VisitorState state,
+      Config config) {
+    List<Type> argumentTypes = functionalInterfaceMethodType.getParameterTypes();
+    int receiverCount = methodReference.kind.isUnbound() ? 1 : 0;
+    // set where the trailing arguments are collected into an array
+    Type varargsElement = methodReference.varargsElement;
+    int varargsIndex = varargsElement == null ? -1 : origMethodType.getParameterTypes().size() - 1;
+    NestedTypeVarSubstitutionRepairVisitor visitor =
+        new NestedTypeVarSubstitutionRepairVisitor(
+            (Symbol.MethodSymbol) methodReference.sym, origMethodType, referentType, state, config);
+    Type.MethodType parametersRepaired =
+        visitor.repairParameterTypes(i -> {
+          int argumentIndex = receiverCount + i;
+          if (argumentIndex >= argumentTypes.size()) {
+            return null;
+          }
+          Type argumentType = argumentTypes.get(argumentIndex);
+          return i == varargsIndex
+              ? new Type.ArrayType(argumentType, state.getSymtab().arrayClass)
+              : argumentType;
+        });
+    return new Type.MethodType(
+        parametersRepaired.getParameterTypes(),
+        visitor.repairReturnType(functionalInterfaceMethodType.getReturnType()),
+        referentType.getThrownTypes(),
+        referentType.tsym);
+  }
+
+  private NestedTypeVarSubstitutionRepairVisitor(
+      Symbol.MethodSymbol methodSymbol,
+      Type.MethodType origMethodType,
+      Type.MethodType methodTypeAtCallSite,
+      VisitorState state,
+      Config config) {
+    this.methodSymbol = methodSymbol;
+    this.origMethodType = origMethodType;
+    this.methodTypeAtCallSite = methodTypeAtCallSite;
+    this.state = state;
     this.config = config;
-    this.calledFromDataflow = calledFromDataflow;
   }
 
   /**
    * repairs all parameter types at the call site, and then returns a new method type if any
    * parameter type was actually repaired. otherwise, returns {@link #methodTypeAtCallSite}.
+   *
+   * @param actualArgTypes gives the actual argument type for a parameter index, or {@code null}
+   *     where none is known
    */
   // suppress since we want to check for a specific identical Type object to check for changes
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // deliberate reference equality checks
-  private Type.MethodType repairMethodTypeInternal() {
-    if (methodSymbol.isVarArgs()) {
-      // skip handling of varargs for now
-      return methodTypeAtCallSite;
-    }
+  private Type.MethodType repairParameterTypes(IntFunction<@Nullable Type> actualArgTypes) {
     com.sun.tools.javac.util.List<Type> genericMethodParamTypes =
         origMethodType.getParameterTypes();
     com.sun.tools.javac.util.List<Type> callSiteParamTypes =
         methodTypeAtCallSite.getParameterTypes();
-    List<? extends ExpressionTree> actualParams = invocationTree.getArguments();
     ListBuffer<Type> updatedArgTypes = new ListBuffer<>();
     boolean changed = false;
     for (int i = 0; i < genericMethodParamTypes.size(); i++) {
       Type callSiteParamType = callSiteParamTypes.get(i);
       Type genericMethodParamType = genericMethodParamTypes.get(i);
-      ExpressionTree actualParam = actualParams.get(i);
-      // IMPORTANT: actualArgType is the result of getTreeType(), which will apply NullAway's own
-      // reasoning about nullability of nested types, e.g., by running generic method inference at
-      // nested levels of the expression.  This is how actualArgType ends up having the "ground
-      // truth" information about nullability of nested types, which is used to repair the
-      // javac-determined call site type.
-      Type actualArgType =
-          genericsChecks.getTreeType(
-              actualParam,
-              state.withPath(pathWithLeaf(state.getPath(), actualParam)),
-              calledFromDataflow);
+      Type actualArgType = actualArgTypes.apply(i);
       if (actualArgType != null) {
         Type repairedType = repairType(genericMethodParamType, actualArgType, callSiteParamType);
         if (repairedType != callSiteParamType) {
@@ -177,6 +219,31 @@ final class NestedTypeVarSubstitutionRepairVisitor
         methodTypeAtCallSite.getReturnType(),
         methodTypeAtCallSite.getThrownTypes(),
         methodTypeAtCallSite.tsym);
+  }
+
+  /**
+   * Repairs the return type, after the parameter types. Type variables that no parameter type
+   * mentions take their nested annotations from {@code targetReturnType}, a supertype of the return
+   * type.
+   */
+  private Type repairReturnType(Type targetReturnType) {
+    Type genericReturnType = origMethodType.getReturnType();
+    Type callSiteReturnType = methodTypeAtCallSite.getReturnType();
+    Type genericSupertype = genericReturnType;
+    Type callSiteSupertype = callSiteReturnType;
+    if (genericReturnType instanceof Type.ClassType && targetReturnType instanceof Type.ClassType) {
+      Symbol.ClassSymbol targetClass = (Symbol.ClassSymbol) targetReturnType.tsym;
+      genericSupertype =
+          TypeSubstitutionUtils.asSuper(state.getTypes(), genericReturnType, targetClass, config);
+      callSiteSupertype =
+          TypeSubstitutionUtils.asSuper(state.getTypes(), callSiteReturnType, targetClass, config);
+    }
+    if (genericSupertype != null // diff-coverage: ignore -- javac requires a subtype of the target
+        && callSiteSupertype != null) { // diff-coverage: ignore -- as above
+      // records the substitutions of the type variables in genericSupertype
+      var unused = repairType(genericSupertype, targetReturnType, callSiteSupertype);
+    }
+    return repairType(genericReturnType, callSiteReturnType, callSiteReturnType);
   }
 
   private Type repairType(Type genericMethodType, Type actualArgType, Type callSiteType) {
@@ -306,16 +373,17 @@ final class NestedTypeVarSubstitutionRepairVisitor
   private Type repairTypeVarSubstitution(
       Type.TypeVar typeVar, Type actualArgType, Type callSiteType) {
     Symbol.TypeVariableSymbol typeVarSymbol = (Symbol.TypeVariableSymbol) typeVar.tsym;
-    return repairedSubstitutions.computeIfAbsent(
-        typeVarSymbol,
-        unused -> {
-          Type repairedSubstitution = callSiteType;
-          if (!actualArgType.isRaw() && !callSiteType.isRaw()) {
-            repairedSubstitution =
-                repairNestedTypeVarSubstitutionFromActual(actualArgType, callSiteType);
-          }
-          return repairedSubstitution;
-        });
+    Type repairedSubstitution = repairedSubstitutions.get(typeVarSymbol);
+    if (repairedSubstitution != null) {
+      // another occurrence of the type variable can have another direct annotation
+      return repairNestedTypeVarSubstitutionFromActual(repairedSubstitution, callSiteType);
+    }
+    repairedSubstitution =
+        actualArgType.isRaw() || callSiteType.isRaw()
+            ? callSiteType
+            : repairNestedTypeVarSubstitutionFromActual(actualArgType, callSiteType);
+    repairedSubstitutions.put(typeVarSymbol, repairedSubstitution);
+    return repairedSubstitution;
   }
 
   /**
