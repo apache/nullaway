@@ -79,9 +79,9 @@ final class PolyNullInference {
    *
    * <p>Each location takes the annotation that {@link GenericsUtils#inferredNullnessAnnotation}
    * gives its type, as the type javac inferred for a method's own type variable does in {@link
-   * TypeSubstitutionUtils}. A type variable with a nullness annotation, such as an explicit type
-   * argument, takes {@code @Nullable} for {@code NULLABLE} and {@code TYPE_VARIABLE_OR_NULLABLE},
-   * and {@code @NonNull} otherwise.
+   * TypeSubstitutionUtils}, with one exception: a type variable annotated {@code @NonNull}, such as
+   * the explicit type argument {@code @NonNull T}, keeps that annotation for {@code
+   * TYPE_VARIABLE_OR_NULLABLE}, where no constraint requires {@code @Nullable}.
    */
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // deliberate reference equality checks
   static Type.MethodType applyToMethodType(
@@ -306,8 +306,12 @@ final class PolyNullInference {
                 updated,
                 location.typePath(),
                 leaf ->
-                    GenericsUtils.inferredNullnessAnnotation(
-                        leaf, inferred, config, handler, state));
+                    inferred == ConstraintSolver.InferredNullability.TYPE_VARIABLE_OR_NULLABLE
+                            && leaf instanceof Type.TypeVar
+                            && GenericsUtils.isAnnotatedAsNonNull(leaf, config)
+                        ? null
+                        : GenericsUtils.inferredNullnessAnnotation(
+                            leaf, inferred, config, handler, state));
       }
     }
     return updated;

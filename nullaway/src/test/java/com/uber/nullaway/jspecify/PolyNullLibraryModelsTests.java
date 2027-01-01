@@ -1661,6 +1661,37 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @Test
+  public void aNonNullTypeArgumentStaysNonNullAtAPolyNullLocation() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import java.util.Optional;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              void explicitTypeArgument(T t) {
+                PolyNullMethods.<@NonNull T, String>genericFirst(t, () -> "x").hashCode();
+              }
+              void typeArgumentOfTheReceiver(Optional<@NonNull T> optional, T t) {
+                optional.orElseGet(() -> t).hashCode();
+              }
+              void nullArgument() {
+                // BUG: Diagnostic contains: dereferenced expression
+                PolyNullMethods.<@NonNull T, String>genericFirst(null, () -> "x").hashCode();
+              }
+              void nullableTypeArgument(T t) {
+                // BUG: Diagnostic contains: dereferenced expression
+                PolyNullMethods.<@Nullable T, String>genericFirst(t, () -> "x").hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(List.of("-XepOpt:NullAway:OnlyNullMarked=true")));
