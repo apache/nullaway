@@ -18,6 +18,7 @@
 package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
@@ -89,13 +90,15 @@ public class OracleRunnerReportTest {
 
   @Before
   public void closeTheRelease() {
-    BlockingChecker.release = new CountDownLatch(1);
-    BlockingChecker.blocked = new CountDownLatch(1);
+    BlockingChecker.release.set(new CountDownLatch(1));
+    BlockingChecker.blocked.set(new CountDownLatch(1));
   }
 
   @After
   public void releaseBlockedRuns() {
-    BlockingChecker.release.countDown();
+    BlockingChecker.release.get().countDown();
+    BlockingChecker.release.remove();
+    BlockingChecker.blocked.remove();
   }
 
   /** Throws from {@link Relation#variants}, standing in for a defect of a relation. */
@@ -168,7 +171,7 @@ public class OracleRunnerReportTest {
     AtomicInteger remaining = new AtomicInteger(count);
     return compilation -> {
       if (remaining.getAndDecrement() > 0) {
-        BlockingChecker.blocked.await();
+        BlockingChecker.blocked.get().await();
         throw new TimeoutException();
       }
       compilation.get();
@@ -219,7 +222,7 @@ public class OracleRunnerReportTest {
 
   @Test
   public void aTimeoutAfterACheckedSeedFailsTheRun() throws Exception {
-    BlockingChecker.release.countDown();
+    BlockingChecker.release.get().countDown();
     AtomicInteger finishing = new AtomicInteger(1);
     OracleRunner runner =
         new OracleRunner(
@@ -252,6 +255,41 @@ public class OracleRunnerReportTest {
     assertThat(summary)
         .contains(
             "0 of 1 seeds checked, stopped after javac alone took longer than 5 s on A.java#a, ");
+  }
+
+  /** Asserts that no thread a runner has started for NullAway is left after a minute. */
+  private static void assertRunThreadsEnd() throws InterruptedException {
+    for (Thread thread : Thread.getAllStackTraces().keySet()) {
+      if (thread.getName().equals("nullaway-oracles-run")) {
+        thread.join(Duration.ofMinutes(1).toMillis());
+        assertWithMessage("%s is alive", thread).that(thread.isAlive()).isFalse();
+      }
+    }
+  }
+
+  @Test
+  public void theRunThreadEndsAfterTheLastRun() throws Exception {
+    OracleRunner unused = afterACrash(KnownFindings.parse(List.of()));
+    assertRunThreadsEnd();
+  }
+
+  @Test
+  public void theRunThreadEndsAfterARunThatTimedOutReturns() throws Exception {
+    OracleRunner unused = afterATimeout(KnownFindings.parse(List.of()), timeOutFirst(1));
+    BlockingChecker.release.get().countDown();
+    assertRunThreadsEnd();
+  }
+
+  @Test
+  public void theRunThreadEndsAfterTheHarnessThrowsOnIt() throws Exception {
+    OracleRunner runner = new OracleRunner(KnownFindings.parse(List.of()), new Compiler());
+    Seed absolute = new Seed("D", ImmutableList.of(new Source("/D.java", "class D {}")));
+    List<String> configs = List.of("legacy");
+    ImmutableList<Relation> relations = ImmutableList.of();
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> runner.check(absolute, configs, relations, false, 1, 0));
+    assertRunThreadsEnd();
   }
 
   @Test

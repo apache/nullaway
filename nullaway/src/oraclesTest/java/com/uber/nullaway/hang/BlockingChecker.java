@@ -29,21 +29,27 @@ import java.util.concurrent.TimeUnit;
  * Blocks on every method until {@link #release} opens, or for a minute at most, standing in for a
  * NullAway run that hangs. It lives outside {@code com.uber.nullaway.oracles}, whose frames {@code
  * CrashSignature} skips, so the signature of its hang names {@link #matchMethod}.
+ *
+ * <p>The latches belong to the thread that sets them and to the threads it starts afterwards, such
+ * as the one an {@code OracleRunner} runs NullAway on. A run that a test abandons after a timeout
+ * therefore keeps the latches of that test, and cannot open those of a later one.
  */
 @BugPattern(summary = "Blocks on every method", severity = BugPattern.SeverityLevel.WARNING)
 public class BlockingChecker extends BugChecker implements BugChecker.MethodTreeMatcher {
 
-  /** The latch the next run waits on; a test replaces it before the run and opens it after. */
-  public static volatile CountDownLatch release = new CountDownLatch(1);
+  /** The latch a run waits on; a test sets a new one before the run and opens it after. */
+  public static final InheritableThreadLocal<CountDownLatch> release =
+      new InheritableThreadLocal<>();
 
-  /** Opens when a run blocks; a test replaces it before the run. */
-  public static volatile CountDownLatch blocked = new CountDownLatch(1);
+  /** Opens when a run blocks; a test sets a new one before the run. */
+  public static final InheritableThreadLocal<CountDownLatch> blocked =
+      new InheritableThreadLocal<>();
 
   @Override
   public Description matchMethod(MethodTree tree, VisitorState state) {
-    blocked.countDown();
+    blocked.get().countDown();
     try {
-      release.await(1, TimeUnit.MINUTES);
+      release.get().await(1, TimeUnit.MINUTES);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }

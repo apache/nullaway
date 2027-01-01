@@ -54,9 +54,10 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
@@ -288,11 +289,13 @@ public final class OracleRunner {
   private final ImmutableList<String> mutators;
 
   /**
-   * The one thread that runs NullAway; a daemon, so a run it never finishes does not keep the JVM.
+   * Runs NullAway on one thread at a time. The thread ends when no run is left, so a runner needs
+   * no shutdown, and it is a daemon, so a run it never finishes does not keep the JVM alive.
    */
   private final ExecutorService runs;
 
-  private @Nullable Thread runThread;
+  /** The last thread of {@link #runs}; volatile, since a thread that ends may start the next. */
+  private volatile @Nullable Thread runThread;
 
   private final Wait wait;
 
@@ -472,12 +475,18 @@ public final class OracleRunner {
     this.wait = wait;
     this.ticker = ticker;
     this.runs =
-        Executors.newSingleThreadExecutor(r -> {
-          Thread thread = new Thread(r, "nullaway-oracles-run");
-          thread.setDaemon(true);
-          runThread = thread;
-          return thread;
-        });
+        new ThreadPoolExecutor(
+            /* corePoolSize= */ 0,
+            /* maximumPoolSize= */ 1,
+            /* keepAliveTime= */ 0,
+            TimeUnit.MILLISECONDS,
+            new LinkedBlockingQueue<>(),
+            r -> {
+              Thread thread = new Thread(r, "nullaway-oracles-run");
+              thread.setDaemon(true);
+              runThread = thread;
+              return thread;
+            });
   }
 
   /**
@@ -1418,8 +1427,8 @@ public final class OracleRunner {
                 + ": NullAway ran longer than "
                 + runTimeout.toSeconds()
                 + " s\n");
-    StackTraceElement[] frames =
-        runThread == null ? new StackTraceElement[0] : runThread.getStackTrace();
+    Thread thread = runThread;
+    StackTraceElement[] frames = thread == null ? new StackTraceElement[0] : thread.getStackTrace();
     for (StackTraceElement frame : frames) {
       trace.append("\tat ").append(frame).append('\n');
     }

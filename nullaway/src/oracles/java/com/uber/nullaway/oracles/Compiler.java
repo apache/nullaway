@@ -86,9 +86,14 @@ final class Compiler {
    *     status} is {@link Status#OK}
    * @param detail for {@link Status#INVALID}, the first error of plain javac; for {@link
    *     Status#CRASH}, the stack trace, or the code and message of the error javac made of the
-   *     failure; empty for {@link Status#OK}
+   *     failure; empty for {@link Status#OK}. Its lines end in {@code \n} on every platform.
    */
-  record Outcome(Status status, ImmutableList<Warning> warnings, String detail) {}
+  record Outcome(Status status, ImmutableList<Warning> warnings, String detail) {
+    Outcome {
+      // javac and printStackTrace end a line with the separator of the platform.
+      detail = detail.replace("\r", "");
+    }
+  }
 
   /**
    * The start of a stack trace in what javac prints: the exception's line, which starts with a
