@@ -7062,6 +7062,23 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: source has T where target requires Object
                 List<? extends Object> m = l;
               }
+              static class Outer<X> {
+                class Inner extends ArrayList<X> {}
+              }
+              static class NullableOuter<X extends @Nullable Object> {
+                class Inner extends ArrayList<X> {}
+              }
+              static <T extends @Nullable Object> void parameterOfAnEnclosingClass(
+                  Outer<? extends T>.Inner i, NullableOuter<? extends T>.Inner n) {
+                List<? extends Object> l = i;
+                // BUG: Diagnostic contains: source has T where target requires Object
+                l = n;
+              }
+              static class ListOfStrings<X> extends ArrayList<@Nullable String> {}
+              static void superclassArgumentThatIsNoParameter(ListOfStrings<?> s) {
+                // BUG: Diagnostic contains: source has @Nullable String where target requires Object
+                List<? extends Object> l = s;
+              }
               static <T extends @Nullable Object> void subclassParameterAtAnotherPosition(Swapped<?, ? extends T> s) {
                 Pair<@Nullable Object, ? extends Object> p = s;
               }

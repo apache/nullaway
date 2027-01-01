@@ -713,9 +713,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * {@code Pair<A, B extends A>}.
    *
    * <p>The parameter is that of the compared class or, where a subclass passes its own parameter on
-   * to it, that of the subclass: {@code X} for a {@code NonNullList<X> extends ArrayList<X>} that
-   * is compared as a {@code List}. Whether an actual that is not a wildcard is a well-formed
-   * instantiation of the parameter is a check of its own (#1946).
+   * to it, that of the subclass or of a class that encloses it: {@code X} for a {@code
+   * NonNullList<X> extends ArrayList<X>} that is compared as a {@code List}. Whether an actual that
+   * is not a wildcard is a well-formed instantiation of the parameter is a check of its own
+   * (#1946).
    *
    * @param actualType the actual type
    * @param asSuper {@code actualType} as the class of the formal type
@@ -742,22 +743,24 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         || subclass.tsym.equals(asSuper.tsym)) {
       return false;
     }
-    List<Type> ownParameters = subclass.tsym.type.getTypeArguments();
-    if (ownParameters.isEmpty()) {
-      return false;
-    }
     Type declaredArgument =
         castToNonNull(types.asSuper(subclass.tsym.type, asSuper.tsym))
             .getTypeArguments()
             .get(index);
-    int ownIndex = ownParameters.indexOf(declaredArgument);
-    return ownIndex >= 0
-        && parameterBoundFits(
-            subclass,
+    for (Type enclosing = subclass;
+        enclosing instanceof Type.ClassType declaring;
+        enclosing = declaring.getEnclosingType()) {
+      int ownIndex = declaring.tsym.type.getTypeArguments().indexOf(declaredArgument);
+      if (ownIndex >= 0) {
+        return parameterBoundFits(
+            declaring,
             GenericsUtils.effectiveUpperBoundsForTypeArguments(
-                subclass, state, config, handler, null),
+                declaring, state, config, handler, null),
             ownIndex,
             formalUpperBound);
+      }
+    }
+    return false;
   }
 
   /**
