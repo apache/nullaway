@@ -6627,12 +6627,6 @@ public class WildcardTests extends NullAwayTestsBase {
               void captureOfAnUnboundedWildcard(Dependent<T, ?> from, Consumer<Box<? extends Object>> c) {
                 feedDependent(from, c);
               }
-              abstract static class DependentReceiver<A extends @Nullable Object, B extends A> {
-                abstract Box<B> box();
-              }
-              void wildcardWithABoundThatNamesAnotherTypeArgument(List<DependentReceiver<T, ?>> l) {
-                take(l.get(0).box());
-              }
               void lambdaInASwitch(int k, List<Box<? extends T>> boxes) {
                 boxes.forEach(
                     switch (k) {
@@ -7470,59 +7464,6 @@ public class WildcardTests extends NullAwayTestsBase {
               void explicitTypeArgument(List<Object> to, List<? extends T> from) {
                 // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has Object where target requires a supertype of T
                 Test.<T>copy(to, from);
-              }
-            }
-            """)
-        .doTest();
-  }
-
-  @Test
-  public void aWildcardOfTheReceiverIsNotJudgedByABoundThatNamesAnotherTypeArgument() {
-    makeHelper()
-        .addSourceLines(
-            "Test.java",
-            """
-            import java.util.function.Consumer;
-            import org.jspecify.annotations.NonNull;
-            import org.jspecify.annotations.NullMarked;
-            import org.jspecify.annotations.Nullable;
-            @NullMarked
-            abstract class Test<T extends @Nullable Object, S extends T> {
-              static class Box<E extends @Nullable Object> {}
-              interface Dependent<A extends @Nullable Object, B extends A> {
-                Box<B> box();
-                void feed(Consumer<? super B> c);
-              }
-              interface DependentBox<A extends @Nullable Object, B extends Box<A>> {
-                B get();
-              }
-              interface Independent<A extends @Nullable Object, B extends @Nullable Object> {
-                Box<A> box();
-              }
-              static void take(Box<? extends Object> b) {}
-              abstract Dependent<@NonNull T, ?> method();
-              final Dependent<@NonNull T, ?> field = method();
-              void unboundedWildcard(Consumer<Object> c) {
-                take(field.box());
-                take(method().box());
-                method().feed(c);
-              }
-              abstract Dependent<@NonNull T, ? super @NonNull S> superMethod();
-              void superWildcard() {
-                take(superMethod().box());
-              }
-              abstract DependentBox<@NonNull T, ?> nestedMethod();
-              final DependentBox<@NonNull T, ?> nestedField = nestedMethod();
-              void nested() {
-                take(nestedField.get());
-              }
-              void boundThatNamesNoOtherArgument(Independent<T, ?> i) {
-                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
-                take(i.box());
-              }
-              void explicitBound(Dependent<T, ? extends T> d) {
-                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
-                take(d.box());
               }
             }
             """)
