@@ -6676,7 +6676,6 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.function.Predicate;
             import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
-            import org.jspecify.annotations.NullUnmarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
             class Test {
@@ -6715,7 +6714,6 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.function.Consumer;
             import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
-            import org.jspecify.annotations.NullUnmarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
             class Test<V extends @Nullable Object> {
@@ -6752,9 +6750,7 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.List;
             import java.util.PriorityQueue;
             import java.util.TreeSet;
-            import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
-            import org.jspecify.annotations.NullUnmarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
             class Test {
@@ -6775,6 +6771,156 @@ public class WildcardTests extends NullAwayTestsBase {
               static void nestedArgument(Comparator<? super List<String>> c, List<List<@Nullable String>> l) {
                 // BUG: Diagnostic contains: source has @Nullable String where target requires String
                 new TreeSet<>(c).addAll(l);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void anInheritedFieldHasItsTypeInTheSubclass() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              abstract static class Repository<T extends @Nullable Object> {
+                protected List<T> items = new ArrayList<>();
+                Box<? super T> sink = new Box<T>();
+                Box<T> exact = new Box<T>();
+              }
+              static class Names extends Repository<String> {
+                List<String> copy() {
+                  return new ArrayList<>(items);
+                }
+                List<? extends Object> assigned(List<String> l) {
+                  return items = l;
+                }
+                void sink(Box<Object> b) {
+                  sink = b;
+                  (sink) = b;
+                  this.sink = b;
+                  super.sink = b;
+                }
+                class Inner {
+                  void copyTo(List<String> out) {
+                    out.addAll(items);
+                  }
+                }
+              }
+              static class OfATypeVariable<V extends @Nullable Object> extends Repository<V> {
+                List<V> copy() {
+                  return new ArrayList<>(items);
+                }
+                void sink(Box<? super V> b) {
+                  this.sink = b;
+                }
+                void objectSink(Box<Object> b) {
+                  // BUG: Diagnostic contains: source has Object where target requires a supertype of V
+                  sink = b;
+                }
+              }
+              static class NullableNames extends Repository<@Nullable String> {
+                void exact(Box<@Nullable String> b) {
+                  exact = b;
+                }
+                void nonNullExact(Box<String> b) {
+                  // BUG: Diagnostic contains: source has String where target requires @Nullable String
+                  exact = b;
+                }
+                List<@Nullable String> items() {
+                  return items;
+                }
+                List<String> nonNullItems() {
+                  // BUG: Diagnostic contains: source has @Nullable String where target requires String
+                  return items;
+                }
+              }
+              static Repository<String> anonymous() {
+                return new Repository<String>() {
+                  List<String> copy() {
+                    return new ArrayList<>(items);
+                  }
+                };
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void anAssignedFieldHasItsTypeInTheReceiver() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static class Op<X extends @Nullable Object> {
+                Box<? super X> sink = new Box<X>();
+                static Box<? extends Object> shared = new Box<Object>();
+              }
+              static void ofAClass(Op<String> op, Box<Object> b) {
+                op.sink = b;
+              }
+              static void ofANullableClass(Op<@Nullable String> op, Box<Object> b) {
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of @Nullable String
+                op.sink = b;
+              }
+              static void ofAWildcard(Op<?> op, Box<Object> b) {
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of capture of ?
+                op.sink = b;
+              }
+              static void ofANonNullWildcard(Op<? extends Object> op, Box<Object> b) {
+                op.sink = b;
+              }
+              static void staticField(Box<String> b) {
+                Op.shared = b;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aFieldKeepsTheNonNullProjectionOfItsReceiver() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {
+                Box<E> field = this;
+              }
+              static void take(Box<? extends Object> b) {}
+              abstract static class Projected<V extends @Nullable Object> {
+                Box<? extends @NonNull V> box = new Box<@NonNull V>();
+                abstract Box<? extends @NonNull V> get();
+                void receivers() {
+                  take(get().field);
+                  take(get().field.field);
+                  take(box.field);
+                  take(this.box.field);
+                  var v = get();
+                  take(v.field);
+                }
+                void bareTypeVariable(Box<? extends V> b) {
+                  // BUG: Diagnostic contains: source has V where target requires Object
+                  take(b.field);
+                }
               }
             }
             """)

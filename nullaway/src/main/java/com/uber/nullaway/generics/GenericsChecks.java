@@ -778,7 +778,7 @@ public final class GenericsChecks {
         // can be wrong (which caused https://github.com/uber/NullAway/issues/1377), so we still use
         // the tree type for type variables
         if (result != null && !(result instanceof Type.TypeVar)) {
-          result = symbol.type;
+          result = getTypeOfSimpleName(symbol, state, calledFromDataflow);
         }
       } else if (tree instanceof ArrayAccessTree arrayAccess) {
         result = getArrayAccessType(arrayAccess, state, calledFromDataflow);
@@ -795,7 +795,18 @@ public final class GenericsChecks {
                   calledFromDataflow);
         } else if (lhsSymbol != null) {
           Type inferredVarLocalType = getInferredVarLocalType(lhsSymbol, state, calledFromDataflow);
-          result = inferredVarLocalType != null ? inferredVarLocalType : lhsSymbol.type;
+          if (inferredVarLocalType != null) {
+            result = inferredVarLocalType;
+          } else if (ASTHelpers.stripParentheses(lhs) instanceof MemberSelectTree memberSelect) {
+            result =
+                getFieldAccessType(
+                    memberSelect,
+                    castToNonNull(ASTHelpers.getType(memberSelect)),
+                    state.withPath(pathWithLeaf(state.getPath(), memberSelect)),
+                    calledFromDataflow);
+          } else {
+            result = getTypeOfSimpleName(lhsSymbol, state, calledFromDataflow);
+          }
         } else {
           result = ASTHelpers.getType(assignmentTree);
         }
@@ -833,19 +844,82 @@ public final class GenericsChecks {
                       annotationSource, result, state.getTypes(), config);
             }
           } else if (tree instanceof MemberSelectTree memberSelectTree) {
-            Symbol memberSelectSymbol = ASTHelpers.getSymbol(memberSelectTree);
-            if (memberSelectSymbol != null && memberSelectSymbol.getKind().isField()) {
-              // restore explicit annotations from the field's declared type
-              Type fieldType = memberSelectSymbol.type;
-              result =
-                  TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
-                      fieldType, result, state.getTypes(), config);
-            }
+            result = getFieldAccessType(memberSelectTree, result, state, calledFromDataflow);
           }
         }
       }
       return typeOrNullIfRawNonArray(result);
     }
+  }
+
+  /**
+   * Returns the type of the variable that a simple name refers to, with the annotations of its
+   * declaration. An inherited instance field has its type as a member of the enclosing class that
+   * inherits it, so {@code List<T> items} of {@code Repository<T>} is a {@code List<String>} in a
+   * subclass of {@code Repository<String>}.
+   *
+   * @param variable the variable
+   * @param state visitor state whose path is at the name or at an expression that contains it
+   * @param calledFromDataflow whether this method was called as part of dataflow analysis
+   */
+  private Type getTypeOfSimpleName(
+      Symbol variable, VisitorState state, boolean calledFromDataflow) {
+    if (!isMemberOfGenericClass(variable)) {
+      return variable.type;
+    }
+    Type receiverType =
+        getImplicitReceiverType(variable, state.getPath(), state, calledFromDataflow);
+    return receiverType == null || state.getTypes().isSameType(receiverType, variable.owner.type)
+        ? variable.type
+        : TypeSubstitutionUtils.memberType(state.getTypes(), receiverType, variable, config);
+  }
+
+  /**
+   * Returns {@code javacType} with the nullness annotations that the type of the named field has as
+   * a member of the receiver's type: those of its declaration and those of the receiver's type
+   * arguments. Returns {@code javacType} as it is where {@code fieldAccess} does not name a field.
+   *
+   * @param fieldAccess a qualified name
+   * @param javacType javac's type of {@code fieldAccess}, which has the captures of the receiver
+   * @param state visitor state whose path points to {@code fieldAccess}
+   * @param calledFromDataflow whether this method was called as part of dataflow analysis
+   */
+  private Type getFieldAccessType(
+      MemberSelectTree fieldAccess,
+      Type javacType,
+      VisitorState state,
+      boolean calledFromDataflow) {
+    Symbol field = ASTHelpers.getSymbol(fieldAccess);
+    if (field == null || !field.getKind().isField()) {
+      return javacType;
+    }
+    Type withDeclaredAnnotations =
+        TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+            field.type, javacType, state.getTypes(), config);
+    if (!isMemberOfGenericClass(field)) {
+      return withDeclaredAnnotations;
+    }
+    Type receiverType =
+        getReceiverType(
+            field,
+            fieldAccess,
+            state.getPath(),
+            state,
+            calledFromDataflow,
+            /* preserveRaw= */ false);
+    return receiverType == null
+        ? withDeclaredAnnotations
+        : getFieldTarget(receiverType, field, withDeclaredAnnotations, state).type();
+  }
+
+  /**
+   * Returns whether {@code variable} is an instance field whose type can mention a type parameter
+   * of the class that declares it or of an enclosing class.
+   */
+  private static boolean isMemberOfGenericClass(Symbol variable) {
+    return variable.getKind() == ElementKind.FIELD
+        && !variable.isStatic()
+        && variable.owner.type.isParameterized();
   }
 
   /**
