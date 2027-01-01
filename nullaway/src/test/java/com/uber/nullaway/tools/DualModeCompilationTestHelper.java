@@ -89,12 +89,17 @@ public final class DualModeCompilationTestHelper {
   private final List<TestSource> sources = new ArrayList<>();
   private final Map<String, Predicate<? super String>> expectedMessages = new LinkedHashMap<>();
   private List<String> args = List.of();
+  private boolean hasRun;
 
   private DualModeCompilationTestHelper(
       ScannerSupplier checkers, Class<?> resourceClass, TestMode testMode) {
     this.checkers = checkers;
     this.resourceClass = resourceClass;
-    this.testMode = testMode;
+    this.testMode =
+        Preconditions.checkNotNull(
+            testMode,
+            "no test mode; JUnit sets NullAwayTestsBase.testMode only in a class that keeps the"
+                + " Parameterized runner");
   }
 
   /**
@@ -162,6 +167,7 @@ public final class DualModeCompilationTestHelper {
 
   /** Compiles the snippet and checks that the diagnostics match the expectations. */
   public void doTest() {
+    hasRun = true;
     if (testMode == TestMode.SOURCE) {
       errorProneHelper(sources, args).doTest();
       return;
@@ -208,6 +214,11 @@ public final class DualModeCompilationTestHelper {
     } finally {
       deleteRecursively(workingDir);
     }
+  }
+
+  /** Returns whether {@link #doTest()} was called, whatever its outcome. */
+  public boolean hasRun() {
+    return hasRun;
   }
 
   /**

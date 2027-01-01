@@ -24,6 +24,7 @@ package com.uber.nullaway.tools;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import com.uber.nullaway.NullAway;
 import java.io.File;
@@ -114,6 +115,13 @@ public class DualModeCompilationTestHelperTest {
   public void sourceModeAnalyzesEveryFile() {
     DualModeCompilationTestHelper helper = snippetSplitByItsMarkers(TestMode.SOURCE);
     assertThrows(AssertionError.class, helper::doTest);
+  }
+
+  @Test
+  public void aMissingTestModeIsRejected() {
+    NullPointerException e =
+        assertThrows(NullPointerException.class, () -> snippetSplitByItsMarkers(null));
+    assertTrue(e.getMessage(), e.getMessage().contains("no test mode"));
   }
 
   /**

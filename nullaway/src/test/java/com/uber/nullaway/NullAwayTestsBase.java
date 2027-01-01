@@ -67,8 +67,11 @@ public abstract class NullAwayTestsBase {
 
   @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
-  /** Honors {@link SkipBytecodeTestMode} on the test method and on the test class. */
+  /** Reports a bytecode run as skipped where the test opts out or never uses the test mode. */
   @Rule public final TestRule skipBytecodeTestMode = this::applySkipBytecodeTestMode;
+
+  /** The helpers {@link #makeTestHelperWithArgs(List)} created for the running test method. */
+  private final List<DualModeCompilationTestHelper> helpers = new ArrayList<>();
 
   protected DualModeCompilationTestHelper defaultCompilationHelper;
 
@@ -119,8 +122,11 @@ public abstract class NullAwayTestsBase {
    * @return the test helper
    */
   protected DualModeCompilationTestHelper makeTestHelperWithArgs(List<String> args) {
-    return DualModeCompilationTestHelper.newInstance(checkers(), getClass(), testMode)
-        .setArgs(checkerArgs(args));
+    DualModeCompilationTestHelper helper =
+        DualModeCompilationTestHelper.newInstance(checkers(), getClass(), testMode)
+            .setArgs(checkerArgs(args));
+    helpers.add(helper);
+    return helper;
   }
 
   /**
@@ -164,7 +170,10 @@ public abstract class NullAwayTestsBase {
   }
 
   /**
-   * Wraps a test method in the assumption that skips it in {@link TestMode#BYTECODE}.
+   * Wraps a test method so that JUnit reports its {@link TestMode#BYTECODE} run as skipped in two
+   * cases: the method or its class carries {@link SkipBytecodeTestMode}, or the method passed
+   * without running a helper from {@link #makeTestHelperWithArgs(List)}. In the second case the
+   * test ignores the mode, and its bytecode run repeats the source run.
    *
    * @param base the statement that runs the test method
    * @param description the test method
@@ -179,6 +188,12 @@ public abstract class NullAwayTestsBase {
           throw new AssumptionViolatedException(skip.value());
         }
         base.evaluate();
+        if (testMode == TestMode.BYTECODE
+            && helpers.stream().noneMatch(DualModeCompilationTestHelper::hasRun)) {
+          throw new AssumptionViolatedException(
+              "bytecode mode applies only to a helper from makeTestHelperWithArgs(List), and this"
+                  + " test ran none");
+        }
       }
     };
   }

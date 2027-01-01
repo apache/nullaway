@@ -18,8 +18,6 @@
 package com.uber.nullaway;
 
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.JUnit4;
 
 /**
  * Fails when the test harness stops running {@link JSpecifyUnrecognizedAnnotationLocation} over the
@@ -34,7 +32,6 @@ import org.junit.runners.JUnit4;
  * {@code @SuppressWarnings} no longer silences it. A test source that annotates such a location on
  * purpose carries that suppression.
  */
-@RunWith(JUnit4.class)
 public class UnrecognizedAnnotationLocationInTestSourcesTest extends NullAwayTestsBase {
 
   @Test
