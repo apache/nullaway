@@ -333,7 +333,9 @@ final class SyntacticRelations {
                 private boolean mayBeConstant(VariableTree variable) {
                   return variable.getModifiers().getFlags().contains(Modifier.FINAL)
                       && (variable.getType() instanceof PrimitiveTypeTree
-                          || parsed.textOf(variable.getType()).matches("(java\\.lang\\.)?String"));
+                          || parsed
+                              .textOf(variable.getType())
+                              .matches("(java\\.lang\\.(@[\\w.]+ )*)?String"));
                 }
               }.scan(parsed.unit(), null));
 

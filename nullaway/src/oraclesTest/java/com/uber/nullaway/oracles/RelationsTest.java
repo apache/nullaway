@@ -988,6 +988,7 @@ public class RelationsTest {
                   void f() {
                     final boolean primitive = true;
                     final String string = "";
+                    final java.lang.@Nullable String annotated = "";
                     final Object object = "";
                     boolean notFinal = true;
                   }
@@ -999,6 +1000,7 @@ public class RelationsTest {
               void f() {
                 final boolean primitive = true;
                 final String string = "";
+                final java.lang.@Nullable String annotated = "";
                 final Object object ; object = "";
                 boolean notFinal ; notFinal = true;
               }
