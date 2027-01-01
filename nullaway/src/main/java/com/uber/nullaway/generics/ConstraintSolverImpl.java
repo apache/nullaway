@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
@@ -40,6 +57,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   private final Config config;
   private final Handler handler;
   private final VisitorState state;
+  private @Nullable UnsatisfiableConstraintsException deferredFailure;
 
   /**
    * Maps the symbol of each fresh type variable created by {@link #registerInferenceVariables(Tree,
@@ -162,9 +180,29 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   }
 
   @Override
-  public void addSubtypeConstraint(Type subtype, Type supertype, boolean localVariableType)
-      throws UnsatisfiableConstraintsException {
-    subtype.accept(new AddSubtypeConstraintsVisitor(localVariableType), supertype);
+  public boolean containsInferenceVariable(Type type) {
+    TypeVarWithSymbolCollector collector =
+        new TypeVarWithSymbolCollector(inferenceVariables::containsKey);
+    type.accept(collector, null);
+    return !collector.getMatches().isEmpty();
+  }
+
+  @Override
+  public void addSubtypeConstraint(Type subtype, Type supertype, boolean localVariableType) {
+    if (deferredFailure != null) {
+      return;
+    }
+    try {
+      subtype.accept(new AddSubtypeConstraintsVisitor(localVariableType), supertype);
+    } catch (UnsatisfiableConstraintsException e) {
+      // Let constraint generation finish registering method references that share this result.
+      deferredFailure = e;
+    }
+  }
+
+  @Override
+  public boolean hasDeferredFailure() {
+    return deferredFailure != null;
   }
 
   class AddSubtypeConstraintsVisitor extends Types.DefaultTypeVisitor<@Nullable Void, Type> {
@@ -417,6 +455,9 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   @Override
   public Map<InferenceVariable, InferredNullability> solve()
       throws UnsatisfiableConstraintsException {
+    if (deferredFailure != null) {
+      throw deferredFailure;
+    }
     /* U extends R  ⇒  U <: R, for every U that appears in a constraint or that an edge reaches */
     if (!declaredBounds.isEmpty()) {
       List<InferenceVariable> boundedVars = new ArrayList<>(vars.keySet());
@@ -435,12 +476,11 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
     /* ---------- work-list propagation of nullability ---------- */
     Deque<InferenceVariable> work = new ArrayDeque<>();
-    vars.forEach(
-        (inferenceVar, st) -> {
-          if (st.nullness != NullnessState.UNKNOWN) {
-            work.add(inferenceVar);
-          }
-        });
+    vars.forEach((inferenceVar, st) -> {
+      if (st.nullness != NullnessState.UNKNOWN) {
+        work.add(inferenceVar);
+      }
+    });
 
     while (!work.isEmpty()) {
       InferenceVariable inferenceVar = work.removeFirst();
@@ -471,12 +511,11 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     }
 
     /* a type variable that flowed into a variable flows into each of its supertype variables */
-    vars.forEach(
-        (inferenceVar, st) -> {
-          if (st.parametric) {
-            work.add(inferenceVar);
-          }
-        });
+    vars.forEach((inferenceVar, st) -> {
+      if (st.parametric) {
+        work.add(inferenceVar);
+      }
+    });
     while (!work.isEmpty()) {
       VarState st = castToNonNull(vars.get(work.removeFirst()));
       for (InferenceVariable sup : st.supertypes) {
@@ -491,28 +530,27 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
     /* ---------- build final solution map ---------- */
     Map<InferenceVariable, InferredNullability> result = new LinkedHashMap<>();
-    vars.forEach(
-        (inferenceVar, st) -> {
-          result.put(
-              inferenceVar,
-              switch (st.nullness) {
-                case NULLABLE -> InferredNullability.NULLABLE;
-                case NONNULL -> InferredNullability.NONNULL;
-                // nothing pushed the variable toward null, so non-null is the least solution,
-                // unless an unannotated type variable whose bound admits null flowed in and
-                // decides its nullness
-                case UNKNOWN -> {
-                  if (!st.parametric) {
-                    yield InferredNullability.NONNULL;
-                  }
-                  yield st.parametricNullable
-                          && GenericsUtils.boundIsExplicitlyNullable(
-                              inferenceVar.typeVariable(), config, handler, state)
-                      ? InferredNullability.TYPE_VARIABLE_OR_NULLABLE
-                      : InferredNullability.TYPE_VARIABLE_OR_NONNULL;
-                }
-              });
-        });
+    vars.forEach((inferenceVar, st) -> {
+      result.put(
+          inferenceVar,
+          switch (st.nullness) {
+            case NULLABLE -> InferredNullability.NULLABLE;
+            case NONNULL -> InferredNullability.NONNULL;
+            // nothing pushed the variable toward null, so non-null is the least solution,
+            // unless an unannotated type variable whose bound admits null flowed in and
+            // decides its nullness
+            case UNKNOWN -> {
+              if (!st.parametric) {
+                yield InferredNullability.NONNULL;
+              }
+              yield st.parametricNullable
+                      && GenericsUtils.boundIsExplicitlyNullable(
+                          inferenceVar.typeVariable(), config, handler, state)
+                  ? InferredNullability.TYPE_VARIABLE_OR_NULLABLE
+                  : InferredNullability.TYPE_VARIABLE_OR_NONNULL;
+            }
+          });
+    });
     return result;
   }
 

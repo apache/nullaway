@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
@@ -95,6 +112,26 @@ public class IntersectionRestorationPerformanceTests {
         """);
   }
 
+  @Test
+  public void identicalTypesDoNotTraverseImplicitBounds() {
+    compile(
+        """
+        interface A<T extends B<?>> {}
+        interface B<T extends A<?>> {}
+        interface Root<T extends A<?> & B<?>> {}
+        class Test {
+          void identicalClassType() {
+            // BUG: Diagnostic contains: identicalClass: unchanged=true, bounded=true
+            Root<?> identicalClass;
+          }
+          void identicalIntersectionBound() {
+            // BUG: Diagnostic contains: identicalIntersection: unchanged=true, bounded=true
+            Root<?> identicalIntersection;
+          }
+        }
+        """);
+  }
+
   @Test(timeout = 30_000)
   public void wideReorderedIntersectionsMatchComponentsBySymbol() {
     StringBuilder source = new StringBuilder("import org.jspecify.annotations.*;\n");
@@ -160,7 +197,9 @@ public class IntersectionRestorationPerformanceTests {
           && !name.equals("restored")
           && !name.equals("wide")
           && !name.equals("cyclicShared")
-          && !name.equals("cycleContexts")) {
+          && !name.equals("cycleContexts")
+          && !name.equals("identicalClass")
+          && !name.equals("identicalIntersection")) {
         return NO_MATCH;
       }
       String message;
@@ -168,7 +207,9 @@ public class IntersectionRestorationPerformanceTests {
         // There are 2 * LEVELS + 1 reachable formal bounds, not 2^LEVELS independent paths.
         remaining = 32 * (2 * LEVELS + 1);
         visits.clear();
-        if (name.equals("wide")) {
+        if (name.equals("identicalClass") || name.equals("identicalIntersection")) {
+          message = checkIdentical(tree, state, name);
+        } else if (name.equals("wide")) {
           message = checkWide(tree, state);
         } else if (name.equals("cycleContexts")) {
           message = checkCycleContexts(tree, state);
@@ -213,6 +254,27 @@ public class IntersectionRestorationPerformanceTests {
                     : ": bound-read budget exceeded");
       }
       return buildDescription(tree).setMessage(message).build();
+    }
+
+    /**
+     * An identical class or intersection bound needs no traversal. A new Root type with the same
+     * type arguments still needs one bound read per side.
+     */
+    @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // Check object identity, not subtyping.
+    private String checkIdentical(VariableTree tree, VisitorState state, String name) {
+      Type source = detach(ASTHelpers.getType(tree), new IdentityHashMap<>(), false, state);
+      Type target = source;
+      if (name.equals("identicalIntersection")) {
+        target =
+            new Type.ClassType(source.getEnclosingType(), source.getTypeArguments(), source.tsym);
+        remaining = 2;
+      } else {
+        remaining = 0;
+      }
+      Type result =
+          TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+              source, target, state.getTypes(), config);
+      return name + ": unchanged=" + (result == target) + ", bounded=" + (remaining == 0);
     }
 
     /**

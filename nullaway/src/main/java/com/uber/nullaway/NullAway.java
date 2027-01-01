@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2017 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway;
@@ -1406,21 +1401,20 @@ public class NullAway extends BugChecker
     VisitorState callState = state.withPath(parentPath);
     List<GenericsChecks.ValueTarget> targets = new ArrayList<>(1);
     new InvocationArguments(call, invokedMethodTypeAtCall(call, callee))
-        .forEach(
-            (actual, argPos, formalParamType, varArgsPassedAsArray) -> {
-              if (ASTHelpers.stripParentheses(actual) == lambdaTree) {
-                int paramIndex = Math.min(argPos, callee.getParameters().size() - 1);
-                targets.add(
-                    genericsChecks.getLambdaArgumentReturnTarget(
-                        callee,
-                        call,
-                        formalParamType,
-                        paramIndex,
-                        isVarargsPosition(callee, paramIndex) && !varArgsPassedAsArray,
-                        functionalInterfaceMethod,
-                        callState));
-              }
-            });
+        .forEach((actual, argPos, formalParamType, varArgsPassedAsArray) -> {
+          if (ASTHelpers.stripParentheses(actual) == lambdaTree) {
+            int paramIndex = Math.min(argPos, callee.getParameters().size() - 1);
+            targets.add(
+                genericsChecks.getLambdaArgumentReturnTarget(
+                    callee,
+                    call,
+                    formalParamType,
+                    paramIndex,
+                    isVarargsPosition(callee, paramIndex) && !varArgsPassedAsArray,
+                    functionalInterfaceMethod,
+                    callState));
+          }
+        });
     // diff-coverage: ignore -- the lambda is one of the call's arguments
     return targets.isEmpty() ? GenericsChecks.ValueTarget.EXCLUDES_NULL : targets.get(0);
   }
@@ -1456,9 +1450,10 @@ public class NullAway extends BugChecker
       return;
     }
     // Check generic type arguments for returned expression here, since we need to check the type
-    // arguments regardless of the top-level nullability of the return type.  Type arguments of an
-    // unannotated method's return type are unspecified, so they are not compared, just as the
-    // arguments of a call to an unannotated method are not checked
+    // arguments regardless of the top-level nullability of the return type.  The type arguments of
+    // an unannotated method's return type are not compared, just as the arguments of a call to an
+    // unannotated method are not checked.  This also skips explicit annotations on those type
+    // arguments, although the JSpecify spec gives them meaning (#2177).
     if (!codeAnnotationInfo.isSymbolUnannotated(methodSymbol, config, handler)) {
       genericsChecks.checkTypeParameterNullnessForFunctionReturnType(retExpr, methodSymbol, state);
     }
@@ -1580,7 +1575,9 @@ public class NullAway extends BugChecker
    * @param memberReferenceTree if override is via a method reference, the relevant {@link
    *     MemberReferenceTree}; otherwise {@code null}
    * @param state visitor state.
-   * @return discovered error, or {@link Description#NO_MATCH} if no error
+   * @return discovered error, or {@link Description#NO_MATCH} if no error is found or a method
+   *     reference's inference failure has already been reported, as determined by {@link
+   *     GenericsChecks#hasReportedInferenceFailure(MemberReferenceTree)}
    */
   private Description checkOverriding(
       Symbol.MethodSymbol overriddenMethod,
@@ -1590,6 +1587,9 @@ public class NullAway extends BugChecker
       VisitorState state) {
     ResolvedMethodReference resolvedReference = null;
     if (memberReferenceTree != null) {
+      if (genericsChecks.hasReportedInferenceFailure(memberReferenceTree)) {
+        return Description.NO_MATCH;
+      }
       Type functionalInterfaceType = genericsChecks.getPolyExpressionType(memberReferenceTree);
       if (functionalInterfaceType != null) { // diff-coverage: ignore -- Unattributed javac tree.
         resolvedReference =
@@ -2007,7 +2007,7 @@ public class NullAway extends BugChecker
       }
     }
     // all the initializer blocks have run before any code inside a constructor
-    constructors.forEach((c) -> builder.putAll(c, initThusFar));
+    constructors.forEach(c -> builder.putAll(c, initThusFar));
     Symbol.ClassSymbol classSymbol = ASTHelpers.getSymbol(enclosingClass);
     FieldInitEntities entities = castToNonNull(class2Entities.get(classSymbol));
     if (entities.instanceInitializerMethods().size() == 1) {
@@ -2602,56 +2602,55 @@ public class NullAway extends BugChecker
     // now actually check the arguments
     // NOTE: the case of an invocation on a possibly-null reference
     // is handled by matchMemberSelect()
-    invArgs.forEach(
-        (actual, argPos, formalParamType, varArgsPassedAsArray) -> {
-          // always do unboxing checks, whether or not the invoked method is annotated
-          if (formalParamType.isPrimitive()) {
-            doUnboxingCheck(state, actual);
-            return;
-          }
-          if (argPos >= formalParams.size()) {
-            // extra varargs argument; nullness info stored in the varargs parameter slot
-            argPos = formalParams.size() - 1;
-          }
-          // An array passed explicitly in the position of the varargs parameter has the nullness
-          // of the varargs array
-          Nullness paramNullness =
-              varArgsPassedAsArray
-                  ? finalArgumentNullness.getVarargsArrayNullness()
-                  : finalArgumentNullness.getParameterNullness(argPos);
-          if (paramNullness != Nullness.NONNULL) {
-            // Preserve the fast path for nullable and unannotated parameters.
-            return;
-          }
-          int paramIndex = argPos;
-          if (!isTopLevelNullnessCompatible(
-              actual,
-              () ->
-                  varArgsPassedAsArray || finalArgumentNullness.wasSet(paramIndex)
-                      ? GenericsChecks.ValueTarget.EXCLUDES_NULL
-                      : genericsChecks.getParameterTarget(
-                          methodSymbol,
-                          tree,
-                          formalParamType,
-                          paramIndex,
-                          isVarargsPosition(methodSymbol, paramIndex),
-                          state),
-              Nullness.NONNULL,
-              state)) {
-            state.reportMatch(
-                errorBuilder.createErrorDescriptionForNullAssignment(
-                    new ErrorMessage(
-                        MessageTypes.PASS_NULLABLE,
-                        "passing @Nullable parameter '"
-                            + state.getSourceForNode(actual)
-                            + "' where @NonNull is required"),
-                    actual,
-                    buildDescription(actual),
-                    state,
-                    formalParams.get(argPos),
-                    actual));
-          }
-        });
+    invArgs.forEach((actual, argPos, formalParamType, varArgsPassedAsArray) -> {
+      // always do unboxing checks, whether or not the invoked method is annotated
+      if (formalParamType.isPrimitive()) {
+        doUnboxingCheck(state, actual);
+        return;
+      }
+      if (argPos >= formalParams.size()) {
+        // extra varargs argument; nullness info stored in the varargs parameter slot
+        argPos = formalParams.size() - 1;
+      }
+      // An array passed explicitly in the position of the varargs parameter has the nullness
+      // of the varargs array
+      Nullness paramNullness =
+          varArgsPassedAsArray
+              ? finalArgumentNullness.getVarargsArrayNullness()
+              : finalArgumentNullness.getParameterNullness(argPos);
+      if (paramNullness != Nullness.NONNULL) {
+        // Preserve the fast path for nullable and unannotated parameters.
+        return;
+      }
+      int paramIndex = argPos;
+      if (!isTopLevelNullnessCompatible(
+          actual,
+          () ->
+              varArgsPassedAsArray || finalArgumentNullness.wasSet(paramIndex)
+                  ? GenericsChecks.ValueTarget.EXCLUDES_NULL
+                  : genericsChecks.getParameterTarget(
+                      methodSymbol,
+                      tree,
+                      formalParamType,
+                      paramIndex,
+                      isVarargsPosition(methodSymbol, paramIndex),
+                      state),
+          Nullness.NONNULL,
+          state)) {
+        state.reportMatch(
+            errorBuilder.createErrorDescriptionForNullAssignment(
+                new ErrorMessage(
+                    MessageTypes.PASS_NULLABLE,
+                    "passing @Nullable parameter '"
+                        + state.getSourceForNode(actual)
+                        + "' where @NonNull is required"),
+                actual,
+                buildDescription(actual),
+                state,
+                formalParams.get(argPos),
+                actual));
+      }
+    });
     // Check for @NonNull being passed to castToNonNull (if configured)
     return checkCastToNonNullTakesNullable(tree, state, methodSymbol, actualParams);
   }
@@ -2937,7 +2936,7 @@ public class NullAway extends BugChecker
 
   private boolean symbolHasExternalInitAnnotation(Symbol symbol) {
     return StreamSupport.stream(NullabilityUtil.getAllAnnotations(symbol).spliterator(), false)
-        .map((anno) -> anno.getAnnotationType().toString())
+        .map(anno -> anno.getAnnotationType().toString())
         .anyMatch(config::isExternalInitClassAnnotation);
   }
 
