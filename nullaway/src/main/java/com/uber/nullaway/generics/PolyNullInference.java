@@ -704,7 +704,7 @@ final class PolyNullInference {
             nullableSupport = nullableSupport == null ? proof : nullableSupport.or(proof);
           }
           if (lower != null
-                      && inferredLower != null
+              && inferredLower != null
               && delegate.knownNullness(lower) == Nullness.NULLABLE) {
             SourceSupport proof = delegate.nullnessSupport(lower).and(constraint.support());
             nullableSupport = nullableSupport == null ? proof : nullableSupport.or(proof);
@@ -746,8 +746,8 @@ final class PolyNullInference {
         }
         support = established.or(support);
         if (support.equals(established)) {
-        return;
-      }
+          return;
+        }
       }
       forcedSupports.put(variable, support);
       forcedVersion++;
@@ -824,14 +824,13 @@ final class PolyNullInference {
           incomplete,
           inconsistent,
           solution.lowerConflicts().stream()
-              .map(
-                  conflict ->
-                      new LowerBoundConflict(
-                          projectionOwners.getOrDefault(
-                              conflict.variable().typeVariable(), conflict.variable()),
-                          conflict.first(),
-                          conflict.second(),
-                          conflict.shape()))
+              .map(conflict ->
+                  new LowerBoundConflict(
+                      projectionOwners.getOrDefault(
+                          conflict.variable().typeVariable(), conflict.variable()),
+                      conflict.first(),
+                      conflict.second(),
+                      conflict.shape()))
               .toList());
     }
   }

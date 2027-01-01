@@ -544,12 +544,11 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
     assertThat(conflicts.get(0)).contains("Test::clean");
     assertThat(
             diagnostics.stream()
-                .filter(
-                    message ->
-                        message.startsWith("21:")
-                            && message.contains(
-                                "incompatible nullability in type argument for E of List:"
-                                    + " source has @Nullable String where target requires String"))
+                .filter(message ->
+                    message.startsWith("21:")
+                        && message.contains(
+                            "incompatible nullability in type argument for E of List:"
+                                + " source has @Nullable String where target requires String"))
                 .toList())
         .hasSize(1);
   }
@@ -594,12 +593,11 @@ public class InferenceLowerBoundRegressionTests extends NullAwayTestsBase {
     assertThat(conflicts.get(0)).contains("and 'Test::nullable' (ArrayList<@Nullable String>)");
     assertThat(
             diagnostics.stream()
-                .filter(
-                    message ->
-                        message.startsWith("20:")
-                            && message.contains(
-                                "incompatible nullability in type argument for E of List:"
-                                    + " source has @Nullable String where target requires String"))
+                .filter(message ->
+                    message.startsWith("20:")
+                        && message.contains(
+                            "incompatible nullability in type argument for E of List:"
+                                + " source has @Nullable String where target requires String"))
                 .toList())
         .hasSize(1);
   }

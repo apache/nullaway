@@ -487,12 +487,11 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
         .hasSize(1);
     assertThat(
             diagnostics.stream()
-                .filter(
-                    message ->
-                        message.contains(
-                            "incompatible nullability in array component type: source has"
-                                + " AbstractList<@Nullable String> & Serializable & Cloneable"
-                                + " @Nullable [] where target requires List<String> []"))
+                .filter(message ->
+                    message.contains(
+                        "incompatible nullability in array component type: source has"
+                            + " AbstractList<@Nullable String> & Serializable & Cloneable"
+                            + " @Nullable [] where target requires List<String> []"))
                 .toList())
         .hasSize(1);
   }
@@ -524,12 +523,11 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
         .hasSize(1);
     assertThat(
             diagnostics.stream()
-                .filter(
-                    message ->
-                        message.contains(
-                            "incompatible nullability in array component type: source has"
-                                + " List<String> @Nullable [] where target requires"
-                                + " List<@Nullable String> []"))
+                .filter(message ->
+                    message.contains(
+                        "incompatible nullability in array component type: source has"
+                            + " List<String> @Nullable [] where target requires"
+                            + " List<@Nullable String> []"))
                 .toList())
         .hasSize(1);
   }

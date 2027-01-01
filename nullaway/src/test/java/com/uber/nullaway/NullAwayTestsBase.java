@@ -102,9 +102,8 @@ public abstract class NullAwayTestsBase {
         .that(success)
         .isTrue();
     return diagnostics.getDiagnostics().stream()
-        .filter(
-            diagnostic ->
-                diagnostic.getSource() != null && diagnostic.getLineNumber() != Diagnostic.NOPOS)
+        .filter(diagnostic ->
+            diagnostic.getSource() != null && diagnostic.getLineNumber() != Diagnostic.NOPOS)
         .toList();
   }
 

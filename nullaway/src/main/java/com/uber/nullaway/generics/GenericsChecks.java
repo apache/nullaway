@@ -135,8 +135,15 @@ public final class GenericsChecks {
       implements InferenceResult {
     /** Indexes diagnostic candidates and certified variables before executable completion. */
     InferenceWithTypes(
-        Solution solution, IdentityHashMap<MethodInvocationTree, Nullness> polyNullnessByInvocation) {
-      this(solution, indexInferredTypesBySite(solution), Map.of(), Map.of(), Map.of(), Map.copyOf(polyNullnessByInvocation));
+        Solution solution,
+        IdentityHashMap<MethodInvocationTree, Nullness> polyNullnessByInvocation) {
+      this(
+          solution,
+          indexInferredTypesBySite(solution),
+          Map.of(),
+          Map.of(),
+          Map.of(),
+          Map.copyOf(polyNullnessByInvocation));
     }
 
     /** Global solution status; a partial problem can still contain completed call snapshots. */
@@ -177,11 +184,14 @@ public final class GenericsChecks {
     @Nullable Map<Element, Type> diagnosticTypes;
   }
 
-  /** Indexes candidates once by site, storing certified substitutions as views of those candidates. */
+  /**
+   * Indexes candidates once by site, storing certified substitutions as views of those candidates.
+   */
   private static Map<Tree, SiteTypes> indexInferredTypesBySite(Solution solution) {
     IdentityHashMap<Tree, SiteTypes> bySite = new IdentityHashMap<>();
-    solution.inferredTypes().forEach(
-        (variable, type) -> {
+    solution
+        .inferredTypes()
+        .forEach((variable, type) -> {
           SiteTypes siteTypes = bySite.computeIfAbsent(variable.site(), unused -> new SiteTypes());
           siteTypes.candidates.put(variable.typeVariable(), type);
           if (!solution.incompleteVariables().contains(variable)
@@ -210,9 +220,8 @@ public final class GenericsChecks {
 
     /** Maps each fresh symbol to its declared variable and site for later substitution. */
     void recordVariables(Tree site, Map<Element, Type.TypeVar> variables) {
-      variables.forEach(
-          (declaration, fresh) ->
-              ownedVariables.put(fresh.asElement(), new InferenceVariable(declaration, site)));
+      variables.forEach((declaration, fresh) ->
+          ownedVariables.put(fresh.asElement(), new InferenceVariable(declaration, site)));
     }
   }
 
@@ -1680,17 +1689,17 @@ public final class GenericsChecks {
             : diagnosticResult != null
                 ? diagnosticResult
                 : TypeSubstitutionUtils.updateTypeWithInferredNullability(
-                inferenceCall.site.attributedResult,
-                TypeSubstitutionUtils.substituteTypeVariables(
-                    inferenceCall.resultTemplate,
-                    result instanceof InferenceWithTypes withTypes
-                        ? withTypes.fullTypesForSite(callTree)
-                        : Map.of(),
-                    state.getTypes(),
-                    config),
-                typeVarNullability,
-                state,
-                config);
+                    inferenceCall.site.attributedResult,
+                    TypeSubstitutionUtils.substituteTypeVariables(
+                        inferenceCall.resultTemplate,
+                        result instanceof InferenceWithTypes withTypes
+                            ? withTypes.fullTypesForSite(callTree)
+                            : Map.of(),
+                        state.getTypes(),
+                        config),
+                    typeVarNullability,
+                    state,
+                    config);
     if (callTree instanceof MethodInvocationTree invocation
         && result instanceof InferenceWithTypes withTypes) {
       Nullness polyNullness = withTypes.polyNullnessByInvocation().get(invocation);
@@ -1794,12 +1803,11 @@ public final class GenericsChecks {
           }
         }
         certifiedPolyTargets(inferenceCacheState, result, completedVariables, state)
-            .forEach(
-                (expression, target) -> {
-                  if (!(inferenceResultsBySite.get(expression) instanceof InferenceFailure)) {
-                    inferredPolyExpressionTypes.put(expression, target);
-                  }
-                });
+            .forEach((expression, target) -> {
+              if (!(inferenceResultsBySite.get(expression) instanceof InferenceFailure)) {
+                inferredPolyExpressionTypes.put(expression, target);
+              }
+            });
         reportAvailableLowerConflicts(inferenceCacheState.allInferenceSites, state);
       }
       return result;
@@ -1837,13 +1845,12 @@ public final class GenericsChecks {
   private Map<Element, Type> completedVariableSubstitutions(
       InferenceCacheState inputs, Solution solution) {
     Map<Element, Type> substitutions = new LinkedHashMap<>();
-    inputs.ownedVariables.forEach(
-        (symbol, variable) -> {
-          Type inferred = solution.inferredTypes().get(variable);
-          if (inferred != null) {
-            substitutions.put(symbol, inferred);
-          }
-        });
+    inputs.ownedVariables.forEach((symbol, variable) -> {
+      Type inferred = solution.inferredTypes().get(variable);
+      if (inferred != null) {
+        substitutions.put(symbol, inferred);
+      }
+    });
     return substitutions;
   }
 
@@ -1931,61 +1938,59 @@ public final class GenericsChecks {
     Map<Element, Type> substitutions = completedVariableSubstitutions(inputs, solution);
     InferenceWithTypes result = new InferenceWithTypes(solution, polyNullness);
     Map<Tree, SiteTypes> bySite = result.typesBySite();
-    bySite.values().forEach(
-        siteTypes -> siteTypes.candidates.replaceAll(
-            (variable, type) -> completeOwnedType(type, substitutions, state)));
+    bySite
+        .values()
+        .forEach(siteTypes ->
+            siteTypes.candidates.replaceAll(
+                (variable, type) -> completeOwnedType(type, substitutions, state)));
     Set<Tree> unavailableSites = new LinkedHashSet<>();
     solution.incompleteVariables().forEach(variable -> unavailableSites.add(variable.site()));
     solution.inconsistentVariables().forEach(variable -> unavailableSites.add(variable.site()));
     Set<Element> unavailableReceivers = new LinkedHashSet<>();
-    inputs.ownedVariables.forEach(
-        (symbol, variable) -> {
-          if (solution.incompleteVariables().contains(variable)
-              || solution.inconsistentVariables().contains(variable)) {
-            unavailableReceivers.add(symbol);
-          }
-        });
+    inputs.ownedVariables.forEach((symbol, variable) -> {
+      if (solution.incompleteVariables().contains(variable)
+          || solution.inconsistentVariables().contains(variable)) {
+        unavailableReceivers.add(symbol);
+      }
+    });
     Map<Tree, ResolvedCall> calls = new LinkedHashMap<>();
-    inputs.calls.forEach(
-        (site, call) -> {
-          if (unavailableSites.contains(site)
-              || (call.receiverType != null
-                  && usesAnyTypeVariable(call.receiverType, unavailableReceivers))) {
-            return;
-          }
-          Map<Element, Type> inferred = result.fullTypesForSite(site);
-          ResolvedCall completed = completeCallSnapshot(call, inferred, substitutions, state);
-          if (site instanceof MethodInvocationTree invocation
-              && polyNullness.containsKey(invocation)) {
-            Type.MethodType signature =
-                PolyNullInference.applyToMethodType(
-                    completed.signature(),
-                    handler.onGetPolyNullLocations(completed.site.symbol, state),
-                    polyNullAnnotationType(polyNullness.get(invocation), state));
-            completed = completed.withSignature(signature);
-          }
-          if (!containsPendingInferenceVariables(completed.signature(), new IdentityHashMap<>())
-              && !containsPendingInferenceVariables(
-                  completed.resultTemplate, new IdentityHashMap<>())
-              && !containsPendingInferenceVariables(
-                  completed.receiverType, new IdentityHashMap<>())) {
-            calls.put(site, completed);
-          }
-        });
+    inputs.calls.forEach((site, call) -> {
+      if (unavailableSites.contains(site)
+          || (call.receiverType != null
+              && usesAnyTypeVariable(call.receiverType, unavailableReceivers))) {
+        return;
+      }
+      Map<Element, Type> inferred = result.fullTypesForSite(site);
+      ResolvedCall completed = completeCallSnapshot(call, inferred, substitutions, state);
+      if (site instanceof MethodInvocationTree invocation && polyNullness.containsKey(invocation)) {
+        Type.MethodType signature =
+            PolyNullInference.applyToMethodType(
+                completed.signature(),
+                handler.onGetPolyNullLocations(completed.site.symbol, state),
+                polyNullAnnotationType(polyNullness.get(invocation), state));
+        completed = completed.withSignature(signature);
+      }
+      if (!containsPendingInferenceVariables(completed.signature(), new IdentityHashMap<>())
+          && !containsPendingInferenceVariables(completed.resultTemplate, new IdentityHashMap<>())
+          && !containsPendingInferenceVariables(completed.receiverType, new IdentityHashMap<>())) {
+        calls.put(site, completed);
+      }
+    });
     if (!solution.isComplete()) {
-      inputs.referenceShapes.forEach(
-          (reference, shapes) -> {
-            SiteTypes siteTypes = bySite.get(reference);
-            if (siteTypes != null) {
-              siteTypes.diagnosticTypes =
-                  diagnosticReferenceTypes(shapes, siteTypes.candidates, state);
-            }
-          });
+      inputs.referenceShapes.forEach((reference, shapes) -> {
+        SiteTypes siteTypes = bySite.get(reference);
+        if (siteTypes != null) {
+          siteTypes.diagnosticTypes = diagnosticReferenceTypes(shapes, siteTypes.candidates, state);
+        }
+      });
     }
     return new InferenceWithTypes(
-        solution, bySite, Map.copyOf(calls),
+        solution,
+        bySite,
+        Map.copyOf(calls),
         solution.isComplete() ? Map.of() : Map.copyOf(inputs.calls),
-        Map.of(), result.polyNullnessByInvocation());
+        Map.of(),
+        result.polyNullnessByInvocation());
   }
 
   /**
@@ -1996,19 +2001,18 @@ public final class GenericsChecks {
   private Map<Element, Type> diagnosticReferenceTypes(
       Map<Element, Type> shapes, Map<Element, Type> candidates, VisitorState state) {
     Map<Element, Type> diagnostic = new LinkedHashMap<>();
-    shapes.forEach(
-        (variable, shape) -> {
-          Type candidate = candidates.get(variable);
-          if (candidate == null) {
-            return;
-          }
-          Type annotated =
-              TypeSubstitutionUtils.updateTypeWithInferredNullability(
-                  shape, ((Symbol) variable).type, Map.of(variable, candidate), state, config);
-          if (!containsPendingInferenceVariables(annotated, new IdentityHashMap<>())) {
-            diagnostic.put(variable, annotated);
-          }
-        });
+    shapes.forEach((variable, shape) -> {
+      Type candidate = candidates.get(variable);
+      if (candidate == null) {
+        return;
+      }
+      Type annotated =
+          TypeSubstitutionUtils.updateTypeWithInferredNullability(
+              shape, ((Symbol) variable).type, Map.of(variable, candidate), state, config);
+      if (!containsPendingInferenceVariables(annotated, new IdentityHashMap<>())) {
+        diagnostic.put(variable, annotated);
+      }
+    });
     return Map.copyOf(diagnostic);
   }
 
@@ -2034,11 +2038,10 @@ public final class GenericsChecks {
     outcome
         .solution()
         .incompleteVariables()
-        .forEach(
-            variable ->
-                unavailable
-                    .computeIfAbsent(variable.site(), unused -> new LinkedHashSet<>())
-                    .add(variable.typeVariable()));
+        .forEach(variable ->
+            unavailable
+                .computeIfAbsent(variable.site(), unused -> new LinkedHashSet<>())
+                .add(variable.typeVariable()));
     for (LowerBoundConflict conflict : outcome.solution().lowerConflicts()) {
       Tree site = conflict.variable().site();
       if (usesDirectConflictDiagnostic(conflict)
@@ -2056,57 +2059,55 @@ public final class GenericsChecks {
       }
     }
     Set<Element> unavailableReceivers = new LinkedHashSet<>();
-    inputs.ownedVariables.forEach(
-        (symbol, variable) -> {
-          if (outcome.solution().incompleteVariables().contains(variable)
-              || outcome.solution().inconsistentVariables().contains(variable)) {
-            unavailableReceivers.add(symbol);
-          }
-        });
+    inputs.ownedVariables.forEach((symbol, variable) -> {
+      if (outcome.solution().incompleteVariables().contains(variable)
+          || outcome.solution().inconsistentVariables().contains(variable)) {
+        unavailableReceivers.add(symbol);
+      }
+    });
     Map<Tree, Type> results = new LinkedHashMap<>();
     outcome
         .diagnosticCalls()
-        .forEach(
-            (site, original) -> {
-              if (inferenceResultsBySite.get(site) != outcome
-                  || outcome.calls().containsKey(site)
-                  || (original.receiverType != null
-                      && usesAnyTypeVariable(original.receiverType, unavailableReceivers))) {
-                return;
-              }
-              Set<Element> blocked = unavailable.getOrDefault(site, Set.of());
-              Map<Element, Type> candidates = outcome.inferredTypesForSite(site);
-              Map<Element, Type> available = new LinkedHashMap<>();
-              Set<Element> remaining = new LinkedHashSet<>(original.site.declaredTypeParameters);
-              if (!usesAnyTypeVariable(original.resultTemplate, remaining)) {
-                return;
-              }
-              for (Element variable : original.site.declaredTypeParameters) {
-                Type candidate = candidates.get(variable);
-                if (!blocked.contains(variable)
-                    && candidate != null
-                    && !containsPendingInferenceVariables(candidate, new IdentityHashMap<>())) {
-                  available.put(variable, candidate);
-                  remaining.remove(variable);
-                }
-              }
-              // A failed variable inside an array or another wrapper must not erase that wrapper's
-              // fixed annotations. Keep the existing overlay when the full result is not available.
-              if (usesAnyTypeVariable(original.resultTemplate, remaining)) {
-                return;
-              }
-              Type result =
-                  original.receiverType == null
-                      ? completeOwnedType(
-                          TypeSubstitutionUtils.substituteTypeVariables(
-                              original.resultTemplate, available, state.getTypes(), config),
-                          owned,
-                          state)
-                      : completeCallSnapshot(original, available, owned, state).resultTemplate;
-              if (!containsPendingInferenceVariables(result, new IdentityHashMap<>())) {
-                results.put(site, result);
-              }
-            });
+        .forEach((site, original) -> {
+          if (inferenceResultsBySite.get(site) != outcome
+              || outcome.calls().containsKey(site)
+              || (original.receiverType != null
+                  && usesAnyTypeVariable(original.receiverType, unavailableReceivers))) {
+            return;
+          }
+          Set<Element> blocked = unavailable.getOrDefault(site, Set.of());
+          Map<Element, Type> candidates = outcome.inferredTypesForSite(site);
+          Map<Element, Type> available = new LinkedHashMap<>();
+          Set<Element> remaining = new LinkedHashSet<>(original.site.declaredTypeParameters);
+          if (!usesAnyTypeVariable(original.resultTemplate, remaining)) {
+            return;
+          }
+          for (Element variable : original.site.declaredTypeParameters) {
+            Type candidate = candidates.get(variable);
+            if (!blocked.contains(variable)
+                && candidate != null
+                && !containsPendingInferenceVariables(candidate, new IdentityHashMap<>())) {
+              available.put(variable, candidate);
+              remaining.remove(variable);
+            }
+          }
+          // A failed variable inside an array or another wrapper must not erase that wrapper's
+          // fixed annotations. Keep the existing overlay when the full result is not available.
+          if (usesAnyTypeVariable(original.resultTemplate, remaining)) {
+            return;
+          }
+          Type result =
+              original.receiverType == null
+                  ? completeOwnedType(
+                      TypeSubstitutionUtils.substituteTypeVariables(
+                          original.resultTemplate, available, state.getTypes(), config),
+                      owned,
+                      state)
+                  : completeCallSnapshot(original, available, owned, state).resultTemplate;
+          if (!containsPendingInferenceVariables(result, new IdentityHashMap<>())) {
+            results.put(site, result);
+          }
+        });
     return Map.copyOf(results);
   }
 
@@ -2134,15 +2135,13 @@ public final class GenericsChecks {
           Optional<List<SourceOrigin>> first =
               conflict
                   .first()
-                  .availableSupport(
-                      origin ->
-                          isAvailableConflictSource(origin, conflict.variable().site(), outcomes));
+                  .availableSupport(origin ->
+                      isAvailableConflictSource(origin, conflict.variable().site(), outcomes));
           Optional<List<SourceOrigin>> second =
               conflict
                   .second()
-                  .availableSupport(
-                      origin ->
-                          isAvailableConflictSource(origin, conflict.variable().site(), outcomes));
+                  .availableSupport(origin ->
+                      isAvailableConflictSource(origin, conflict.variable().site(), outcomes));
           if (first.isPresent() && second.isPresent()) {
             reportLowerBoundConflict(conflict, first.get(), second.get(), state);
           }
@@ -2286,12 +2285,11 @@ public final class GenericsChecks {
     ResolvedCall call = outcome.diagnosticCalls.get(site);
     return call != null
         && outcome.solution.lowerConflicts().stream()
-            .anyMatch(
-                conflict ->
-                    conflict.variable().site().equals(site)
-                        && usesDirectConflictDiagnostic(conflict)
-                        && isOnlyFailedVariable(
-                            call.resultTemplate, conflict.variable().typeVariable()));
+            .anyMatch(conflict ->
+                conflict.variable().site().equals(site)
+                    && usesDirectConflictDiagnostic(conflict)
+                    && isOnlyFailedVariable(
+                        call.resultTemplate, conflict.variable().typeVariable()));
   }
 
   /**
@@ -2319,14 +2317,13 @@ public final class GenericsChecks {
     }
     Set<ExpressionTree> unavailable = new LinkedHashSet<>();
     new InvocationArguments(site, call.signature())
-        .forEach(
-            (actual, position, formal, unused) -> {
-              if (formal instanceof Type.TypeVar variable
-                  && failed.contains(variable.asElement())
-                  && formal.getAnnotationMirrors().isEmpty()) {
-                unavailable.add(ASTHelpers.stripParentheses(actual));
-              }
-            });
+        .forEach((actual, position, formal, unused) -> {
+          if (formal instanceof Type.TypeVar variable
+              && failed.contains(variable.asElement())
+              && formal.getAnnotationMirrors().isEmpty()) {
+            unavailable.add(ASTHelpers.stripParentheses(actual));
+          }
+        });
     return Collections.unmodifiableSet(unavailable);
   }
 
@@ -2350,17 +2347,16 @@ public final class GenericsChecks {
         new LinkedHashSet<>(result.solution().incompleteVariables());
     unavailable.addAll(result.solution().inconsistentVariables());
     IdentityHashMap<Tree, Set<Element>> unavailableBySite = new IdentityHashMap<>();
-    unavailable.forEach(
-        variable ->
-            unavailableBySite.computeIfAbsent(variable.site(), unused -> new LinkedHashSet<>())
-                .add(variable.typeVariable()));
+    unavailable.forEach(variable ->
+        unavailableBySite
+            .computeIfAbsent(variable.site(), unused -> new LinkedHashSet<>())
+            .add(variable.typeVariable()));
     Set<Element> unavailableFreshSymbols = new LinkedHashSet<>();
-    inputs.ownedVariables.forEach(
-        (symbol, variable) -> {
-          if (unavailable.contains(variable)) {
-            unavailableFreshSymbols.add(symbol);
-          }
-        });
+    inputs.ownedVariables.forEach((symbol, variable) -> {
+      if (unavailable.contains(variable)) {
+        unavailableFreshSymbols.add(symbol);
+      }
+    });
     for (Map.Entry<Tree, ResolvedCall> entry : inputs.calls.entrySet()) {
       Tree call = entry.getKey();
       Set<Element> unavailableSymbols = unavailableBySite.getOrDefault(call, Set.of());
@@ -2370,8 +2366,9 @@ public final class GenericsChecks {
           && (!unavailableSymbols.isEmpty() || !unavailableFreshSymbols.isEmpty())
           && TypeVarWithSymbolCollector.containsAny(
               receiver,
-              symbol -> unavailableSymbols.contains(symbol)
-                  || unavailableFreshSymbols.contains(symbol))) {
+              symbol ->
+                  unavailableSymbols.contains(symbol)
+                      || unavailableFreshSymbols.contains(symbol))) {
         continue;
       }
       Map<Element, Type> inferred = result.inferredTypesForSite(call);
@@ -2399,38 +2396,38 @@ public final class GenericsChecks {
         }
       }
       new InvocationArguments(call, signature)
-          .forEach(
-              (argumentWithParentheses, argPos, formalParamType, unused) -> {
-                ExpressionTree argument = ASTHelpers.stripParentheses(argumentWithParentheses);
-                if (!(argument instanceof LambdaExpressionTree
-                    || argument instanceof MemberReferenceTree)) {
-                  return;
-                }
-                if ((!unavailableSymbols.isEmpty() || !unavailableFreshSymbols.isEmpty())
-                    && TypeVarWithSymbolCollector.containsAny(
-                        formalParamType,
-                        symbol -> unavailableSymbols.contains(symbol)
+          .forEach((argumentWithParentheses, argPos, formalParamType, unused) -> {
+            ExpressionTree argument = ASTHelpers.stripParentheses(argumentWithParentheses);
+            if (!(argument instanceof LambdaExpressionTree
+                || argument instanceof MemberReferenceTree)) {
+              return;
+            }
+            if ((!unavailableSymbols.isEmpty() || !unavailableFreshSymbols.isEmpty())
+                && TypeVarWithSymbolCollector.containsAny(
+                    formalParamType,
+                    symbol ->
+                        unavailableSymbols.contains(symbol)
                             || unavailableFreshSymbols.contains(symbol))) {
-                  return;
-                }
-                Type attributed = ASTHelpers.getType(argument);
-                if (attributed == null) {
-                  return;
-                }
-                // Complete the annotated formal before grounding it. Javac's attributed lambda
-                // type can erase nested annotations in fixed inputs; it is not the target template.
-                Type completedFormal =
-                    completeOwnedType(
-                        TypeSubstitutionUtils.substituteTypeVariables(
-                            formalParamType, inferred, state.getTypes(), config),
-                        completedVariables,
-                        state);
-                Type completedTarget =
-                    GenericsUtils.groundTargetType(completedFormal, state, config, handler);
-                if (!containsPendingInferenceVariables(completedTarget, new IdentityHashMap<>())) {
-                  targets.put(argument, completedTarget);
-                }
-              });
+              return;
+            }
+            Type attributed = ASTHelpers.getType(argument);
+            if (attributed == null) {
+              return;
+            }
+            // Complete the annotated formal before grounding it. Javac's attributed lambda
+            // type can erase nested annotations in fixed inputs; it is not the target template.
+            Type completedFormal =
+                completeOwnedType(
+                    TypeSubstitutionUtils.substituteTypeVariables(
+                        formalParamType, inferred, state.getTypes(), config),
+                    completedVariables,
+                    state);
+            Type completedTarget =
+                GenericsUtils.groundTargetType(completedFormal, state, config, handler);
+            if (!containsPendingInferenceVariables(completedTarget, new IdentityHashMap<>())) {
+              targets.put(argument, completedTarget);
+            }
+          });
     }
     return targets;
   }
@@ -2664,16 +2661,15 @@ public final class GenericsChecks {
     }
     List<ExpressionTree> matches = new ArrayList<>();
     new InvocationArguments(site, signature)
-        .forEach(
-            (argument, position, parameter, unused) -> {
-              if (parameter instanceof Type.TypeVar parameterVariable
-                  && parameterVariable.tsym.equals(variable)) {
-                ExpressionTree source = findBoundViolationSource(argument, lower, state);
-                if (source != null) {
-                  matches.add(source);
-                }
-              }
-            });
+        .forEach((argument, position, parameter, unused) -> {
+          if (parameter instanceof Type.TypeVar parameterVariable
+              && parameterVariable.tsym.equals(variable)) {
+            ExpressionTree source = findBoundViolationSource(argument, lower, state);
+            if (source != null) {
+              matches.add(source);
+            }
+          }
+        });
     return matches.size() == 1 ? matches.get(0) : null;
   }
 
@@ -3102,7 +3098,13 @@ public final class GenericsChecks {
           calledFromDataflow);
     } else if (rhsExpr instanceof MemberReferenceTree memberReferenceTree) {
       handleMethodRefInGenericMethodInference(
-          state, solver, inferenceCacheState, lhsType, memberReferenceTree, ownerSite, calledFromDataflow);
+          state,
+          solver,
+          inferenceCacheState,
+          lhsType,
+          memberReferenceTree,
+          ownerSite,
+          calledFromDataflow);
     } else if (solver.hasDeferredFailure()) {
       if (rhsExpr instanceof MethodInvocationTree invocation
           && isCallNeedingInference(invocation)
@@ -3427,18 +3429,17 @@ public final class GenericsChecks {
                   method.getTypeParameters(),
                   state,
                   config);
-          relationShapes.forEach(
-              (variable, shape) -> {
-                if (executableVariables.contains(variable)) {
-                  return;
-                }
-                Type previous = result.get(variable);
-                if (previous != null && !state.getTypes().isSameType(previous, shape)) {
-                  conflicting.add(variable);
-                } else {
-                  result.put(variable, shape);
-                }
-              });
+          relationShapes.forEach((variable, shape) -> {
+            if (executableVariables.contains(variable)) {
+              return;
+            }
+            Type previous = result.get(variable);
+            if (previous != null && !state.getTypes().isSameType(previous, shape)) {
+              conflicting.add(variable);
+            } else {
+              result.put(variable, shape);
+            }
+          });
         });
     conflicting.forEach(result::remove);
     return result;
@@ -4537,8 +4538,7 @@ public final class GenericsChecks {
     new InvocationArguments(tree, finalMethodType)
         .forEach((currentActualParam, argPos, formalParameter, unused) -> {
           FailedFormal failedFormal = formalsWithFailedInference.get(currentActualParam);
-          ExpressionTree actualWithoutParentheses =
-              ASTHelpers.stripParentheses(currentActualParam);
+          ExpressionTree actualWithoutParentheses = ASTHelpers.stripParentheses(currentActualParam);
           if (failedFormal != null
               && ((failedFormal.declaration() instanceof Type.TypeVar variable
                       && failedFormal.variables().contains(variable.tsym))
@@ -4788,13 +4788,12 @@ public final class GenericsChecks {
 
     Map<ExpressionTree, FailedFormal> arguments = new LinkedHashMap<>();
     new InvocationArguments(call, method.type.asMethodType())
-        .forEach(
-            (argument, position, formal, unused) -> {
-              if ((failure.nestedBoundViolation() || hasUnusableInferredResult(argument, failure))
-                  && TypeVarWithSymbolCollector.containsAny(formal, variables::contains)) {
-                arguments.put(argument, new FailedFormal(formal, variables));
-              }
-            });
+        .forEach((argument, position, formal, unused) -> {
+          if ((failure.nestedBoundViolation() || hasUnusableInferredResult(argument, failure))
+              && TypeVarWithSymbolCollector.containsAny(formal, variables::contains)) {
+            arguments.put(argument, new FailedFormal(formal, variables));
+          }
+        });
     return Collections.unmodifiableMap(arguments);
   }
 
@@ -4943,7 +4942,13 @@ public final class GenericsChecks {
         return null;
       }
       handleMethodRefInGenericMethodInference(
-          state, solver, inferenceCacheState, targetType, reference, reference, /* calledFromDataflow= */ false);
+          state,
+          solver,
+          inferenceCacheState,
+          targetType,
+          reference,
+          reference,
+          /* calledFromDataflow= */ false);
       inferenceCacheState.deferredReductionFailure = solver.hasDeferredFailure();
       Solution solution = solver.solve();
       InferenceWithTypes result = completedInferenceOutcome(solution, inferenceCacheState, state);
@@ -6194,18 +6199,17 @@ public final class GenericsChecks {
       boolean calledFromDataflow) {
     TreePath pathToCall = path != null ? path : pathWithLeaf(state.getPath(), callTree);
     new InvocationArguments(callTree, methodType)
-        .forEach(
-            (argument, argPos, formalParamType, unused) -> {
-              TreePath pathToArgument = new TreePath(pathToCall, argument);
-              generateConstraintsForPseudoAssignment(
-                  state.withPath(pathToArgument),
-                  solver,
-                  inferenceCacheState,
-                  argument,
-                  formalParamType,
-                  callTree,
-                  calledFromDataflow);
-            });
+        .forEach((argument, argPos, formalParamType, unused) -> {
+          TreePath pathToArgument = new TreePath(pathToCall, argument);
+          generateConstraintsForPseudoAssignment(
+              state.withPath(pathToArgument),
+              solver,
+              inferenceCacheState,
+              argument,
+              formalParamType,
+              callTree,
+              calledFromDataflow);
+        });
   }
 
   /**
@@ -6308,7 +6312,8 @@ public final class GenericsChecks {
               new ResolvedCall(
                   site,
                   invokedMethodSymbol,
-                  executableTypeAsMember(invokedMethodSymbol, rawOwner ? null : enclosingType, state),
+                  executableTypeAsMember(
+                      invokedMethodSymbol, rawOwner ? null : enclosingType, state),
                   site.attributedResult,
                   rawOwner ? null : enclosingType),
               state);

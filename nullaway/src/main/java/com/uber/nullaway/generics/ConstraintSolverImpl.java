@@ -434,7 +434,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
           support.origins(),
           support,
           () ->
-      subtype.accept(
+              subtype.accept(
                   new AddSubtypeConstraintsVisitor(localVariableType, qualifierHandler),
                   supertype));
     } catch (UnsatisfiableConstraintsException e) {
@@ -1731,7 +1731,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
           List<LowerEvidence> evidence = new ArrayList<>();
           for (BoundEvidence lower : bounds.lowerEvidence()) {
             evidence.add(new LowerEvidence(lower.type(), lower));
-        }
+          }
           constrainSharedLowerEvidence(evidence, shape, LowerVariance.COVARIANT);
         }
         for (BoundEvidence lower : bounds.lowerEvidence()) {

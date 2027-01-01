@@ -322,15 +322,15 @@ public class BalancedInferenceCallsTests extends NullAwayTestsBase {
   /** Wraps generated test members in a self-contained nullness-marked class. */
   private static String source(String members) {
     return """
-        import java.util.List;
-        import org.jspecify.annotations.NullMarked;
-        import org.jspecify.annotations.Nullable;
-        @NullMarked
-        class Test {
-          static <T extends @Nullable Object> T pick(T a, T b) { return a; }
-          static void acceptsNullable(List<@Nullable String> values) {}
-          static void acceptsNonNull(List<String> values) {}
-        """
+    import java.util.List;
+    import org.jspecify.annotations.NullMarked;
+    import org.jspecify.annotations.Nullable;
+    @NullMarked
+    class Test {
+      static <T extends @Nullable Object> T pick(T a, T b) { return a; }
+      static void acceptsNullable(List<@Nullable String> values) {}
+      static void acceptsNonNull(List<String> values) {}
+    """
         + members
         + "}\n";
   }

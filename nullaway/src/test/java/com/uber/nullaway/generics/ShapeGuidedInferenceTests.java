@@ -165,12 +165,11 @@ public class ShapeGuidedInferenceTests extends NullAwayTestsBase {
       assertThat(imported.availableSupport(available::contains).isPresent()).isEqualTo(expected);
       factored
           .availableSupport(available::contains)
-          .ifPresent(
-              witness -> {
-                assertThat(available).containsAtLeastElementsIn(witness);
-                assertThat(witness).contains(a);
-                assertThat(witness.contains(b) || witness.contains(c)).isTrue();
-              });
+          .ifPresent(witness -> {
+            assertThat(available).containsAtLeastElementsIn(witness);
+            assertThat(witness).contains(a);
+            assertThat(witness.contains(b) || witness.contains(c)).isTrue();
+          });
     }
   }
 
@@ -231,11 +230,10 @@ public class ShapeGuidedInferenceTests extends NullAwayTestsBase {
     Map<SourceOrigin, Integer> checks = new LinkedHashMap<>();
     assertThat(
             proof
-                .availableSupport(
-                    origin -> {
-                      checks.merge(origin, 1, Integer::sum);
-                      return true;
-                    })
+                .availableSupport(origin -> {
+                  checks.merge(origin, 1, Integer::sum);
+                  return true;
+                })
                 .orElseThrow())
         .containsExactlyElementsIn(first)
         .inOrder();
