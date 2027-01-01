@@ -43,7 +43,10 @@ public class TopLevelNullableTest {
             Map.entry("String [] @Nullable []", false),
             Map.entry("@Nullable String []", false),
             Map.entry("Outer.@Nullable Inner []", false),
-            Map.entry("@Nullable String @Nullable []", true));
+            Map.entry("@Nullable String @Nullable []", true),
+            Map.entry("(capture of ? extends String []) @Nullable [] []", true),
+            Map.entry("(capture of ? extends String @Nullable []) [] []", false),
+            Map.entry("(I1 & I2) @Nullable [] []", true));
     Map<String, Boolean> actual = new HashMap<>();
     for (String printed : expected.keySet()) {
       actual.put(printed, MismatchMessageTestBase.isTopLevelNullable(printed));

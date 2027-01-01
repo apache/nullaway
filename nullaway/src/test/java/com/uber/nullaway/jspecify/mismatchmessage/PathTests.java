@@ -421,6 +421,136 @@ public class PathTests extends MismatchMessageTestBase {
   }
 
   @Test
+  public void anArrayElementIsParenthesizedOnlyWhereItsTextEndsInABound() {
+    assertMessages(
+        Map.of(
+            "WILDCARD_WITH_BOUND",
+            """
+            incompatible nullability in wildcard upper bound for E of List: source has (? extends String []) @Nullable [] where target requires Object []
+                source:           Arrays<? extends String []>
+                source supertype: List<(? extends String []) @Nullable []>
+                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                target:           List<? extends Object []>
+                                                 ^^^^^^^^^
+            """,
+            "WILDCARD_WITHOUT_BOUND",
+            """
+            incompatible nullability in wildcard upper bound for E of List: source has ? @Nullable [] where target requires Object []
+                source:           Arrays<?>
+                source supertype: List<? @Nullable []>
+                                       ^^^^^^^^^^^^^^
+                target:           List<? extends Object []>
+                                                 ^^^^^^^^^
+            """,
+            "CAPTURE_WITH_ARRAY_UPPER_BOUND",
+            """
+            incompatible nullability in array component type: source has (capture of ? extends String []) @Nullable [] where target requires Object [] []
+                source: (capture of ? extends String []) [] @Nullable []
+                                                            ^^^^^^^^^^^^
+                target: Object [] [] []
+                                  ^^
+            """,
+            "CAPTURE_WITH_UPPER_BOUND",
+            """
+            incompatible nullability in array component type: source has (capture of ? extends String) @Nullable [] where target requires Object []
+                source: (capture of ? extends String) [] @Nullable []
+                                                         ^^^^^^^^^^^^
+                target: Object [] []
+                                  ^^
+            """,
+            "CAPTURE_WITH_LOWER_BOUND",
+            """
+            incompatible nullability in array component type: source has (capture of ? super String) @Nullable [] where target requires Object []
+                source: (capture of ? super String) [] @Nullable []
+                                                       ^^^^^^^^^^^^
+                target: Object [] []
+                                  ^^
+            """,
+            "CAPTURE_WITHOUT_BOUND",
+            """
+            incompatible nullability in array component type: source has capture of ? @Nullable [] where target requires Object []
+                source: capture of ? [] @Nullable []
+                                        ^^^^^^^^^^^^
+                target: Object [] []
+                                  ^^
+            """,
+            "INTERSECTION",
+            """
+            incompatible nullability in array component type: source has (I1 & I2) @Nullable [] where target requires I1 []
+                source: (I1 & I2) [] @Nullable []
+                                     ^^^^^^^^^^^^
+                target: I1 [] []
+                              ^^
+            """,
+            "VARIABLE_WITH_INTERSECTION_BOUND",
+            """
+            incompatible nullability in array component type: source has T @Nullable [] where target requires I1 []
+                source: T [] @Nullable []
+                             ^^^^^^^^^^^^
+                target: I1 [] []
+                              ^^
+            """,
+            "MARK_INSIDE_THE_BOUND",
+            """
+            incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
+                source: (capture of ? extends List<@Nullable String>) []
+                                                   ^^^^^^^^^^^^^^^^
+                target: List<String> []
+                             ^^^^^^
+            """),
+        """
+        interface Box<T extends @Nullable Object> {
+          T[] @Nullable [] arrays();
+          T[] array();
+        }
+        static class Arrays<T extends @Nullable Object> extends ArrayList<T @Nullable []> {}
+        void wildcardWithBound(Arrays<? extends String[]> source) {
+          // BUG: Diagnostic matches: WILDCARD_WITH_BOUND
+          List<? extends Object[]> target = source;
+        }
+        void wildcardWithoutBound(Arrays<?> source) {
+          // BUG: Diagnostic matches: WILDCARD_WITHOUT_BOUND
+          List<? extends Object[]> target = source;
+        }
+        void captureWithArrayUpperBound(Box<? extends String[]> box) {
+          // BUG: Diagnostic matches: CAPTURE_WITH_ARRAY_UPPER_BOUND
+          Object[][][] target = box.arrays();
+        }
+        void captureWithUpperBound(Box<? extends String> box) {
+          // BUG: Diagnostic matches: CAPTURE_WITH_UPPER_BOUND
+          Object[][] target = box.arrays();
+        }
+        void captureWithLowerBound(Box<? super String> box) {
+          // BUG: Diagnostic matches: CAPTURE_WITH_LOWER_BOUND
+          Object[][] target = box.arrays();
+        }
+        void captureWithoutBound(Box<?> box) {
+          // BUG: Diagnostic matches: CAPTURE_WITHOUT_BOUND
+          Object[][] target = box.arrays();
+        }
+        interface I1 {}
+        interface I2 {}
+        interface C1 extends I1, I2 {}
+        interface C2 extends I1, I2 {}
+        static <T> T[] @Nullable [] arraysOf(T first, T second) {
+          throw new UnsupportedOperationException();
+        }
+        void intersection(C1 first, C2 second) {
+          // BUG: Diagnostic matches: INTERSECTION
+          I1[][] target = arraysOf(first, second);
+        }
+        <T extends I1 & I2> void variableWithIntersectionBound(T[] @Nullable [] source) {
+          // BUG: Diagnostic matches: VARIABLE_WITH_INTERSECTION_BOUND
+          I1[][] target = source;
+        }
+        void markInsideTheBound(Box<? extends List<@Nullable String>> box) {
+          // BUG: Diagnostic matches: MARK_INSIDE_THE_BOUND
+          List<String>[] target = box.array();
+        }
+        """);
+  }
+
+  @Test
   public void aNullableSourceIsComparedBelowItsOwnNullness() {
     assertMessage(
         """

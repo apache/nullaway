@@ -201,6 +201,10 @@ final class GenericTypePrettyPrintingVisitor
    * <p>The text of a component that is itself an array is not contiguous. For {@code String [] []}
    * it is {@code String} and the second dimension. The range of such a component covers only its
    * outermost dimension, with the annotation on it.
+   *
+   * <p>An element type whose text ends in a bound, which is an intersection, a bounded wildcard, or
+   * the capture of one, is parenthesized, as in {@code (? extends String []) @Nullable []}. The
+   * parentheses separate the dimensions of this array from those of the bound.
    */
   @Override
   public @Nullable Void visitArrayType(Type.ArrayType t, @Nullable Void unused) {
@@ -210,7 +214,18 @@ final class GenericTypePrettyPrintingVisitor
       currentPath = currentPath.then(TypePath.Step.arrayElement());
       element = array.elemtype;
     }
+    Type uncaptured = element instanceof Type.CapturedType capture ? capture.wildcard : element;
+    boolean endsInBound =
+        element.isIntersection()
+            || (uncaptured instanceof Type.WildcardType wildcard
+                && wildcard.kind != BoundKind.UNBOUND);
+    if (endsInBound) {
+      text.append('(');
+    }
     append(element);
+    if (endsInBound) {
+      text.append(')');
+    }
     currentPath = outermost;
     appendDimension(t);
     Type component = t.elemtype;
