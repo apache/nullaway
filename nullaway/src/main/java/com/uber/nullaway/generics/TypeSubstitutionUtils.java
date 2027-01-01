@@ -958,7 +958,10 @@ public class TypeSubstitutionUtils {
      * intersection's. If no such component exists, returns {@code t} unchanged. Where {@code other}
      * is an unannotated type variable that inference resolved to {@code TYPE_VARIABLE_OR_NULLABLE}
      * or {@code TYPE_VARIABLE_OR_NONNULL}, adds to {@code t} the annotation that {@link
-     * GenericsUtils#inferredNullnessAnnotation} gives it, if any.
+     * GenericsUtils#inferredNullnessAnnotation} gives it, if any. A type variable that gets none
+     * for {@code TYPE_VARIABLE_OR_NONNULL} is marked with {@link
+     * GenericsChecks#getInferredWithoutNullAnnotType}, and that mark on {@code other} is copied to
+     * a type variable {@code t} that carries no nullness annotation.
      *
      * @param t the type to update
      * @param other the type to update from
@@ -981,7 +984,10 @@ public class TypeSubstitutionUtils {
         }
         String qualifiedName = annot.type.tsym.getQualifiedName().toString();
         if (Nullness.isNullableAnnotation(qualifiedName, config)
-            || Nullness.isNonNullAnnotation(qualifiedName, config)) {
+            || Nullness.isNonNullAnnotation(qualifiedName, config)
+            || (GenericsChecks.isInferredWithoutNullAnnotation(annot.type)
+                && t instanceof Type.TypeVar
+                && !GenericsUtils.hasNullnessAnnotation(t, config))) {
           return typeWithAnnot(t, annot);
         }
       }
@@ -997,6 +1003,11 @@ public class TypeSubstitutionUtils {
       Type annotationType =
           GenericsUtils.inferredNullnessAnnotation(
               t, inferred, config, inferredNullness.handler(), inferredNullness.state());
+      if (annotationType == null
+          && inferred == ConstraintSolver.InferredNullability.TYPE_VARIABLE_OR_NONNULL
+          && !t.isCompound()) {
+        annotationType = GenericsChecks.getInferredWithoutNullAnnotType(inferredNullness.state());
+      }
       return annotationType == null ? t : TypeSubstitutionUtils.typeWithAnnot(t, annotationType);
     }
 

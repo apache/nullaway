@@ -3517,6 +3517,131 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void
+      anEnhancedForOverAnInferredContainerWhoseElementTypeExcludesNullReadsANonNullElement() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.Map;
+            import java.util.Objects;
+            import java.util.Set;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <E extends @Nullable Object> List<E> nullableListOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> nonNullListOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<? extends E> nonNullWildcardListOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              void callResult(T t) {
+                if (t != null) {
+                  for (var x : nonNullListOf(t)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultWithAWildcard(T t) {
+                if (t != null) {
+                  for (var x : nonNullWildcardListOf(t)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultWithADeclaredLoopVariable(T t) {
+                if (t != null) {
+                  for (T x : List.of(t)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultAfterRequireNonNull(T t) {
+                T checked = Objects.requireNonNull(t);
+                for (var x : Set.of(checked)) {
+                  x.hashCode();
+                }
+              }
+              void memberOfACallResult(T t) {
+                if (t != null) {
+                  for (var x : Map.of("k", t).values()) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void inferredLocal(T t) {
+                if (t != null) {
+                  var list = List.of(t);
+                  for (var x : list) {
+                    x.hashCode();
+                  }
+                }
+              }
+              static <I extends @Nullable Integer> int unboxed(I i) {
+                int sum = 0;
+                if (i != null) {
+                  for (int x : List.of(i)) {
+                    sum += x;
+                  }
+                }
+                return sum;
+              }
+              static class Holder<E> {
+                List<E> elements() {
+                  throw new UnsupportedOperationException();
+                }
+                List<@Nullable E> nullableElements() {
+                  throw new UnsupportedOperationException();
+                }
+              }
+              static <E> Holder<E> holderOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              void memberOfACallResultWithAnAnnotatedElementType(T t) {
+                if (t != null) {
+                  for (var x : holderOf(t).elements()) {
+                    x.hashCode();
+                  }
+                  for (var x : holderOf(t).nullableElements()) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultWhoseElementTypeAdmitsNull(T t) {
+                if (t != null) {
+                  for (var x : nullableListOf(t)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void declaredLocal(T t) {
+                if (t != null) {
+                  List<T> list = List.of(t);
+                  for (var x : list) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void parameter(List<T> list) {
+                for (var x : list) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void aTypeVariableWithANullableBoundChangesNoReportWithJSpecifyModeAlone() {
     makeTestHelperWithArgs(
             List.of(
