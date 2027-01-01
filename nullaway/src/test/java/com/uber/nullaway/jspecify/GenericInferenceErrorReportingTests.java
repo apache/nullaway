@@ -316,8 +316,8 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
   }
 
   /**
-   * Source compiled before each call site, padded so a misattributed diagnostic lands on an
-   * existing line and cannot be dropped by the test framework.
+   * Source listed before each call site, so the reversed run compiles it last. It is padded so a
+   * misattributed diagnostic lands on an existing line and cannot be dropped by the test framework.
    */
   private static final String[] PADDED_FIRST_COMPILATION_UNIT = {
     """

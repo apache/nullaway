@@ -238,8 +238,8 @@ public class ReversingCompilationTestHelperTest {
   }
 
   /**
-   * Built from a {@link ScannerSupplier}, so a marker matches a javac diagnostic that does not name
-   * a check.
+   * Returns a helper that runs NullAway over the package {@code test}. It is built from a {@link
+   * ScannerSupplier}, so a marker matches a javac diagnostic that does not name a check.
    */
   private ReversingCompilationTestHelper newHelper() {
     return ReversingCompilationTestHelper.newInstance(

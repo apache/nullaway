@@ -39,18 +39,20 @@ import java.util.function.UnaryOperator;
  * its sources handed to javac in reverse order.
  *
  * <p>The order in which a build system hands source files to javac is not part of the program, so
- * the diagnostics must not depend on it. NullAway has depended on it before: <a
+ * the diagnostics must not depend on it. NullAway has depended on it before: in issues <a
  * href="https://github.com/uber/NullAway/issues/1725">#1725</a> and <a
- * href="https://github.com/uber/NullAway/issues/1733">#1733</a> both reported a generic inference
- * failure against whichever compilation unit happened to create the dataflow analysis rather than
- * against the file holding the call.
+ * href="https://github.com/uber/NullAway/issues/1733">#1733</a>, a generic inference failure found
+ * during dataflow was reported against whichever compilation unit happened to create the dataflow
+ * analysis rather than against the file holding the call.
  *
  * <p>This class records the calls a test makes and, on {@link #doTest()}, replays them into a new
  * upstream helper with the sources in the given order. When the check is enabled and the test has
  * more than one source, it replays them again into another new helper with the sources reversed,
- * and that run checks the {@code // BUG: Diagnostic} markers of every file a second time. Reversing
- * the list costs one extra compilation per multi-file test, where checking every permutation would
- * cost <i>n!</i>.
+ * and that run checks the {@code // BUG: Diagnostic} markers of every file a second time. It does
+ * not compare the diagnostics of the two runs, so it misses an order-dependent difference that the
+ * markers do not show, such as a second diagnostic on a line whose marker already matched. With
+ * three or more sources, it also misses a defect that only some other order shows: a test compiles
+ * twice, where checking every order of <i>n</i> sources would take <i>n!</i> compilations.
  *
  * <p>Only the calls NullAway's tests make are recorded; a test that needs another method of the
  * upstream helper adds it here.
@@ -131,6 +133,7 @@ public final class ReversingCompilationTestHelper {
    *
    * @throws AssertionError if either compilation fails the expectations; a failure of the reversed
    *     compilation says so in its message and carries the upstream failure as its cause
+   * @throws IllegalStateException if this helper has already run
    */
   public void doTest() {
     doTest(() -> {});
@@ -164,7 +167,10 @@ public final class ReversingCompilationTestHelper {
     }
   }
 
-  /** Replays the recorded calls into a new upstream helper, adding {@code order}, and runs it. */
+  /**
+   * Replays {@link #settings} and then {@code order}, the {@code addSourceLines} calls in the order
+   * to compile them, into a new upstream helper, and runs it.
+   */
   private void compile(List<UnaryOperator<CompilationTestHelper>> order) {
     CompilationTestHelper helper = factory.get();
     for (UnaryOperator<CompilationTestHelper> call : Iterables.concat(settings, order)) {
