@@ -77,8 +77,32 @@ public class ReversingCompilationTestHelperTest {
   }
 
   @Test
-  public void aDiagnosticThatStaysInItsFilePassesBothRuns() {
-    newHelper()
+  public void aMissingDiagnosticInTheGivenOrderIsNotBlamedOnTheReversedRun() {
+    ReversingCompilationTestHelper helper =
+        newHelper()
+            .addSourceLines(
+                "A.java",
+                """
+                package test;
+                // BUG: Diagnostic contains: cannot find symbol
+                class A {}
+                """)
+            .addSourceLines(
+                "B.java",
+                """
+                package test;
+                class B {}
+                """);
+    AssertionError error = assertThrows(AssertionError.class, helper::doTest);
+    assertThat(error).hasMessageThat().doesNotContain("fails with them reversed");
+  }
+
+  /** The marker needs both {@code setArgs} and {@code expectErrorMessage} to match. */
+  @Test
+  public void bothRunsUseTheSettingsOfTheTest() {
+    ReversingCompilationTestHelper.newInstance(NullAway.class, getClass())
+        .setArgs("-XepOpt:NullAway:AnnotatedPackages=test")
+        .expectErrorMessage("RETURN", message -> message.contains("returning @Nullable"))
         .addSourceLines(
             "A.java",
             """
@@ -90,8 +114,10 @@ public class ReversingCompilationTestHelperTest {
             """
             package test;
             class B {
-              // BUG: Diagnostic contains: cannot find symbol
-              Object o = undeclared;
+              Object get() {
+                // BUG: Diagnostic matches: RETURN
+                return null;
+              }
             }
             """)
         .doTest();
@@ -118,6 +144,20 @@ public class ReversingCompilationTestHelperTest {
             () -> helper.doTest(() -> checkState(runs.incrementAndGet() == 1, "second run")));
     assertThat(error).hasMessageThat().contains("fails with them reversed");
     assertThat(error).hasCauseThat().hasMessageThat().isEqualTo("second run");
+  }
+
+  @Test
+  public void aSingleSourceIsCompiledOnce() {
+    AtomicInteger runs = new AtomicInteger();
+    newHelper()
+        .addSourceLines(
+            "A.java",
+            """
+            package test;
+            class A {}
+            """)
+        .doTest(runs::incrementAndGet);
+    assertThat(runs.get()).isEqualTo(1);
   }
 
   @Test
