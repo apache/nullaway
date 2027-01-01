@@ -253,8 +253,9 @@ class WrittenTypes {
   /**
    * Returns whether the type of the formal parameter that receives argument {@code index} is
    * written. A parameter of a call that needs inference has one where it is declared with a class
-   * type and inference replaces each type variable in it by a type without type arguments. A {@code
-   * Box<T>} that inference finds for {@code E} can have lost a {@code @NonNull} that code wrote.
+   * type and inference replaces each type variable in it by a type without type arguments that is
+   * no capture. A {@code Box<T>} or a capture of {@code ? extends T} that inference finds for
+   * {@code E} can have lost a {@code @NonNull} that code wrote.
    *
    * @param call a method or constructor call
    */
@@ -297,7 +298,10 @@ class WrittenTypes {
     return parameterTypes.get(Math.min(index, parameterTypes.size() - 1));
   }
 
-  /** Counts the types that {@code type} is composed of, at any depth, and {@code type} itself. */
+  /**
+   * Counts the types that {@code type} is composed of, at any depth, and {@code type} itself. A
+   * capture is composed of the wildcard it captures.
+   */
   private static int countParts(Type type) {
     List<Type> parts =
         type instanceof Type.ArrayType arrayType
@@ -306,7 +310,9 @@ class WrittenTypes {
                 ? List.of(wildcard.type)
                 : type instanceof Type.IntersectionClassType intersection
                     ? intersection.getExplicitComponents()
-                    : type.allparams();
+                    : type instanceof Type.CapturedType captured
+                        ? List.of(captured.wildcard)
+                        : type.allparams();
     return 1 + parts.stream().mapToInt(WrittenTypes::countParts).sum();
   }
 

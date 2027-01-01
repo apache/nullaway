@@ -6607,6 +6607,16 @@ public class WildcardTests extends NullAwayTestsBase {
               void typeThatInferenceFindsForATypeVariable(Box<T> b, Consumer<Box<? extends Object>> c) {
                 feed(b, c);
               }
+              static <U extends @Nullable Object> void copy(List<? super U> to, List<? extends U> from) {}
+              void captureThatInferenceFindsForATypeVariable(List<Object> to, List<? extends T> from) {
+                copy(to, from);
+              }
+              interface Dependent<A extends @Nullable Object, B extends Box<A>> {}
+              static <A extends @Nullable Object, B extends Box<A>> void feedDependent(
+                  Dependent<A, B> from, Consumer<? super B> c) {}
+              void captureOfAnUnboundedWildcard(Dependent<T, ?> from, Consumer<Box<? extends Object>> c) {
+                feedDependent(from, c);
+              }
               void lambdaInASwitch(int k, List<Box<? extends T>> boxes) {
                 boxes.forEach(
                     switch (k) {
@@ -7349,18 +7359,100 @@ public class WildcardTests extends NullAwayTestsBase {
         .addSourceLines(
             "Test.java",
             """
+            import java.util.List;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
             class Test {
-              static class Box<E extends @Nullable Object> {}
-              static <E extends @Nullable Object> void drain(Box<? super E> sink, Box<E> source) {}
-              static <T extends @Nullable Object> void nullableBound(Box<? extends T> source, Box<Object> sink) {
-                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of capture of ?
-                drain(sink, source);
+              static class Box<E extends @Nullable Object> {
+                void drainTo(Box<? super E> sink) {}
               }
-              static <T> void nonNullBound(Box<? extends T> source, Box<Object> sink) {
-                drain(sink, source);
+              static <T extends @Nullable Object> void nullableBound(List<Box<? extends T>> sources, Box<Object> sink) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of capture of ?
+                sources.get(0).drainTo(sink);
+              }
+              static <T> void nonNullBound(List<Box<? extends T>> sources, Box<Object> sink) {
+                sources.get(0).drainTo(sink);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aCaptureThatInferenceFindsIsNotJudgedByItsBound() {
+    checkCapturesThatInferenceFinds(makeHelper());
+  }
+
+  @Test
+  public void aCaptureThatInferenceFindsIsNotJudgedByItsBoundWithHandleWildcardGenericsAlone() {
+    checkCapturesThatInferenceFinds(makeHelperWithoutJSpecifyExperimental());
+  }
+
+  private static void checkCapturesThatInferenceFinds(CompilationTestHelper helper) {
+    helper
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Collections;
+            import java.util.List;
+            import java.util.function.Consumer;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            abstract class Test<T extends @Nullable Object> {
+              static class Box<E extends @Nullable Object> {}
+              static class Copier<E extends @Nullable Object> {
+                Copier(List<? super E> to, List<? extends E> from) {}
+              }
+              interface Dependent<A extends @Nullable Object, B extends A> {}
+              static <E extends @Nullable Object> void copy(List<? super E> to, List<? extends E> from) {}
+              static <E extends @Nullable Object> void feed(List<E> from, Consumer<? super E> c) {}
+              static <E extends @Nullable Object> void fill(List<E> to, Supplier<? extends E> s) {}
+              static <A extends @Nullable Object, B extends A> void feedDependent(
+                  Dependent<A, B> from, Consumer<? super B> c) {}
+              static void take(Box<? extends Object> b) {}
+              abstract List<? extends @NonNull T> items();
+              abstract List<? extends Box<@NonNull T>> boxes();
+              abstract List<? super @NonNull T> sink();
+              abstract Dependent<@NonNull T, ?> dependent();
+              final List<? extends @NonNull T> field = items();
+              void method(List<Object> to, Consumer<Object> c) {
+                Collections.copy(to, items());
+                copy(to, items());
+                feed(items(), c);
+              }
+              void field(List<Object> to, Consumer<Object> c) {
+                Collections.copy(to, field);
+                copy(to, field);
+                feed(field, c);
+              }
+              void nested(List<Box<? extends Object>> to, Consumer<Box<? extends Object>> c) {
+                copy(to, boxes());
+                feed(boxes(), c);
+                feed(boxes(), Test::take);
+              }
+              void superWildcard(Supplier<@NonNull T> s) {
+                fill(sink(), s);
+              }
+              void unboundedWildcard(Consumer<Object> c) {
+                feedDependent(dependent(), c);
+              }
+              void diamond(List<Object> to, List<Box<? extends Object>> toBoxes) {
+                new Copier<>(to, items());
+                new Copier<>(toBoxes, boxes());
+              }
+              void typeVariable(List<Object> to, List<T> from) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has T where target requires @NonNull T
+                copy(to, from);
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of List: source has T where target requires @NonNull T
+                new Copier<>(to, from);
+              }
+              void explicitTypeArgument(List<Object> to, List<? extends T> from) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has Object where target requires a supertype of T
+                Test.<T>copy(to, from);
               }
             }
             """)
