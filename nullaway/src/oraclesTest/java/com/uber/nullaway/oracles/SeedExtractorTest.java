@@ -169,7 +169,7 @@ public class SeedExtractorTest {
             """);
     assertThat(extraction.seeds()).isEmpty();
     assertThat(extraction.skipped())
-        .containsExactly("SomeTest.java#local", "SomeTest.java#endless")
+        .containsExactly("SomeTest.java#helper", "SomeTest.java#local", "SomeTest.java#endless")
         .inOrder();
   }
 
@@ -286,6 +286,56 @@ public class SeedExtractorTest {
   }
 
   @Test
+  public void aChainWithACallThatMayAddAnUnreadUnitIsSkipped() throws Exception {
+    SeedExtractor.Extraction extraction =
+        extract(
+            """
+            static class Other { H util() { return h.addSourceLines("U.java"); } }
+            H conditional(boolean b) { return b ? h.addSourceLines("U.java") : h; }
+            H inLambda() { return with(() -> h.addSourceLines("U.java")); }
+            void qualified() { new Other().util().addSourceLines("A.java").doTest(); }
+            void choice() { conditional(true).addSourceLines("A.java").doTest(); }
+            void lambda() { inLambda().addSourceLines("A.java").doTest(); }
+            void resource() { h.addSourceLines("A.java").addSourceFile("X.java").doTest(); }
+            void parentheses() { (h.addSourceLines("A.java")).addSourceLines("B.java").doTest(); }
+            void argument() { Runner.run(h.addSourceLines("A.java")); }
+            void both() { h.addSourceLines("A.java").with(h.addSourceLines("B.java")).doTest(); }
+            """);
+    assertThat(extraction.seeds())
+        .containsExactly(seed("SomeTest.java#inLambda", new Source("U.java", "")));
+    assertThat(extraction.skipped())
+        .containsExactly(
+            "SomeTest.java#qualified",
+            "SomeTest.java#choice",
+            "SomeTest.java#lambda",
+            "SomeTest.java#resource",
+            "SomeTest.java#parentheses",
+            "SomeTest.java#argument",
+            "SomeTest.java#both")
+        .inOrder();
+  }
+
+  @Test
+  public void aMethodThatAddsUnitsThroughAnotherHidesThemAndOneThatAddsNoneDoesNot()
+      throws Exception {
+    SeedExtractor.Extraction extraction =
+        extract(
+            """
+            void outer() { inner(); }
+            void inner() { h.addSourceLines("U.java"); }
+            void log() { print(); }
+            void print() {}
+            void afterOuter() { outer(); h.addSourceLines("A.java").doTest(); }
+            void afterLog() { log(); h.addSourceLines("A.java").doTest(); }
+            """);
+    assertThat(extraction.seeds())
+        .containsExactly(
+            seed("SomeTest.java#inner", new Source("U.java", "")),
+            seed("SomeTest.java#afterLog", new Source("A.java", "")));
+    assertThat(extraction.skipped()).containsExactly("SomeTest.java#afterOuter");
+  }
+
+  @Test
   public void aStoredChainIsSkippedWithTheChainThatAddsToIt() throws Exception {
     SeedExtractor.Extraction extraction =
         extract(
@@ -323,5 +373,21 @@ public class SeedExtractorTest {
             extract("void test() { assertThrows(() -> h.addSourceLines(\"A.java\").doTest()); }")
                 .seeds())
         .containsExactly(seed("SomeTest.java#test", new Source("A.java", "")));
+  }
+
+  @Test
+  public void aChainInAnAnonymousClassIsASeedOfTheMethodItIsIn() throws Exception {
+    SeedExtractor.Extraction extraction =
+        extract(
+            """
+            void test() {
+              assertThrows(new Runnable() {
+                public void run() { h.addSourceLines("A.java").doTest(); }
+              });
+            }
+            """);
+    assertThat(extraction.seeds())
+        .containsExactly(seed("SomeTest.java#run", new Source("A.java", "")));
+    assertThat(extraction.skipped()).isEmpty();
   }
 }
