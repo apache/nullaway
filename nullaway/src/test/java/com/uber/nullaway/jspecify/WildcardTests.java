@@ -6985,4 +6985,86 @@ public class WildcardTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void anUnboundedWildcardDoesNotJudgeTheBoundsOfItsArgument() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Comparator;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface Box<T extends @Nullable Object> {}
+              interface Sorted<K extends @Nullable Object, C extends Comparator<? super K>> {}
+              interface BoxedElement<T extends Box<? extends Object>> {}
+              interface Both<A extends @Nullable Object, B extends @Nullable Object> {}
+              static Sorted<?, ?> capturesOfTheTarget(Sorted<?, ?> s) {
+                return s;
+              }
+              static Sorted<?, ?> classes(Sorted<String, Comparator<String>> s) {
+                return s;
+              }
+              static <K extends @Nullable Object, C extends Comparator<? super K>> Sorted<?, ?> typeVariables(Sorted<K, C> s) {
+                return s;
+              }
+              static <T extends @Nullable Object> void nestedArgument(BoxedElement<Box<T>> b) {
+                BoxedElement<?> c = b;
+              }
+              static void annotatedNestedArgument(BoxedElement<Box<@Nullable String>> b) {
+                // BUG: Diagnostic contains: source has @Nullable String where target requires Object
+                BoxedElement<?> c = b;
+              }
+              static <T extends @Nullable Object> void besideTheSameArgumentUnderABound(
+                  Both<BoxedElement<Box<T>>, Box<T>> b) {
+                // BUG: Diagnostic contains: source has T where target requires Object
+                Both<? extends BoxedElement<?>, ? extends Box<? extends Object>> c = b;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void anIntersectionBoundIsComparedThroughItsComponents() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface A {}
+              interface B {}
+              interface Source<T extends @Nullable Object> {
+                T get();
+              }
+              interface NullableSource extends Source<@Nullable String> {}
+              static class NullableElement<X extends @Nullable A & B> {}
+              static class NonNullElement<X extends @Nullable A & @NonNull B> {}
+              interface Holder<V extends @Nullable B> {
+                NullableElement<? extends V> nullableElement();
+                NonNullElement<? extends V> nonNullElement();
+                default void test() {
+                  NullableElement<?> a = nullableElement();
+                  NonNullElement<?> b = nonNullElement();
+                  NullableElement<? extends B> c = nullableElement();
+                }
+              }
+              static <S extends B & NullableSource> void argumentOfAComponent(S s) {
+                // BUG: Diagnostic contains: source has @Nullable String where target requires String
+                Source<String> t = s;
+              }
+              static <S extends B & NullableSource> String memberOfAComponent(S s) {
+                // BUG: Diagnostic contains: returning @Nullable expression
+                return s.get();
+              }
+            }
+            """)
+        .doTest();
+  }
 }

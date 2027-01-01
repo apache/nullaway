@@ -42,7 +42,8 @@ public class ClassDeclarationNullnessAnnotUtils {
    * <p>This method differs from {@link Types#asSuper(Type, Symbol)} in that it applies each
    * inheritance-edge substitution separately with NullAway's annotation-preserving substitution.
    * Consequently, it preserves annotations nested inside a type argument, such as the annotation in
-   * {@code class C<T> implements I<List<@Nullable T>>}.
+   * {@code class C<T> implements I<List<@Nullable T>>}. An intersection is viewed through its first
+   * component that has the supertype.
    *
    * @param subtype the type to start from
    * @param supertypeSymbol the symbol of the desired supertype
@@ -56,6 +57,16 @@ public class ClassDeclarationNullnessAnnotUtils {
     Type currentType = (Type) subtype;
     if (currentType.tsym.equals(supertypeSymbol)) {
       return currentType;
+    }
+    if (currentType instanceof Type.IntersectionClassType intersection) {
+      for (Type component : intersection.getComponents()) {
+        if (types.asSuper(component, supertypeSymbol) != null) {
+          return types.skipTypeVars(component, false) instanceof DeclaredType declaredComponent
+              ? getAnnotatedSupertype(declaredComponent, supertypeSymbol, types, config)
+              : null;
+        }
+      }
+      return null;
     }
     List<DeclaredType> path = inheritancePath(subtype, supertypeSymbol, types);
     if (path.isEmpty()) {
