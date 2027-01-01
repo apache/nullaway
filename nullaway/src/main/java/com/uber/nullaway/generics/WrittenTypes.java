@@ -97,6 +97,9 @@ class WrittenTypes {
   private final IdentityHashMap<ExpressionTree, Boolean> writtenExpressions =
       new IdentityHashMap<>();
 
+  /** The answers of {@link #computeWrittenSupertypes}, by the symbol of the type. */
+  private final Map<Symbol, Set<Symbol>> writtenSupertypes = new HashMap<>();
+
   WrittenTypes(Config config, Handler handler) {
     this.config = config;
     this.handler = handler;
@@ -106,6 +109,7 @@ class WrittenTypes {
   void clear() {
     variablesWithoutWrittenType = null;
     writtenExpressions.clear();
+    writtenSupertypes.clear();
   }
 
   /** Returns whether the type of {@code expression} is written. */
@@ -382,7 +386,15 @@ class WrittenTypes {
     if (isInnerClassOfGenericClass(supertype)) {
       return false;
     }
-    return computeWrittenSupertypes(type, state).contains(supertype);
+    if (type.tsym.equals(supertype)) {
+      return true;
+    }
+    Set<Symbol> known = writtenSupertypes.get(type.tsym);
+    if (known == null) {
+      known = computeWrittenSupertypes(type, state);
+      writtenSupertypes.put(type.tsym, known);
+    }
+    return known.contains(supertype);
   }
 
   /** Computes the supertypes of {@code type} that it has through clauses of null-marked classes. */

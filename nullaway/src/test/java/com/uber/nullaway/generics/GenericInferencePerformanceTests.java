@@ -46,6 +46,7 @@ import com.uber.nullaway.Nullness;
 import com.uber.nullaway.handlers.Handler;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.lang.model.element.Element;
 import org.jspecify.annotations.Nullable;
@@ -146,6 +147,27 @@ public class GenericInferencePerformanceTests {
                 var b = a.self().self();
                 var c = b.self();
               }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void repeatedComparisonsWalkTheSupertypesOfAClassOnce() {
+    CompilationTestHelper.newInstance(SupertypeWorkChecker.class, getClass())
+        .setArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            @NullMarked
+            class Test {
+              interface Root<E> {}
+              static class Base<E> implements Root<E> {}
+              static class Sub<E> extends Base<E> {}
+              void parameters(Sub<String> a, Sub<Object> b, Base<String> c) {}
             }
             """)
         .doTest();
@@ -375,6 +397,49 @@ public class GenericInferencePerformanceTests {
       // six calls of self(), and the identifiers t, a, and b
       assertWithMessage("examined expressions").that(examined).hasSize(9);
       assertWithMessage("examined expressions").that(examined).containsNoDuplicates();
+      return NO_MATCH;
+    }
+  }
+
+  /**
+   * Counts walks over supertypes when {@link WrittenTypes} is asked three times whether each
+   * parameter of a method has its type arguments in {@code Root} from null-marked code.
+   */
+  @BugPattern(summary = "Checks reuse of the supertypes of a class", severity = SUGGESTION)
+  public static final class SupertypeWorkChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      if (!tree.getName().contentEquals("parameters")) {
+        return NO_MATCH;
+      }
+      NullAway analysis = new NullAway(state.errorProneOptions().getFlags());
+      List<String> walked = new ArrayList<>();
+      WrittenTypes writtenTypes =
+          new WrittenTypes(analysis.getConfig(), analysis.getHandler()) {
+            @Override
+            Set<Symbol> computeWrittenSupertypes(Type type, VisitorState state) {
+              walked.add(type.tsym.getSimpleName().toString());
+              return super.computeWrittenSupertypes(type, state);
+            }
+          };
+      List<Type> types =
+          tree.getParameters().stream().map(parameter -> ASTHelpers.getType(parameter)).toList();
+      Symbol root = state.getTypes().directSupertypes(types.get(2)).get(1).tsym;
+      for (int query = 1; query <= 3; query++) {
+        for (Type type : types) {
+          assertWithMessage("%s as %s is written, query %s", type, root, query)
+              .that(writtenTypes.areSupertypeClausesWritten(type, root, state))
+              .isTrue();
+          assertWithMessage("%s as its own class is written, query %s", type, query)
+              .that(writtenTypes.areSupertypeClausesWritten(type, type.tsym, state))
+              .isTrue();
+        }
+      }
+      assertWithMessage("classes whose supertypes were walked")
+          .that(walked)
+          .containsExactly("Sub", "Base");
       return NO_MATCH;
     }
   }
