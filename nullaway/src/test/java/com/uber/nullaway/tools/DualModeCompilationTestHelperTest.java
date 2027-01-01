@@ -114,7 +114,8 @@ public class DualModeCompilationTestHelperTest {
   @Test
   public void sourceModeAnalyzesEveryFile() {
     DualModeCompilationTestHelper helper = snippetSplitByItsMarkers(TestMode.SOURCE);
-    assertThrows(AssertionError.class, helper::doTest);
+    AssertionError e = assertThrows(AssertionError.class, helper::doTest);
+    assertTrue(e.getMessage(), e.getMessage().contains("dereferenced expression 'o' is @Nullable"));
   }
 
   @Test
@@ -594,5 +595,116 @@ public class DualModeCompilationTestHelperTest {
   @Test
   public void aClasspathOptionAfterTheEqualsSpellingWins() {
     assertDeclaredClasspath("second", "--class-path=first", "-classpath", "second");
+  }
+
+  @Test
+  public void bytecodeModeKeepsTheFirstShrunkSetWhenItIsLarger() {
+    // {A, B, C} shrinks to {A, B}, and {B, C, D} shrinks to {B}. Only the first set holds A, whose
+    // error is unmarked.
+    runExpectingNoSkip(
+        snippetStartingWith(
+                TestMode.BYTECODE,
+                "A.java",
+                """
+                package com.uber;
+                import javax.annotation.Nullable;
+                public class A {
+                  public void unmarkedError(@Nullable Object o) { o.toString(); }
+                }
+                """)
+            .addSourceLines("B.java", "package com.uber; public class B {}")
+            .addSourceLines("C.java", "package com.uber; public class C { void f(D d) {} }")
+            .addSourceLines("D.java", "package com.uber; public class D { void f(A a) {} }"));
+  }
+
+  @Test
+  public void bytecodeModeKeepsTheSecondShrunkSetWhenItIsLarger() {
+    // {A, B, C} shrinks to {C}, and {B, C, D} shrinks to {C, D}. Only the second set holds D, whose
+    // error is unmarked.
+    runExpectingNoSkip(
+        snippetStartingWith(
+                TestMode.BYTECODE, "A.java", "package com.uber; public class A { void f(D d) {} }")
+            .addSourceLines("B.java", "package com.uber; public class B { void f(A a) {} }")
+            .addSourceLines("C.java", "package com.uber; public class C {}")
+            .addSourceLines(
+                "D.java",
+                """
+                package com.uber;
+                import javax.annotation.Nullable;
+                public class D {
+                  public void unmarkedError(@Nullable Object o) { o.toString(); }
+                }
+                """));
+  }
+
+  @Test
+  public void bytecodeModeShrinksAChainToTheFileThatStandsAlone() {
+    // Each compilation fails on one file: N1 needs Marked, N2 needs N1, and N3 needs N2.
+    runExpectingNoSkip(
+        snippetStartingWith(TestMode.BYTECODE, "Marked.java", MARKED)
+            .addSourceLines("N1.java", "package com.uber; public class N1 { void f(Marked m) {} }")
+            .addSourceLines("N2.java", "package com.uber; public class N2 { void f(N1 n) {} }")
+            .addSourceLines("N3.java", "package com.uber; public class N3 { void f(N2 n) {} }")
+            .addSourceLines(
+                "Standalone.java",
+                """
+                package com.uber;
+                import javax.annotation.Nullable;
+                public class Standalone {
+                  public void unmarkedError(@Nullable Object o) { o.toString(); }
+                }
+                """));
+  }
+
+  /**
+   * Returns a helper over a snippet whose first file expects a diagnostic through a {@code // BUG:
+   * Diagnostic matches:} marker.
+   *
+   * @param testMode the mode to run the snippet in
+   * @param message a text the diagnostic has to contain
+   * @return the test helper
+   */
+  private DualModeCompilationTestHelper snippetExpectingMessage(TestMode testMode, String message) {
+    return snippetStartingWith(
+            testMode,
+            "Marked.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Marked {
+              void f(@Nullable Object o) {
+                // BUG: Diagnostic matches: DEREFERENCE
+                o.toString();
+              }
+            }
+            """)
+        .addSourceLines("Dep.java", "package com.uber; public class Dep {}")
+        .expectErrorMessage("DEREFERENCE", text -> text.contains(message));
+  }
+
+  @Test
+  public void aMessageThatPassesItsCheckIsAcceptedInSourceMode() {
+    snippetExpectingMessage(TestMode.SOURCE, "dereferenced expression 'o'").doTest();
+  }
+
+  @Test
+  public void aMessageThatPassesItsCheckIsAcceptedInBytecodeMode() {
+    runExpectingNoSkip(snippetExpectingMessage(TestMode.BYTECODE, "dereferenced expression 'o'"));
+  }
+
+  @Test
+  public void aMessageThatFailsItsCheckIsReportedInSourceMode() {
+    DualModeCompilationTestHelper helper =
+        snippetExpectingMessage(TestMode.SOURCE, "another message");
+    AssertionError e = assertThrows(AssertionError.class, helper::doTest);
+    assertTrue(e.getMessage(), e.getMessage().contains("Did not see an error on line 6 matching"));
+  }
+
+  @Test
+  public void aMessageThatFailsItsCheckIsReportedInBytecodeMode() {
+    DualModeCompilationTestHelper helper =
+        snippetExpectingMessage(TestMode.BYTECODE, "another message");
+    AssertionError e = assertThrows(AssertionError.class, helper::doTest);
+    assertTrue(e.getMessage(), e.getMessage().contains("Did not see an error on line 6 matching"));
   }
 }
