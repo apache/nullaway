@@ -99,10 +99,7 @@ public class OracleRunnerDivergenceTest {
     Path out = temporaryFolder.getRoot().toPath();
     OracleRunner.Selection selection =
         new OracleRunner.Selection(
-            "",
-            ImmutableList.of(new OracleRunner.Input(seed, null)),
-            ImmutableList.of(),
-            ImmutableList.of());
+            "", ImmutableList.of(new OracleRunner.Input(seed, null)), ImmutableList.of(), null);
     String summary = runner.writeReport(out, 1, selection, Duration.ZERO);
     assertThat(summary).contains("| edit | 1 |");
     return Files.readAllLines(out.resolve("new-findings.tsv"));

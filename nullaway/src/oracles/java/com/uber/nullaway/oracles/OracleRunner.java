@@ -91,13 +91,22 @@ import org.jspecify.annotations.Nullable;
  * lines to triage into {@value #KNOWN}, and one directory per finding with the sources that
  * reproduce it under {@value #OUT}.
  *
- * <p>A seed counts as checked if it compiles under at least one of its configurations, and a growth
- * family if javac accepts its programs; the report lists the others with the reason. The run exits
- * with status 1 if it saw a new crash signature or a new growth finding, if it checked no seed, or
- * no family where the arguments select families alone, or if the harness threw on a seed or a
- * family, in a relation or a mutator included, and the report gives the reason. A new divergence
- * never fails the run, since telling a NullAway defect from an artifact of the rewrite takes a
- * person.
+ * <p>A seed counts as checked if it compiles under at least one of its configurations. A growth
+ * family counts as checked if, under each of its configurations, either a run was slow or every
+ * depth ran fast: a family with a run that crashes was not measured. The report lists the seeds and
+ * the families that were not checked, with the reason. The run exits with status 1, and the report
+ * gives the reason, if
+ *
+ * <ul>
+ *   <li>it saw a new crash signature or a new growth finding;
+ *   <li>the arguments select a seed, and it checked none;
+ *   <li>the arguments select growth families alone, and it checked none;
+ *   <li>a NullAway run took longer than {@link #RUN_TIMEOUT};
+ *   <li>the harness threw on a seed or a family, in a relation or a mutator included.
+ * </ul>
+ *
+ * <p>A new divergence never fails the run, since telling a NullAway defect from an artifact of the
+ * rewrite takes a person.
  *
  * <p>A NullAway run that takes longer than {@link #RUN_TIMEOUT} ends the run: the report is
  * written, and the run exits with status 1. The compiling thread cannot be stopped and still holds
@@ -249,19 +258,13 @@ public final class OracleRunner {
   private final KnownFindings known;
   private final Map<String, Crash> crashes = new TreeMap<>();
   private final List<Divergence> divergences = new ArrayList<>();
-  private final Map<String, GrowthOracle.Finding> growth = new TreeMap<>();
 
-  /** How many families the growth oracle ran to the end, those the harness threw on included. */
-  private int growthDone;
-
-  /** How many families the growth oracle has checked. */
-  private int growthChecked;
-
-  /** The first line of javac's first error for each family with a program that javac rejects. */
-  private final Map<String, String> invalidFamilies = new LinkedHashMap<>();
-
-  /** Whether the arguments select families of the growth oracle and no seed. */
-  private boolean growthAlone;
+  /**
+   * How the check of each growth family ended, by configuration. It has every family whose check
+   * began, in that order; a configuration is missing where its check did not end.
+   */
+  private final Map<BoundGraphGenerator.Family, Map<String, GrowthOracle.Result>> growth =
+      new LinkedHashMap<>();
 
   private final Map<GroupKey, Group> groups = new TreeMap<>();
   private final Map<String, Integer> counters = new TreeMap<>();
@@ -313,7 +316,10 @@ public final class OracleRunner {
         throws InterruptedException, ExecutionException, TimeoutException;
   }
 
-  /** Thrown by {@link #check} once a NullAway run took longer than the timeout. */
+  /**
+   * Thrown by {@link #check} and by the check of a growth family once a NullAway run took longer
+   * than the timeout.
+   */
   static final class RunTimedOutException extends RuntimeException {
     RunTimedOutException(String message, TimeoutException cause) {
       super(message, cause);
@@ -325,7 +331,8 @@ public final class OracleRunner {
    *
    * @param signature the {@link CrashSignature}
    * @param config the configuration the reproduction ran under
-   * @param origin the seed name, plus the mutations or the relation that produced the input
+   * @param origin the seed name, plus the mutations or the relation that produced the input; or the
+   *     name of a growth family and the depth of the program
    * @param sources the input
    * @param detail the stack trace
    * @param occurrences how many NullAway runs crashed with this signature
@@ -513,15 +520,14 @@ public final class OracleRunner {
             atMost(runTimeout),
             ticker);
     Selection selection = select(args, module);
-    runner.growthAlone = selection.seeds().isEmpty();
+    GrowthSelection families = selection.growth();
     System.out.println(
         "JDK "
             + Runtime.version()
             + ", "
             + selection.seeds().size()
-            + " seeds, "
-            + selection.families().size()
-            + " growth families");
+            + " seeds"
+            + (families == null ? "" : ", " + families.families().size() + " growth families"));
     System.out.println(selection.arguments());
     Instant started = clock.instant();
     Instant deadline = started.plus(args.budget());
@@ -560,17 +566,15 @@ public final class OracleRunner {
                 + runner.divergences.size());
       }
     }
-    runner.checkGrowth(
-        selection.families(),
-        GROWTH_CONFIGS.stream().filter(args.configs()::contains).toList(),
-        deadline,
-        clock);
+    if (families != null) {
+      runner.checkGrowth(families, BoundGraphGenerator.Family::source, deadline, clock);
+    }
     Path out = module.resolve(OUT);
     String summary =
         runner.writeReport(out, done, selection, Duration.between(started, clock.instant()));
     System.out.println(summary);
     System.out.println("Report: " + out.toAbsolutePath().resolve("report.md"));
-    return !runner.failed();
+    return !runner.failed(selection);
   }
 
   /**
@@ -734,13 +738,47 @@ public final class OracleRunner {
    * @param arguments the arguments, as sentences for the report
    * @param seeds the seeds, in the order the run checks them
    * @param unreadable the names of the test chains that {@link SeedExtractor} skipped
-   * @param families the families of the growth oracle, in the order the run checks them
+   * @param growth what the growth oracle checks, or null if {@code --seeds} does not name it
    */
   record Selection(
       String arguments,
       ImmutableList<Input> seeds,
       ImmutableList<String> unreadable,
-      ImmutableList<BoundGraphGenerator.Family> families) {}
+      @Nullable GrowthSelection growth) {}
+
+  /**
+   * The families of the growth oracle that a run checks, and under which configurations.
+   *
+   * @param families the families, in the order the run checks them
+   * @param configs the names in {@link #GROWTH_CONFIGS} that the run selects; where there is none,
+   *     {@code families} is empty too
+   */
+  record GrowthSelection(
+      ImmutableList<BoundGraphGenerator.Family> families, ImmutableList<String> configs) {
+
+    /**
+     * Returns the families whose name contains {@code filter}, under the growth configurations
+     * among {@code configs}.
+     */
+    static GrowthSelection of(String filter, List<String> configs) {
+      ImmutableList<String> growthConfigs =
+          GROWTH_CONFIGS.stream()
+              .filter(configs::contains)
+              .collect(ImmutableList.toImmutableList());
+      return new GrowthSelection(
+          BoundGraphGenerator.families().stream()
+              .filter(f -> !growthConfigs.isEmpty() && f.name().contains(filter))
+              .collect(ImmutableList.toImmutableList()),
+          growthConfigs);
+    }
+
+    /** Returns why there is no family, for a selection without one. */
+    String whyEmpty() {
+      return configs.isEmpty()
+          ? BOUND_GRAPHS + " runs only under " + String.join(", ", GROWTH_CONFIGS)
+          : "--filter matches no growth family";
+    }
+  }
 
   /** Returns the seeds and families {@code args} selects; there is at least one of either. */
   private static Selection select(Arguments args, Path module) throws IOException {
@@ -751,23 +789,26 @@ public final class OracleRunner {
             .filter(i -> i.config() == null || args.configs().contains(i.config()))
             .limit(args.limit())
             .collect(ImmutableList.toImmutableList());
-    ImmutableList<BoundGraphGenerator.Family> families =
-        all.families().stream()
-            .filter(f -> f.name().contains(args.filter()))
-            .filter(f -> GROWTH_CONFIGS.stream().anyMatch(args.configs()::contains))
-            .collect(ImmutableList.toImmutableList());
-    if (seeds.isEmpty() && families.isEmpty()) {
+    GrowthSelection growth =
+        all.growth() == null ? null : GrowthSelection.of(args.filter(), args.configs());
+    if (seeds.isEmpty() && (growth == null || growth.families().isEmpty())) {
+      boolean familiesAlone = args.sources().equals(List.of(BOUND_GRAPHS));
       throw new IllegalArgumentException(
-          "No seed of --seeds "
+          "No "
+              + (growth == null
+                  ? "seed"
+                  : familiesAlone ? "growth family" : "seed or growth family")
+              + " of --seeds "
               + String.join(",", args.sources())
               + " matches --filter '"
               + args.filter()
               + "' and --configs "
               + String.join(",", args.configs())
-              + "; the filter is a substring of the seed name, such as"
-              + " GenericsTests.java#testFoo"
-              + (args.sources().contains(BOUND_GRAPHS)
-                  ? ", or of the family name, such as 'back-edge none assignment'; "
+              + "; the filter is a substring of the "
+              + (familiesAlone ? "" : "seed name, such as GenericsTests.java#testFoo")
+              + (growth != null && !familiesAlone ? ", or of the " : "")
+              + (growth != null
+                  ? "family name, such as 'back-edge none assignment'; "
                       + BOUND_GRAPHS
                       + " runs only under "
                       + String.join(", ", GROWTH_CONFIGS)
@@ -779,12 +820,12 @@ public final class OracleRunner {
         all.unreadable().stream()
             .filter(name -> name.contains(args.filter()))
             .collect(ImmutableList.toImmutableList()),
-        families);
+        growth);
   }
 
   /**
-   * Returns the seeds and families of every source the class comment lists, in the order of {@code
-   * sources}.
+   * Returns the seeds of every source the class comment lists, in the order of {@code sources}, and
+   * every growth family under every growth configuration if {@code sources} names it.
    *
    * @param generatorSeeds the seeds of the covering arrays for the {@code generated} source
    * @param module the directory relative paths in {@code sources} start from
@@ -793,7 +834,7 @@ public final class OracleRunner {
       throws IOException {
     ImmutableList.Builder<Input> result = ImmutableList.builder();
     ImmutableList.Builder<String> unreadable = ImmutableList.builder();
-    ImmutableList.Builder<BoundGraphGenerator.Family> families = ImmutableList.builder();
+    GrowthSelection growth = null;
     for (String source : sources) {
       if (source.equals(GENERATED)) {
         for (long generatorSeed : generatorSeeds) {
@@ -806,7 +847,7 @@ public final class OracleRunner {
         continue;
       }
       if (source.equals(BOUND_GRAPHS)) {
-        families.addAll(BoundGraphGenerator.families());
+        growth = GrowthSelection.of("", GROWTH_CONFIGS);
         continue;
       }
       ImmutableList<Seed> seeds;
@@ -830,8 +871,7 @@ public final class OracleRunner {
       }
       seeds.forEach(s -> result.add(new Input(s, null)));
     }
-    return new Selection(
-        String.join(", ", sources), result.build(), unreadable.build(), families.build());
+    return new Selection(String.join(", ", sources), result.build(), unreadable.build(), growth);
   }
 
   /**
@@ -1077,18 +1117,10 @@ public final class OracleRunner {
   }
 
   /**
-   * The outcome of one NullAway run and its wall-clock time.
-   *
-   * @param outcome how the run ended
-   * @param elapsed the time from submitting the run to its outcome, by {@link #ticker}
-   */
-  private record TimedOutcome(Outcome outcome, Duration elapsed) {}
-
-  /**
    * Like {@link #run(String, String, String, List, ImmutableList, Path, ImmutableList)}, and also
-   * returns the time the run took.
+   * returns the time the run took, from submitting it to its outcome, by {@link #ticker}.
    */
-  private TimedOutcome timedRun(
+  private GrowthOracle.Run timedRun(
       String kind,
       String origin,
       String config,
@@ -1130,33 +1162,42 @@ public final class OracleRunner {
     if (outcome.status() == Status.CRASH) {
       recordCrash(config, origin, reproduction, outcome.detail());
     }
-    return new TimedOutcome(outcome, Duration.ofNanos(nanos));
+    return new GrowthOracle.Run(outcome, Duration.ofNanos(nanos));
+  }
+
+  /** Returns the program of a growth family at a depth. */
+  @FunctionalInterface
+  interface Programs {
+    Source source(BoundGraphGenerator.Family family, int depth);
   }
 
   /**
-   * Checks each of {@code families} under each of {@code configs} in turn until {@code deadline}
-   * passes, unless a run of the seeds already took longer than the timeout. A family run that does
-   * stops the remaining families.
+   * Checks each family of {@code selection} under each of its configurations in turn until {@code
+   * deadline} passes, unless a run of the seeds already took longer than the timeout. A family run
+   * that does stops the remaining families.
+   *
+   * @param programs the programs to compile, {@link BoundGraphGenerator.Family#source} unless a
+   *     test replaces some
    */
-  void checkGrowth(
-      List<BoundGraphGenerator.Family> families,
-      List<String> configs,
-      Instant deadline,
-      Clock clock) {
+  void checkGrowth(GrowthSelection selection, Programs programs, Instant deadline, Clock clock) {
     if (timedOut != null) {
       return;
     }
-    for (BoundGraphGenerator.Family family : families) {
+    for (BoundGraphGenerator.Family family : selection.families()) {
       if (clock.instant().isAfter(deadline)) {
-        System.out.println("Stopped at the time budget after " + growthDone + " families");
+        System.out.println("Stopped at the time budget after " + growth.size() + " families");
         return;
       }
+      Map<String, GrowthOracle.Result> results = new LinkedHashMap<>();
+      growth.put(family, results);
       try {
-        for (String config : configs) {
-          checkGrowth(family, config);
-        }
-        if (!invalidFamilies.containsKey(family.name())) {
-          growthChecked++;
+        for (String config : selection.configs()) {
+          GrowthOracle.Result result = checkGrowth(family, config, programs);
+          results.put(config, result);
+          if (rejected(result)) {
+            // javac runs alike under every configuration, so the next one would reject it too.
+            break;
+          }
         }
       } catch (RunTimedOutException e) {
         System.out.println(e.getMessage());
@@ -1167,48 +1208,122 @@ public final class OracleRunner {
         System.err.println("Checking " + family.name() + " failed:");
         e.printStackTrace();
       }
-      growthDone++;
     }
   }
 
   /**
    * Checks {@code family} with {@link GrowthOracle} under {@code config}, a key of {@link
-   * #CONFIGS}, and records a finding if its time grew too fast. A run that crashes ends the check
-   * of the family under {@code config} and is recorded as a crash; a program that javac rejects
-   * ends it too and is recorded as the reason the family was not checked.
+   * #CONFIGS}, and records a run that crashes as a crash.
    *
    * @throws RunTimedOutException if one run took longer than the timeout, after recording it as a
    *     crash if plain javac compiles the program in that time
    */
-  void checkGrowth(BoundGraphGenerator.Family family, String config) {
-    ImmutableList<String> options = CONFIGS.get(config);
-    GrowthOracle.Finding finding =
-        GrowthOracle.check(
-            family,
-            config,
-            (depth, source) -> {
-              TimedOutcome run =
-                  timedRun(
-                      BOUND_GRAPHS,
-                      family.name() + " at depth " + depth,
-                      config,
-                      options,
-                      ImmutableList.of(source),
-                      null,
-                      ImmutableList.of(source));
-              if (run.outcome().status() == Status.INVALID) {
-                invalidFamilies.put(family.name(), firstLine(run.outcome().detail()));
-              }
-              return run.outcome().status() == Status.OK ? run.elapsed() : null;
-            });
-    if (finding != null) {
-      growth.put(growthKey(finding), finding);
-    }
+  private GrowthOracle.Result checkGrowth(
+      BoundGraphGenerator.Family family, String config, Programs programs) {
+    return GrowthOracle.check(
+        family,
+        config,
+        depth -> programs.source(family, depth),
+        (depth, source) ->
+            timedRun(
+                BOUND_GRAPHS,
+                family.name() + " at depth " + depth,
+                config,
+                CONFIGS.get(config),
+                ImmutableList.of(source),
+                null,
+                ImmutableList.of(source)));
   }
 
-  /** Returns the key of {@code finding} in {@link #growth}, which orders by configuration first. */
-  private static String growthKey(GrowthOracle.Finding finding) {
-    return finding.config() + "\t" + finding.family().name();
+  /** Returns whether javac rejected a program of a family. */
+  private static boolean rejected(GrowthOracle.Result result) {
+    return result instanceof GrowthOracle.Stopped stopped
+        && stopped.outcome().status() == Status.INVALID;
+  }
+
+  /** Returns every growth finding, in the order of the configurations and then of the families. */
+  private ImmutableList<GrowthOracle.Finding> growthFindings() {
+    return growth.values().stream()
+        .flatMap(results -> results.values().stream())
+        .filter(GrowthOracle.Finding.class::isInstance)
+        .map(GrowthOracle.Finding.class::cast)
+        .sorted(
+            Comparator.comparing(GrowthOracle.Finding::config)
+                .thenComparing(f -> f.family().name()))
+        .collect(ImmutableList.toImmutableList());
+  }
+
+  /**
+   * Returns whether the time of {@code family} was measured: under each of {@code configs}, a run
+   * was slow or every depth ran fast.
+   */
+  private boolean measured(BoundGraphGenerator.Family family, List<String> configs) {
+    Map<String, GrowthOracle.Result> results = growth.getOrDefault(family, Map.of());
+    return configs.stream()
+        .map(results::get)
+        .allMatch(result -> result != null && !(result instanceof GrowthOracle.Stopped));
+  }
+
+  /** Returns the families of {@code selection} whose time was not measured. */
+  private ImmutableList<BoundGraphGenerator.Family> unmeasured(GrowthSelection selection) {
+    return selection.families().stream()
+        .filter(family -> !measured(family, selection.configs()))
+        .collect(ImmutableList.toImmutableList());
+  }
+
+  /** Returns how many families of {@code selection} the run checked, out of how many. */
+  private static String checkedFamilies(GrowthSelection selection, int unmeasured) {
+    int families = selection.families().size();
+    return (families - unmeasured) + " of " + families + " growth families";
+  }
+
+  /**
+   * Returns whether the run stopped before the check of {@code family} ended: at the time budget
+   * before it began, or after a timeout.
+   */
+  private boolean cutShort(BoundGraphGenerator.Family family, List<String> configs) {
+    Map<String, GrowthOracle.Result> results = growth.get(family);
+    return results == null
+        || (!harnessFailures.containsKey(family.name())
+            && results.values().stream().noneMatch(OracleRunner::rejected)
+            && !results.keySet().containsAll(configs));
+  }
+
+  /** Returns why the time of {@code family}, one of {@link #unmeasured}, was not measured. */
+  private String whyUnmeasured(BoundGraphGenerator.Family family, List<String> configs) {
+    if (cutShort(family, configs)) {
+      return whyCutShort("its check");
+    }
+    Throwable thrown = harnessFailures.get(family.name());
+    if (thrown != null) {
+      return harnessThrew(thrown);
+    }
+    List<String> reasons = new ArrayList<>();
+    growth
+        .get(family)
+        .forEach((config, result) -> {
+          if (result instanceof GrowthOracle.Stopped stopped) {
+            reasons.add(
+                rejected(result)
+                    ? "javac rejects its program of depth "
+                        + stopped.depth()
+                        + ": "
+                        + code(firstLine(stopped.outcome().detail()))
+                    : "NullAway crashed at depth " + stopped.depth() + " under " + code(config));
+          }
+        });
+    return String.join("; ", reasons);
+  }
+
+  /** Returns why the run stopped, as the reason that {@code checks} did not end. */
+  private String whyCutShort(String checks) {
+    return timedOut == null
+        ? "the time budget ran out before " + checks
+        : "the run stopped before " + checks + " finished";
+  }
+
+  private static String harnessThrew(Throwable thrown) {
+    return "the harness threw " + code(firstLine(thrown.toString()));
   }
 
   /**
@@ -1378,12 +1493,15 @@ public final class OracleRunner {
   }
 
   /** Returns whether the run fails, for any of the reasons {@link #failureReasons} gives. */
-  boolean failed() {
-    return !failureReasons().isEmpty();
+  boolean failed(Selection selection) {
+    return !failureReasons(selection).isEmpty();
   }
 
-  /** Returns why the run fails, one clause per reason, or an empty list if it passes. */
-  private ImmutableList<String> failureReasons() {
+  /**
+   * Returns why a run of {@code selection} fails, one clause per reason, or an empty list if it
+   * passes.
+   */
+  private ImmutableList<String> failureReasons(Selection selection) {
     ImmutableList.Builder<String> reasons = ImmutableList.builder();
     if (foundNewCrash()) {
       reasons.add("it saw a crash signature that " + KNOWN + " does not list");
@@ -1403,13 +1521,30 @@ public final class OracleRunner {
     if (rewriteFailures() > 0) {
       reasons.add("a relation or a mutator threw");
     }
-    if (growthAlone && growthChecked == 0) {
-      reasons.add("it checked no growth family");
-    }
-    if (!growthAlone && checked == 0) {
+    if (!selection.seeds().isEmpty() && checked == 0) {
       reasons.add("it checked no seed");
     }
+    GrowthSelection families = selection.growth();
+    if (families != null
+        && selection.seeds().isEmpty()
+        && !families.families().isEmpty()
+        && unmeasured(families).size() == families.families().size()
+        && newGrowth().findAny().isEmpty()) {
+      reasons.add(noFamilyChecked(families));
+    }
     return reasons.build();
+  }
+
+  /** Returns the reason a run that checked no family of {@code selection} fails, with its cause. */
+  private String noFamilyChecked(GrowthSelection selection) {
+    BoundGraphGenerator.Family first = selection.families().get(0);
+    int others = selection.families().size() - 1;
+    return "it checked no growth family ("
+        + code(first.name())
+        + ": "
+        + whyUnmeasured(first, selection.configs())
+        + (others == 0 ? "" : ", and " + others + " more in report.md")
+        + ")";
   }
 
   /** Returns how many times a relation or a mutator threw on a seed. */
@@ -1421,7 +1556,7 @@ public final class OracleRunner {
   }
 
   private Stream<GrowthOracle.Finding> newGrowth() {
-    return growth.values().stream().filter(f -> known.growth(f.family().name()).isEmpty());
+    return growthFindings().stream().filter(f -> known.growth(f.family().name()).isEmpty());
   }
 
   private Stream<Crash> newCrashes() {
@@ -1486,7 +1621,7 @@ public final class OracleRunner {
               + "\nOnly in `right`:\n\n"
               + bullets(d.onlyRight()));
     }
-    for (GrowthOracle.Finding finding : growth.values()) {
+    for (GrowthOracle.Finding finding : growthFindings()) {
       Path dir = out.resolve(growthDirectory(finding));
       writeSources(dir.resolve("src"), List.of(finding.source()));
       StringBuilder table = new StringBuilder("| Depth | Seconds |\n| --- | --- |\n");
@@ -1544,7 +1679,7 @@ public final class OracleRunner {
   }
 
   private String growthDirectory(GrowthOracle.Finding finding) {
-    return "growth-" + (new ArrayList<>(growth.keySet()).indexOf(growthKey(finding)) + 1);
+    return "growth-" + (growthFindings().indexOf(finding) + 1);
   }
 
   /** Returns {@code elapsed} in seconds with two decimals, such as {@code 1.90 s}. */
@@ -1601,13 +1736,19 @@ public final class OracleRunner {
         .append(" | ")
         .append(groups.size() - newGroups)
         .append(" |\n");
-    long newGrowth = newGrowth().count();
-    s.append("| Growth findings | ")
-        .append(newGrowth)
-        .append(" | ")
-        .append(growth.size() - newGrowth)
-        .append(" |\n\n");
-    s.append(compilations()).append('\n');
+    GrowthSelection families = selection.growth();
+    if (families != null) {
+      long newGrowth = newGrowth().count();
+      long knownGrowth = growthFindings().size() - newGrowth;
+      boolean noneChecked = unmeasured(families).size() == families.families().size();
+      s.append("| Growth findings | ")
+          .append(
+              noneChecked && newGrowth + knownGrowth == 0
+                  ? "not checked | not checked"
+                  : newGrowth + " | " + knownGrowth)
+          .append(" |\n");
+    }
+    s.append('\n').append(compilations()).append('\n');
     int rewriteFailures = rewriteFailures();
     if (rewriteFailures > 0) {
       s.append("A relation or a mutator threw ")
@@ -1633,11 +1774,13 @@ public final class OracleRunner {
           .append(crashDirectory(crash))
           .append(")\n");
     }
-    s.append("\n### New growth findings\n\n");
-    if (newGrowth == 0) {
-      s.append("None.\n");
+    if (families != null) {
+      s.append("\n### New growth findings\n\n");
+      if (newGrowth().findAny().isEmpty()) {
+        s.append(noGrowthFindings(families));
+      }
+      newGrowth().forEach(f -> s.append("- ").append(growthLine(f)).append('\n'));
     }
-    newGrowth().forEach(f -> s.append("- ").append(growthLine(f)).append('\n'));
     s.append("\n### New divergence groups\n\n");
     int shown = 0;
     for (Map.Entry<GroupKey, Group> e : groups.entrySet()) {
@@ -1677,7 +1820,7 @@ public final class OracleRunner {
     r.append(compilations());
 
     r.append(
-        selection.families().isEmpty()
+        selection.growth() == null
             ? "\n## Seeds that were not checked\n\n"
             : "\n## Seeds and growth families that were not checked\n\n");
     unchecked(r, done, selection);
@@ -1688,12 +1831,17 @@ public final class OracleRunner {
     crashList(
         r, crashes.values().stream().filter(c -> known.crash(c.signature()).isPresent()).toList());
 
-    r.append("\n## New growth findings\n\n");
-    growthList(r, newGrowth().toList());
-    r.append("\n## Known growth findings\n\n");
-    growthList(
-        r,
-        growth.values().stream().filter(f -> known.growth(f.family().name()).isPresent()).toList());
+    if (selection.growth() != null) {
+      r.append("\n## New growth findings\n\n");
+      growthList(r, selection.growth(), newGrowth().toList());
+      r.append("\n## Known growth findings\n\n");
+      growthList(
+          r,
+          selection.growth(),
+          growthFindings().stream()
+              .filter(f -> known.growth(f.family().name()).isPresent())
+              .toList());
+    }
 
     r.append("\n## New divergence groups\n\n");
     groupTable(r, false);
@@ -1737,49 +1885,38 @@ public final class OracleRunner {
     if (!uncompilable.isEmpty()) {
       h.append(", ").append(uncompilable.size()).append(" compile under no configuration");
     }
-    if (!selection.families().isEmpty()) {
-      h.append(", ").append(growthChecked).append(" of ").append(selection.families().size());
-      h.append(" growth families checked");
+    GrowthSelection families = selection.growth();
+    if (families != null && !families.families().isEmpty()) {
+      h.append(", ").append(checkedFamilies(families, unmeasured(families).size()));
+      h.append(" checked under ").append(String.join(", ", families.configs()));
     }
     if (timedOut != null) {
       h.append(", stopped after ").append(timedOut);
-    } else if (done < selection.seeds().size() || growthDone < selection.families().size()) {
+    } else if (done < selection.seeds().size()
+        || (families != null && growth.size() < families.families().size())) {
       h.append(", stopped at the time budget");
     }
     h.append(", ").append(elapsed.toMinutes()).append(" min ");
     h.append(elapsed.toSecondsPart()).append(" s.\n\n");
     h.append(selection.arguments()).append("\n\n");
-    if (failed()) {
-      h.append("**The run fails:** ").append(String.join("; ", failureReasons())).append(".\n\n");
+    ImmutableList<String> reasons = failureReasons(selection);
+    if (!reasons.isEmpty()) {
+      h.append("**The run fails:** ").append(String.join("; ", reasons)).append(".\n\n");
     }
     return h.toString();
   }
 
   /**
-   * Appends the seeds and growth families that did not compile, that the harness threw on, that
-   * were not read, or that the run stopped before.
+   * Appends the seeds that did not compile, the seeds the harness threw on, those that were not
+   * read, or that the run stopped before, and every growth family that was not checked.
    */
   private void unchecked(StringBuilder r, int done, Selection selection) {
     int left = selection.seeds().size() - done;
-    int familiesLeft = selection.families().size() - growthDone;
-    if (uncompilable.isEmpty()
-        && invalidFamilies.isEmpty()
-        && familiesLeft <= 0
-        && harnessFailures.isEmpty()
-        && selection.unreadable().isEmpty()
-        && left <= 0) {
-      r.append("None.\n");
-    }
+    int start = r.length();
     uncompilable.forEach((seed, error) ->
         r.append("- ").append(code(seed)).append(": ").append(code(error)).append('\n'));
-    invalidFamilies.forEach((family, error) ->
-        r.append("- ").append(code(family)).append(": ").append(code(error)).append('\n'));
     harnessFailures.forEach((seed, thrown) ->
-        r.append("- ")
-            .append(code(seed))
-            .append(": the harness threw ")
-            .append(code(firstLine(thrown.toString())))
-            .append('\n'));
+        r.append("- ").append(code(seed)).append(": ").append(harnessThrew(thrown)).append('\n'));
     for (String chain : selection.unreadable()) {
       r.append("- ")
           .append(code(chain))
@@ -1792,12 +1929,43 @@ public final class OracleRunner {
       }
       r.append(": the run stopped before it finished\n");
     }
-    if (familiesLeft > 0) {
-      r.append("- ").append(code(selection.families().get(growthDone).name()));
-      if (familiesLeft > 1) {
-        r.append(" and every growth family after it, ").append(familiesLeft).append(" in all");
+    if (selection.growth() != null) {
+      uncheckedFamilies(r, selection.growth());
+    }
+    if (r.length() == start) {
+      r.append("None.\n");
+    }
+  }
+
+  /**
+   * Appends the families of {@code selection} that were not checked, except those the harness threw
+   * on, which {@link #unchecked} lists with the seeds it threw on.
+   */
+  private void uncheckedFamilies(StringBuilder r, GrowthSelection selection) {
+    if (selection.families().isEmpty()) {
+      r.append("- every growth family: ").append(selection.whyEmpty()).append('\n');
+      return;
+    }
+    List<BoundGraphGenerator.Family> cutShort = new ArrayList<>();
+    for (BoundGraphGenerator.Family family : unmeasured(selection)) {
+      if (cutShort(family, selection.configs())) {
+        cutShort.add(family);
+      } else if (!harnessFailures.containsKey(family.name())) {
+        r.append("- ")
+            .append(code(family.name()))
+            .append(": ")
+            .append(whyUnmeasured(family, selection.configs()))
+            .append('\n');
       }
-      r.append(": the run stopped before it finished\n");
+    }
+    if (!cutShort.isEmpty()) {
+      r.append("- ").append(code(cutShort.get(0).name()));
+      if (cutShort.size() > 1) {
+        r.append(" and every growth family after it, ").append(cutShort.size()).append(" in all");
+      }
+      r.append(": ")
+          .append(whyCutShort(cutShort.size() > 1 ? "their checks" : "its check"))
+          .append('\n');
     }
   }
 
@@ -1845,9 +2013,24 @@ public final class OracleRunner {
     }
   }
 
-  private void growthList(StringBuilder r, List<GrowthOracle.Finding> list) {
+  /**
+   * Returns what a section without a growth finding says: whether there is none to report, or the
+   * run did not check every family of {@code selection}.
+   */
+  private String noGrowthFindings(GrowthSelection selection) {
+    if (selection.families().isEmpty()) {
+      return "Not checked: " + selection.whyEmpty() + ".\n";
+    }
+    int unmeasured = unmeasured(selection).size();
+    return unmeasured == 0
+        ? "None.\n"
+        : "None; " + checkedFamilies(selection, unmeasured) + " were checked.\n";
+  }
+
+  private void growthList(
+      StringBuilder r, GrowthSelection selection, List<GrowthOracle.Finding> list) {
     if (list.isEmpty()) {
-      r.append("None.\n");
+      r.append(noGrowthFindings(selection));
     }
     for (GrowthOracle.Finding finding : list) {
       r.append("- ")

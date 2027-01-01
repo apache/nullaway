@@ -57,6 +57,13 @@ public class OracleRunnerReportTest {
           ImmutableList.of(
               new Source("com/uber/A.java", "package com.uber; class A { void f() {} }")));
 
+  private static final OracleRunner.Selection SELECTION =
+      new OracleRunner.Selection(
+          "Arguments.",
+          ImmutableList.of(new OracleRunner.Input(SEED, null)),
+          ImmutableList.of(),
+          null);
+
   /**
    * Returns a runner that has checked {@link #SEED} with a checker that throws on every method, so
    * that its one finding is a crash.
@@ -73,13 +80,7 @@ public class OracleRunnerReportTest {
 
   /** Writes the report of {@code runner} for a run that selected {@link #SEED}. */
   private String writeReport(OracleRunner runner, int done) throws IOException {
-    OracleRunner.Selection selection =
-        new OracleRunner.Selection(
-            "Arguments.",
-            ImmutableList.of(new OracleRunner.Input(SEED, null)),
-            ImmutableList.of(),
-            ImmutableList.of());
-    return runner.writeReport(temporaryFolder.getRoot().toPath(), done, selection, Duration.ZERO);
+    return runner.writeReport(temporaryFolder.getRoot().toPath(), done, SELECTION, Duration.ZERO);
   }
 
   private String read(String file) throws IOException {
@@ -213,7 +214,7 @@ public class OracleRunnerReportTest {
         afterATimeout(
             KnownFindings.parse(List.of("crash\t" + TIMEOUT_SIGNATURE + "\t#1")), timeOutFirst(1));
     assertThat(runner.foundNewCrash()).isFalse();
-    assertThat(runner.failed()).isTrue();
+    assertThat(runner.failed(SELECTION)).isTrue();
   }
 
   @Test
@@ -247,7 +248,7 @@ public class OracleRunnerReportTest {
     OracleRunner runner = afterATimeout(KnownFindings.parse(List.of()), timeOutFirst(2));
     String summary = writeReport(runner, 0);
     assertThat(runner.foundNewCrash()).isFalse();
-    assertThat(runner.failed()).isTrue();
+    assertThat(runner.failed(SELECTION)).isTrue();
     assertThat(summary)
         .contains(
             "0 of 1 seeds checked, stopped after javac alone took longer than 5 s on A.java#a, ");
@@ -260,13 +261,13 @@ public class OracleRunnerReportTest {
             KnownFindings.parse(List.of()), new Compiler(CompilerTest.RecursingChecker.class));
     runner.check(SEED, List.of("legacy"), ImmutableList.of(), false, 1, 0);
     assertThat(runner.foundNewCrash()).isTrue();
-    assertThat(runner.failed()).isTrue();
+    assertThat(runner.failed(SELECTION)).isTrue();
   }
 
   @Test
   public void aRunWithoutANewCrashOrATimeoutDoesNotFail() {
     OracleRunner runner = afterACrash(KnownFindings.parse(List.of("crash\t" + SIGNATURE + "\t#1")));
-    assertThat(runner.failed()).isFalse();
+    assertThat(runner.failed(SELECTION)).isFalse();
   }
 
   /** Returns a seed of one class with a method {@code name}, whose length is that of the input. */

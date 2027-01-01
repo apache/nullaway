@@ -118,13 +118,16 @@ public class OracleRunnerTest {
     OracleRunner.Selection selection =
         OracleRunner.inputs(List.of("bound-graphs"), List.of(1L), Path.of(""));
     assertThat(selection.seeds()).isEmpty();
-    assertThat(selection.families()).isEqualTo(BoundGraphGenerator.families());
+    assertThat(selection.growth())
+        .isEqualTo(
+            new OracleRunner.GrowthSelection(
+                BoundGraphGenerator.families(), OracleRunner.GROWTH_CONFIGS));
   }
 
   @Test
   public void anotherSourceAddsNoFamily() throws IOException {
-    assertThat(OracleRunner.inputs(List.of("generated"), List.of(1L), Path.of("")).families())
-        .isEmpty();
+    assertThat(OracleRunner.inputs(List.of("generated"), List.of(1L), Path.of("")).growth())
+        .isNull();
   }
 
   @Test

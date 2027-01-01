@@ -22,6 +22,7 @@ import com.uber.nullaway.oracles.BoundGraphGenerator.Family;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntFunction;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -77,17 +78,19 @@ final class GrowthOracle {
    */
   static final int WIDE_STEP_JUMP_RATIO = 3;
 
-  /**
-   * Compiles the program of one depth with NullAway.
-   *
-   * <p>{@link #run} returns the time of a run that ended with NullAway's warnings, or null for a
-   * run that ended otherwise, which the caller has already recorded as a crash or an invalid
-   * source.
-   */
+  /** Compiles the program of one depth with NullAway, and records a crash of it. */
   @FunctionalInterface
   interface Runner {
-    @Nullable Duration run(int depth, Source source);
+    Run run(int depth, Source source);
   }
+
+  /**
+   * One NullAway run.
+   *
+   * @param outcome how the run ended
+   * @param elapsed its wall-clock time
+   */
+  record Run(Compiler.Outcome outcome, Duration elapsed) {}
 
   /**
    * The time of the run at one depth.
@@ -96,6 +99,20 @@ final class GrowthOracle {
    * @param elapsed the wall-clock time of the run, the faster of two where the run was repeated
    */
   record Measurement(int depth, Duration elapsed) {}
+
+  /** How the check of one family under one configuration ended. */
+  sealed interface Result {}
+
+  /** No run was slow at any of {@link #DEPTHS}. */
+  record Fast() implements Result {}
+
+  /**
+   * A run ended without a time to judge, so how the time grows is not known.
+   *
+   * @param depth the depth of its program
+   * @param outcome how it ended, with any status but {@link Compiler.Status#OK}
+   */
+  record Stopped(int depth, Compiler.Outcome outcome) implements Result {}
 
   /**
    * A family whose time grew too fast.
@@ -106,7 +123,8 @@ final class GrowthOracle {
    * @param source the program at the slow depth
    */
   record Finding(
-      Family family, String config, ImmutableList<Measurement> measurements, Source source) {
+      Family family, String config, ImmutableList<Measurement> measurements, Source source)
+      implements Result {
 
     /** Returns the slow measurement. */
     Measurement slow() {
@@ -115,36 +133,39 @@ final class GrowthOracle {
   }
 
   /**
-   * Compiles {@code family} at each of {@link #DEPTHS} until one run is slow or does not end with
-   * warnings, and returns a finding for the slow run, or null if every depth ran fast.
+   * Compiles the programs of {@code family} at each of {@link #DEPTHS} in turn, until one run is
+   * slow or ends with another status than {@link Compiler.Status#OK}. A run ends with that status
+   * whether or not NullAway reports warnings.
+   *
+   * @param config the configuration {@code runner} compiles with, for the finding
+   * @param programs returns the program of a depth; {@link Family#source} unless a test replaces it
    */
-  static @Nullable Finding check(Family family, String config, Runner runner) {
+  static Result check(Family family, String config, IntFunction<Source> programs, Runner runner) {
     List<Measurement> measurements = new ArrayList<>();
     for (int depth : DEPTHS) {
-      Source source = family.source(depth);
-      Duration elapsed = runner.run(depth, source);
-      if (elapsed == null) {
-        return null;
+      Source source = programs.apply(depth);
+      Run run = runner.run(depth, source);
+      if (run.outcome().status() != Compiler.Status.OK) {
+        return new Stopped(depth, run.outcome());
       }
       Measurement previous =
           measurements.isEmpty() ? null : measurements.get(measurements.size() - 1);
-      if (isSlow(previous, new Measurement(depth, elapsed))
-          && elapsed.compareTo(SLOW_RUN.multipliedBy(2)) < 0) {
-        Duration again = runner.run(depth, source);
-        if (again == null) {
-          return null;
+      Measurement measurement = new Measurement(depth, run.elapsed());
+      if (isSlow(previous, measurement) && run.elapsed().compareTo(SLOW_RUN.multipliedBy(2)) < 0) {
+        Run again = runner.run(depth, source);
+        if (again.outcome().status() != Compiler.Status.OK) {
+          return new Stopped(depth, again.outcome());
         }
-        if (again.compareTo(elapsed) < 0) {
-          elapsed = again;
+        if (again.elapsed().compareTo(run.elapsed()) < 0) {
+          measurement = new Measurement(depth, again.elapsed());
         }
       }
-      Measurement measurement = new Measurement(depth, elapsed);
       measurements.add(measurement);
       if (isSlow(previous, measurement)) {
         return new Finding(family, config, ImmutableList.copyOf(measurements), source);
       }
     }
-    return null;
+    return new Fast();
   }
 
   /**

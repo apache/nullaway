@@ -22,7 +22,11 @@ import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
 import com.google.errorprone.BugPattern;
+import com.google.errorprone.ErrorProneFlags;
+import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
+import com.google.errorprone.matchers.Description;
+import com.sun.source.tree.ClassTree;
 import com.uber.nullaway.hang.BlockingChecker;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,7 +36,14 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+import javax.inject.Inject;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -52,6 +63,17 @@ public class OracleRunnerGrowthTest {
           BoundGraphGenerator.Shape.BACK_EDGE,
           BoundGraphGenerator.Nullness.NONE,
           BoundGraphGenerator.Use.ASSIGNMENT);
+
+  @Before
+  public void closeTheRelease() {
+    BlockingChecker.release = new CountDownLatch(1);
+    BlockingChecker.blocked = new CountDownLatch(1);
+  }
+
+  @After
+  public void releaseBlockedRuns() {
+    BlockingChecker.release.countDown();
+  }
 
   private Path module() {
     return temporaryFolder.getRoot().toPath();
@@ -81,11 +103,17 @@ public class OracleRunnerGrowthTest {
    * @param sources the value of {@code --seeds}
    * @param filter the value of {@code --filter}
    * @param configs the value of {@code --configs}
+   * @param more further arguments
    */
   private boolean run(
-      Class<? extends BugChecker> checker, String sources, String filter, String configs)
+      Class<? extends BugChecker> checker,
+      String sources,
+      String filter,
+      String configs,
+      String... more)
       throws Exception {
-    return run(checker, sources, filter, configs, OracleRunner.RUN_TIMEOUT, Clock.systemUTC());
+    return run(
+        checker, sources, filter, configs, OracleRunner.RUN_TIMEOUT, Clock.systemUTC(), more);
   }
 
   private boolean run(
@@ -94,24 +122,75 @@ public class OracleRunnerGrowthTest {
       String filter,
       String configs,
       Duration runTimeout,
-      Clock clock)
+      Clock clock,
+      String... more)
       throws Exception {
-    String[] argv = {
-      "--seeds",
-      sources,
-      "--filter",
-      filter,
-      "--configs",
-      configs,
-      "--relations",
-      "none",
-      "--mutants",
-      "0",
-      "--max-minutes",
-      "1"
-    };
+    List<String> arguments =
+        List.of(
+            "--seeds",
+            sources,
+            "--filter",
+            filter,
+            "--configs",
+            configs,
+            "--relations",
+            "none",
+            "--mutants",
+            "0",
+            "--max-minutes",
+            "1");
+    String[] argv = Stream.concat(arguments.stream(), Stream.of(more)).toArray(String[]::new);
     return OracleRunner.run(
         argv, module(), new Compiler(checker), runTimeout, clock, SlowFromDepthThreeChecker.TICKER);
+  }
+
+  private static Clock clock(Supplier<Instant> now) {
+    return new Clock() {
+      @Override
+      public Instant instant() {
+        return now.get();
+      }
+
+      @Override
+      public ZoneId getZone() {
+        return ZoneOffset.UTC;
+      }
+
+      @Override
+      public Clock withZone(ZoneId zone) {
+        return this;
+      }
+    };
+  }
+
+  /** Returns a runner with no known findings that waits for each compilation with {@code wait}. */
+  private static OracleRunner newRunner(
+      Class<? extends BugChecker> checker, OracleRunner.Wait wait) {
+    return new OracleRunner(
+        KnownFindings.parse(List.of()),
+        new Compiler(checker),
+        OracleRunner.RUN_TIMEOUT,
+        List.of("annotation"),
+        wait,
+        SlowFromDepthThreeChecker.TICKER);
+  }
+
+  /**
+   * Checks {@link #FAMILY} and the family after it under both growth configurations.
+   *
+   * @return the summary
+   */
+  private String checkTwoFamilies(OracleRunner runner, OracleRunner.Programs programs)
+      throws Exception {
+    OracleRunner.GrowthSelection growth =
+        new OracleRunner.GrowthSelection(
+            BoundGraphGenerator.families().subList(0, 2), OracleRunner.GROWTH_CONFIGS);
+    runner.checkGrowth(growth, programs, Instant.MAX, Clock.systemUTC());
+    return runner.writeReport(
+        module().resolve("build/oracles"),
+        0,
+        new OracleRunner.Selection("", ImmutableList.of(), ImmutableList.of(), growth),
+        Duration.ZERO);
   }
 
   @Test
@@ -176,12 +255,56 @@ public class OracleRunnerGrowthTest {
   @BugPattern(summary = "Reports nothing", severity = BugPattern.SeverityLevel.WARNING)
   public static class SilentChecker extends BugChecker {}
 
+  /** Throws unless the options are those of {@code jspecify-experimental}. */
+  @BugPattern(
+      summary = "Throws without the experimental checks",
+      severity = BugPattern.SeverityLevel.WARNING)
+  public static class ExperimentalChecker extends ExperimentalOptionChecker {
+    @Inject
+    public ExperimentalChecker(ErrorProneFlags flags) {
+      super(flags, true);
+    }
+  }
+
+  /** Throws if the options are those of {@code jspecify-experimental}. */
+  @BugPattern(
+      summary = "Throws with the experimental checks",
+      severity = BugPattern.SeverityLevel.WARNING)
+  public static class NonExperimentalChecker extends ExperimentalOptionChecker {
+    @Inject
+    public NonExperimentalChecker(ErrorProneFlags flags) {
+      super(flags, false);
+    }
+  }
+
+  /** Throws on a class unless the experimental checks are on, or off, as its subclass expects. */
+  private abstract static class ExperimentalOptionChecker extends BugChecker
+      implements BugChecker.ClassTreeMatcher {
+    private final boolean matches;
+
+    ExperimentalOptionChecker(ErrorProneFlags flags, boolean expected) {
+      matches =
+          flags.getBoolean("NullAway:OnlyNullMarked").orElse(false)
+              && flags.getBoolean("NullAway:JSpecifyMode").orElse(false)
+              && flags.getBoolean("NullAway:JSpecifyExperimental").orElse(false) == expected;
+    }
+
+    @Override
+    public Description matchClass(ClassTree tree, VisitorState state) {
+      if (!matches) {
+        throw new IllegalStateException("unexpected options");
+      }
+      return Description.NO_MATCH;
+    }
+  }
+
   @Test
   public void aRunOfTheFamiliesTheFilterMatchesPassesWithoutASeed() throws Exception {
     assertThat(run(SilentChecker.class, "bound-graphs", "back-edge none", "jspecify-nullmarked"))
         .isTrue();
     assertThat(read("summary.md"))
-        .contains(", 0 of 0 seeds checked, 9 of 9 growth families checked");
+        .contains(
+            ", 0 of 0 seeds checked, 9 of 9 growth families checked under jspecify-nullmarked, ");
     assertThat(read("report.md"))
         .contains("## Seeds and growth families that were not checked\n\nNone.\n");
   }
@@ -189,29 +312,158 @@ public class OracleRunnerGrowthTest {
   @Test
   public void checkedFamiliesDoNotMakeUpForSeedsThatDoNotCompile() throws Exception {
     writeSeed("import no.such.Type; class A {}");
-    assertThat(run(SilentChecker.class, "tests,bound-graphs", "se", "jspecify-nullmarked"))
+    assertThat(run(SilentChecker.class, "tests,bound-graphs", "es", "jspecify-nullmarked"))
         .isFalse();
+    assertThat(read("summary.md"))
+        .contains("9 of 9 growth families checked under jspecify-nullmarked");
     assertThat(read("summary.md")).contains("**The run fails:** it checked no seed.");
   }
 
-  @Test
-  public void argumentsThatSelectNeitherASeedNorAFamilyAreRejected() {
-    assertThat(
-            assertThrows(
-                    IllegalArgumentException.class,
-                    () -> run(SilentChecker.class, "bound-graphs", "", "legacy,jspecify"))
-                .getMessage())
-        .endsWith("bound-graphs runs only under jspecify-nullmarked, jspecify-experimental");
-    assertThat(
-            assertThrows(
-                    IllegalArgumentException.class,
-                    () -> run(SilentChecker.class, "bound-graphs", "noSuch", "jspecify-nullmarked"))
-                .getMessage())
-        .startsWith("No seed of --seeds bound-graphs matches --filter 'noSuch'");
+  /**
+   * Returns the message of the exception that rejects a run of the growth families with {@code
+   * filter} under {@code configs}.
+   */
+  private String rejection(String filter, String configs) {
+    return String.valueOf(
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> run(SilentChecker.class, "bound-graphs", filter, configs))
+            .getMessage());
   }
 
   @Test
-  public void aCrashOnAFamilyIsACrashAndNotAGrowthFinding() throws Exception {
+  public void aFilterThatMatchesNoFamilyIsRejected() {
+    assertThat(rejection("noSuch", "jspecify-nullmarked"))
+        .startsWith("No growth family of --seeds bound-graphs matches --filter 'noSuch'");
+  }
+
+  @Test
+  public void configurationsThatCheckNoFamilyAreRejected() {
+    assertThat(rejection("", "legacy,jspecify"))
+        .endsWith("bound-graphs runs only under jspecify-nullmarked, jspecify-experimental");
+  }
+
+  @Test
+  public void aRunOfSeedsThatMatchesNoFamilySaysSo() throws Exception {
+    writeSeed("class A {}");
+    assertThat(run(SilentChecker.class, "tests,bound-graphs", "SomeTest", "jspecify-nullmarked"))
+        .isTrue();
+    assertThat(read("summary.md"))
+        .contains("### New growth findings\n\nNot checked: --filter matches no growth family.\n");
+    assertThat(read("summary.md")).contains("| Growth findings | not checked | not checked |");
+    assertThat(read("report.md"))
+        .contains("- every growth family: --filter matches no growth family\n");
+  }
+
+  @Test
+  public void aRunOfSeedsUnderConfigurationsThatCheckNoFamilySaysSo() throws Exception {
+    writeSeed("class A {}");
+    assertThat(run(SilentChecker.class, "tests,bound-graphs", "", "jspecify")).isTrue();
+    assertThat(read("summary.md"))
+        .contains(
+            "### New growth findings\n\nNot checked: bound-graphs runs only under"
+                + " jspecify-nullmarked, jspecify-experimental.\n");
+  }
+
+  @Test
+  public void theReportOfARunWithoutBoundGraphsHasNoGrowthFindings() throws Exception {
+    writeSeed("class A {}");
+    assertThat(run(SilentChecker.class, "tests", "", "jspecify-nullmarked")).isTrue();
+    assertThat(read("summary.md").toLowerCase(Locale.ROOT)).doesNotContain("growth findings");
+    assertThat(read("report.md").toLowerCase(Locale.ROOT)).doesNotContain("growth findings");
+  }
+
+  @Test
+  public void onlyTheConfigurationsThatCheckFamiliesAreNamedBesideTheirCount() throws Exception {
+    assertThat(
+            run(SilentChecker.class, "bound-graphs", FAMILY.name(), "legacy,jspecify-nullmarked"))
+        .isTrue();
+    assertThat(read("summary.md"))
+        .contains("1 of 1 growth families checked under jspecify-nullmarked, ");
+  }
+
+  @Test
+  public void limitAppliesToSeedsAlone() throws Exception {
+    writeSeed("class A {}");
+    Files.copy(
+        module().resolve("src/test/java/SomeTest.java"),
+        module().resolve("src/test/java/UnlessTest.java"));
+    assertThat(
+            run(
+                SilentChecker.class,
+                "tests,bound-graphs",
+                "es",
+                "jspecify-nullmarked",
+                "--limit",
+                "1"))
+        .isTrue();
+    assertThat(read("summary.md")).contains("1 of 1 seeds checked, 9 of 9 growth families checked");
+  }
+
+  @Test
+  public void aSeedRunThatTimesOutLeavesEveryFamilyUnchecked() throws Exception {
+    writeSeed("class A { void f() {} }");
+    assertThat(
+            run(
+                BlockingChecker.class,
+                "tests,bound-graphs",
+                "es",
+                "jspecify-nullmarked",
+                Duration.ZERO,
+                Clock.systemUTC()))
+        .isFalse();
+    assertThat(read("summary.md")).contains(" took longer than 0 s on SomeTest.java#seed");
+    assertThat(read("summary.md")).contains("| Growth findings | not checked | not checked |");
+    assertThat(read("report.md"))
+        .contains(
+            "- `back-edge none nested` and every growth family after it, 9 in all: the run stopped"
+                + " before their checks finished\n");
+  }
+
+  /** Moves {@link #now} an hour ahead on every class it visits. */
+  @BugPattern(summary = "Takes an hour", severity = BugPattern.SeverityLevel.WARNING)
+  public static class HourLongChecker extends BugChecker implements BugChecker.ClassTreeMatcher {
+    static volatile Instant now = Instant.EPOCH;
+
+    @Override
+    public Description matchClass(ClassTree tree, VisitorState state) {
+      now = now.plus(Duration.ofHours(1));
+      return Description.NO_MATCH;
+    }
+  }
+
+  @Test
+  public void seedsThatUseUpTheTimeBudgetLeaveEveryFamilyUnchecked() throws Exception {
+    writeSeed("class A {}");
+    assertThat(
+            run(
+                HourLongChecker.class,
+                "tests,bound-graphs",
+                "es",
+                "jspecify-nullmarked",
+                OracleRunner.RUN_TIMEOUT,
+                clock(() -> HourLongChecker.now)))
+        .isTrue();
+    assertThat(read("summary.md"))
+        .contains(
+            "1 of 1 seeds checked, 0 of 9 growth families checked under jspecify-nullmarked,"
+                + " stopped at the time budget, ");
+    assertThat(read("report.md"))
+        .contains(
+            "- `back-edge none nested` and every growth family after it, 9 in all: the time budget"
+                + " ran out before their checks\n");
+  }
+
+  @Test
+  public void aFamilyRunsOnceAtEachDepthUnderTheOptionsOfItsConfiguration() throws Exception {
+    assertThat(
+            run(ExperimentalChecker.class, "bound-graphs", FAMILY.name(), "jspecify-experimental"))
+        .isTrue();
+    assertThat(read("report.md")).contains("- bound-graphs: OK: 12");
+  }
+
+  @Test
+  public void aFamilyWhoseRunCrashesIsNotChecked() throws Exception {
     assertThat(
             run(
                 CompilerTest.ThrowingChecker.class,
@@ -219,56 +471,103 @@ public class OracleRunnerGrowthTest {
                 FAMILY.name(),
                 "jspecify-nullmarked"))
         .isFalse();
-    assertThat(read("summary.md")).contains("1 of 1 growth families checked");
+    String cause = "NullAway crashed at depth 2 under `jspecify-nullmarked`";
     assertThat(read("summary.md")).contains("`back-edge none assignment at depth 2` (crash-1)");
-    assertThat(read("summary.md")).contains("### New growth findings\n\nNone.");
+    assertThat(read("summary.md")).contains("0 of 1 growth families checked");
+    assertThat(read("summary.md"))
+        .contains("it checked no growth family (`back-edge none assignment`: " + cause + ").");
+    assertThat(read("summary.md"))
+        .contains("### New growth findings\n\nNone; 0 of 1 growth families were checked.\n");
+    assertThat(read("report.md")).contains("- `back-edge none assignment`: " + cause + "\n");
+  }
+
+  @Test
+  public void aFamilyThatCrashesUnderOneOfItsConfigurationsIsNotChecked() throws Exception {
+    writeKnownFindings("crash\tjava.lang.IllegalStateException at no NullAway frame\t#1");
+    assertThat(
+            run(
+                NonExperimentalChecker.class,
+                "bound-graphs",
+                FAMILY.name(),
+                "jspecify-nullmarked,jspecify-experimental"))
+        .isFalse();
+    assertThat(read("summary.md")).contains("0 of 1 growth families checked");
+    assertThat(read("report.md"))
+        .contains(
+            "- `back-edge none assignment`: NullAway crashed at depth 2 under"
+                + " `jspecify-experimental`\n");
+    assertThat(read("report.md")).contains("- bound-graphs: CRASH: 1\n- bound-graphs: OK: 12\n");
+  }
+
+  @Test
+  public void aFamilyJavacRejectsIsNotCheckedAndDoesNotRunUnderAnotherConfiguration()
+      throws Exception {
+    OracleRunner runner = newRunner(SilentChecker.class, compilation -> compilation.get());
+    String summary =
+        checkTwoFamilies(
+            runner,
+            (family, depth) ->
+                family.equals(FAMILY) && depth == 3
+                    ? new Source("com/uber/gen/Test.java", "class Test { NoSuch f; }")
+                    : family.source(depth));
+    assertThat(summary).contains("1 of 2 growth families checked");
+    assertThat(summary)
+        .contains("### New growth findings\n\nNone; 1 of 2 growth families were checked.\n");
+    assertThat(read("report.md"))
+        .containsMatch(
+            "- `back-edge none assignment`: javac rejects its program of depth 3: `.*cannot find"
+                + " symbol.*`\n");
+    assertThat(read("report.md")).contains("- bound-graphs: INVALID: 1\n- bound-graphs: OK: 25\n");
   }
 
   @Test
   public void aFamilyRunThatTimesOutStopsTheFamiliesAfterItAndFailsTheRun() throws Exception {
-    BlockingChecker.release = new CountDownLatch(1);
-    try {
-      assertThat(
-              run(
-                  BlockingChecker.class,
-                  "bound-graphs",
-                  "back-edge none",
-                  "jspecify-nullmarked",
-                  Duration.ZERO,
-                  Clock.systemUTC()))
-          .isFalse();
-    } finally {
-      BlockingChecker.release.countDown();
-    }
+    assertThat(
+            run(
+                BlockingChecker.class,
+                "bound-graphs",
+                "back-edge none",
+                "jspecify-nullmarked",
+                Duration.ZERO,
+                Clock.systemUTC()))
+        .isFalse();
     assertThat(read("summary.md"))
         .contains(" took longer than 0 s on back-edge none assignment at depth 2");
     assertThat(read("report.md"))
         .contains(
             "- `back-edge none assignment` and every growth family after it, 9 in all: the run"
-                + " stopped before it finished\n");
+                + " stopped before their checks finished\n");
+  }
+
+  @Test
+  public void aFamilyRunThatHangsIsACrashSignedByTheMethodItHungIn() throws Exception {
+    boolean[] timedOut = {false};
+    OracleRunner runner =
+        newRunner(
+            BlockingChecker.class,
+            compilation -> {
+              if (!timedOut[0]) {
+                timedOut[0] = true;
+                BlockingChecker.blocked.await();
+                throw new TimeoutException();
+              }
+              compilation.get();
+            });
+    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
+    assertThat(summary)
+        .contains(
+            "stopped after a NullAway run took longer than 300 s on back-edge none assignment at"
+                + " depth 2, ");
+    assertThat(summary)
+        .contains(
+            "- `java.util.concurrent.TimeoutException at"
+                + " com.uber.nullaway.hang.BlockingChecker.matchMethod`, 1 run");
   }
 
   @Test
   public void aRunOfFamiliesAloneThatIsOutOfTimeBeforeTheFirstFails() throws Exception {
     Instant[] now = {Instant.EPOCH};
-    Clock hourly =
-        new Clock() {
-          @Override
-          public Instant instant() {
-            now[0] = now[0].plus(Duration.ofHours(1));
-            return now[0];
-          }
-
-          @Override
-          public ZoneId getZone() {
-            return ZoneOffset.UTC;
-          }
-
-          @Override
-          public Clock withZone(ZoneId zone) {
-            return this;
-          }
-        };
+    Clock hourly = clock(() -> now[0] = now[0].plus(Duration.ofHours(1)));
     assertThat(
             run(
                 SilentChecker.class,
@@ -279,8 +578,13 @@ public class OracleRunnerGrowthTest {
                 hourly))
         .isFalse();
     assertThat(read("summary.md"))
-        .contains("0 of 1 growth families checked, stopped at the time budget, ");
-    assertThat(read("summary.md")).contains("**The run fails:** it checked no growth family.");
+        .contains(
+            "0 of 1 growth families checked under jspecify-nullmarked, stopped at the time"
+                + " budget, ");
+    assertThat(read("summary.md"))
+        .contains(
+            "**The run fails:** it checked no growth family (`back-edge none assignment`: the time"
+                + " budget ran out before its check).");
   }
 
   @Test
@@ -288,29 +592,18 @@ public class OracleRunnerGrowthTest {
       throws Exception {
     boolean[] thrown = {false};
     OracleRunner runner =
-        new OracleRunner(
-            KnownFindings.parse(List.of()),
-            new Compiler(SilentChecker.class),
-            OracleRunner.RUN_TIMEOUT,
-            List.of("annotation"),
+        newRunner(
+            SilentChecker.class,
             compilation -> {
               if (!thrown[0]) {
                 thrown[0] = true;
                 throw new IllegalStateException("thrown by the harness");
               }
               compilation.get();
-            },
-            SlowFromDepthThreeChecker.TICKER);
-    ImmutableList<BoundGraphGenerator.Family> families =
-        BoundGraphGenerator.families().subList(0, 2);
-    runner.checkGrowth(families, List.of("jspecify-nullmarked"), Instant.MAX, Clock.systemUTC());
-    String summary =
-        runner.writeReport(
-            module().resolve("build/oracles"),
-            0,
-            new OracleRunner.Selection("", ImmutableList.of(), ImmutableList.of(), families),
-            Duration.ZERO);
+            });
+    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
     assertThat(summary).contains("1 of 2 growth families checked");
+    assertThat(summary).doesNotContain("time budget");
     assertThat(summary).contains("the harness threw on `back-edge none assignment`");
   }
 }
