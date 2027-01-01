@@ -1268,11 +1268,7 @@ public class LibraryModelsHandler implements Handler {
      * nullness of the returns declared as a type variable, where Guava is annotated code.
      */
     private static final ImmutableSet<MethodRef> NONNULL_RETURNS_JSPECIFY_MODE_DISABLED =
-        ImmutableSet.of(
-            methodRef("com.google.common.base.Function", "apply(F)"),
-            methodRef("com.google.common.base.Predicate", "apply(T)"),
-            methodRef("com.google.common.util.concurrent.AsyncFunction", "apply(I)"),
-            methodRef("com.google.common.collect.Maps.EntryTransformer", "transformEntry(K,V1)"));
+        NON_NULL_PARAMETERS_JSPECIFY_MODE_DISABLED.keySet();
 
     private static final ImmutableSet<MethodRef> NONNULL_RETURNS =
         new ImmutableSet.Builder<MethodRef>()
