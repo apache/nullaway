@@ -39,9 +39,11 @@ import org.jspecify.annotations.Nullable;
  * <p>Each level of a graph has two interfaces, so a walk of the bounds that forgets what it has
  * visited takes about twice as long with each level. The limits are set to find that growth. They
  * do not find a cost that stays under {@link #JUMP_FLOOR} at the last depth, such as one that
- * doubles with each level and takes under about 2 microseconds times 2 to the power of the depth,
- * nor one that grows by clearly less than a factor of 2 per level and stays under {@link
- * #SLOW_RUN}.
+ * doubles with each level and takes under about 2 microseconds times 2 to the power of the depth.
+ * They also miss a family whose runs stay under {@link #SLOW_RUN} if its cost grows by clearly less
+ * than a factor of 2 per level, or if its cost doubles but the run at the last depth takes less
+ * than 9 times the part of its time that does not grow: the ratio of the last two runs is then
+ * under {@link #WIDE_STEP_JUMP_RATIO}.
  *
  * <p>The check stops at the first slow depth, so a family whose time grows exponentially costs one
  * slow run and not the run at the deepest depth.
@@ -115,7 +117,7 @@ final class GrowthOracle {
   record Stopped(int depth, Compiler.Outcome outcome) implements Result {}
 
   /**
-   * A family whose time grew too fast.
+   * A family with a slow run.
    *
    * @param family the family
    * @param config the configuration its programs ran under, a key of {@link OracleRunner#CONFIGS}

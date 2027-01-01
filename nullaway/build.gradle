@@ -286,7 +286,8 @@ project.tasks.named('check').configure {
 // The crash, metamorphic, and growth oracles: a harness that runs NullAway over sources taken from its own tests, over
 // variants of them, and over generated programs (see com.uber.nullaway.oracles.OracleRunner).  The harness and its unit
 // tests live in source sets of their own, so that `test`, diffCoverage, and pitestDiff never see them.  The harness
-// compiles seeds against the classpath it runs with, which therefore holds every jar and every test resource the NullAway tests reference.
+// compiles seeds against the classpath it runs with, which therefore holds every jar and every test resource the
+// NullAway tests reference.
 sourceSets {
     oracles {
         compileClasspath += sourceSets.main.output

@@ -51,9 +51,8 @@ import org.junit.rules.TemporaryFolder;
 
 /**
  * A growth finding the known findings do not list fails the run, appears in the summary under its
- * configuration, and is written to {@code new-findings.tsv}; a listed one does none of these. A run
- * that selects growth families alone passes only if it checked one, and its report names the
- * families it did not check.
+ * configuration, and is written to {@code new-findings.tsv}; a listed one does none of these. The
+ * report names the families the run did not check.
  */
 public class OracleRunnerGrowthTest {
 
@@ -669,6 +668,45 @@ public class OracleRunnerGrowthTest {
         .contains(
             "- `java.util.concurrent.TimeoutException at"
                 + " com.uber.nullaway.hang.BlockingChecker.matchMethod`, 1 run");
+  }
+
+  @Test
+  public void aFamilyWhoseSecondConfigurationTimesOutIsListedWithTheFamiliesAfterIt()
+      throws Exception {
+    int[] runs = {0};
+    OracleRunner runner =
+        newRunner(
+            SilentChecker.class,
+            compilation -> {
+              compilation.get();
+              runs[0]++;
+              if (runs[0] == 2 + GrowthOracle.DEPTHS.size()) {
+                throw new TimeoutException();
+              }
+            });
+    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
+    assertThat(summary).contains("0 of 2 growth families checked");
+    assertThat(read("report.md"))
+        .contains(
+            "- `back-edge none assignment` and every growth family after it, 2 in all: the run"
+                + " stopped before their checks finished\n");
+  }
+
+  @Test
+  public void aGrowthFindingOfAFamilyThatAlsoCrashesIsTheReasonTheRunFails() throws Exception {
+    long[] nanos = {0};
+    OracleRunner runner =
+        newRunner(
+            NonExperimentalChecker.class,
+            compilation -> {
+              compilation.get();
+              nanos[0] += Duration.ofMillis(2100).toNanos();
+            },
+            ticker(nanos));
+    String summary = checkTwoFamilies(runner, BoundGraphGenerator.Family::source);
+    assertThat(summary).contains("0 of 2 growth families checked");
+    assertThat(summary).contains("it saw a growth finding that ");
+    assertThat(summary).doesNotContain("it checked no growth family");
   }
 
   @Test

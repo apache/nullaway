@@ -1278,7 +1278,7 @@ public final class OracleRunner {
         && stopped.outcome().status() == Status.INVALID;
   }
 
-  /** Returns every growth finding, in the order of the configurations and then of the families. */
+  /** Returns every growth finding, sorted by the name of its configuration, then of its family. */
   private ImmutableList<GrowthOracle.Finding> growthFindings() {
     return growth.values().stream()
         .flatMap(results -> results.values().stream())
