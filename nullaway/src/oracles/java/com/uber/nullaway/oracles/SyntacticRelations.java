@@ -46,6 +46,7 @@ import com.uber.nullaway.oracles.Relation.Change;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
 import javax.lang.model.element.Modifier;
 import org.jspecify.annotations.Nullable;
 
@@ -358,7 +359,8 @@ final class SyntacticRelations {
    * Moves {@code @NullMarked} from the top-level classes of a seed to a new {@code
    * package-info.java}. Applies when every top-level class in a named package carries the
    * annotation, those classes are all in one package, and the seed has no {@code package-info.java}
-   * of its own.
+   * of its own. A package that {@link OracleRunner#UNANNOTATED_SUB_PACKAGES} names is left alone,
+   * since that option overrides the annotation of a package and not that of a class.
    */
   static final Relation PACKAGE_NULL_MARKED =
       new Relation() {
@@ -396,7 +398,7 @@ final class SyntacticRelations {
               changes.add(Change.of(i, new TextEdit(parsed.start(marker), parsed.end(marker), "")));
             }
           }
-          if (pkg == null || changes.isEmpty()) {
+          if (pkg == null || changes.isEmpty() || UNANNOTATED_SUB_PACKAGES.matcher(pkg).matches()) {
             return ImmutableList.of();
           }
           String path = seed.sources().get(changes.get(0).unit()).path();
@@ -416,6 +418,10 @@ final class SyntacticRelations {
                   .build());
         }
       };
+
+  /** The packages whose name starts as NullAway's option {@code UnannotatedSubPackages} says. */
+  private static final Pattern UNANNOTATED_SUB_PACKAGES =
+      Pattern.compile(OracleRunner.UNANNOTATED_SUB_PACKAGES.replace(".", "\\.") + "(?:\\..*)?");
 
   private static @Nullable AnnotationTree nullMarked(ClassTree cls) {
     for (AnnotationTree a : cls.getModifiers().getAnnotations()) {

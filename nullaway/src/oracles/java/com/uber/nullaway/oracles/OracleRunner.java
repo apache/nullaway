@@ -116,17 +116,20 @@ import org.jspecify.annotations.Nullable;
  */
 public final class OracleRunner {
 
+  /** Value of {@code UnannotatedSubPackages} in the configurations that set it. */
+  static final String UNANNOTATED_SUB_PACKAGES = "com.uber.[a-zA-Z0-9.]+.unannotated";
+
   /** NullAway options for each configuration a seed runs under, keyed by a name for the report. */
   static final ImmutableMap<String, ImmutableList<String>> CONFIGS =
       ImmutableMap.of(
           "legacy",
           ImmutableList.of(
               "-XepOpt:NullAway:AnnotatedPackages=com.uber",
-              "-XepOpt:NullAway:UnannotatedSubPackages=com.uber.[a-zA-Z0-9.]+.unannotated"),
+              "-XepOpt:NullAway:UnannotatedSubPackages=" + UNANNOTATED_SUB_PACKAGES),
           "jspecify",
           ImmutableList.of(
               "-XepOpt:NullAway:AnnotatedPackages=com.uber",
-              "-XepOpt:NullAway:UnannotatedSubPackages=com.uber.[a-zA-Z0-9.]+.unannotated",
+              "-XepOpt:NullAway:UnannotatedSubPackages=" + UNANNOTATED_SUB_PACKAGES,
               "-XepOpt:NullAway:JSpecifyMode=true"),
           "jspecify-nullmarked",
           ImmutableList.of(
@@ -209,6 +212,9 @@ public final class OracleRunner {
 
   /** The name of the relation that compiles one unit against the others' class files. */
   private static final String BYTECODE = "bytecode";
+
+  private static final Pattern SOURCE_RETENTION =
+      Pattern.compile("@(?:[\\w.]+\\.)?Retention\\s*\\([^)]*\\bSOURCE\\s*\\)");
 
   /** The value of {@code --seeds} that selects the programs of {@link CombinationGenerator}. */
   private static final String GENERATED = "generated";
@@ -868,10 +874,14 @@ public final class OracleRunner {
 
   /**
    * For each unit of a seed with several, compares its warnings in {@code baseline} with a run over
-   * that unit alone, against the other units compiled to class files.
+   * that unit alone, against the other units compiled to class files. Does nothing for a seed that
+   * declares an annotation of source retention.
    */
   private void checkBytecode(Seed seed, String config, List<String> options, Outcome baseline) {
-    if (seed.sources().size() < 2) {
+    // A class file has no annotation of source retention, so it states another nullness than the
+    // source if the annotation is one NullAway reads.
+    if (seed.sources().size() < 2
+        || seed.sources().stream().anyMatch(s -> SOURCE_RETENTION.matcher(s.text()).find())) {
       return;
     }
     for (int client = 0; client < seed.sources().size(); client++) {

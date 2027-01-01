@@ -20,6 +20,7 @@ package com.uber.nullaway.oracles;
 import static com.google.common.truth.Truth.assertThat;
 
 import com.google.common.collect.ImmutableList;
+import java.util.stream.Stream;
 import org.junit.Test;
 
 /**
@@ -1053,5 +1054,25 @@ public class RelationsTest {
               E(java.lang.String s) {}
             }
             """);
+  }
+
+  @Test
+  public void packageNullMarkedLeavesAPackageThatTheOptionsExclude() {
+    assertThat(
+            Stream.of(
+                    "com.uber.lib.unannotated",
+                    "com.uber.a.b.unannotated.sub",
+                    "com.uber.unannotated",
+                    "com.uber.lib.unannotatedToo",
+                    "p.unannotated")
+                .filter(pkg -> packageNullMarkedClassIn(pkg).isEmpty()))
+        .containsExactly("com.uber.lib.unannotated", "com.uber.a.b.unannotated.sub");
+  }
+
+  private static ImmutableList<ImmutableList<Source>> packageNullMarkedClassIn(String pkg) {
+    return variants(
+        SyntacticRelations.PACKAGE_NULL_MARKED,
+        new Source(
+            pkg.replace('.', '/') + "/A.java", "package " + pkg + ";\n@NullMarked class A {}\n"));
   }
 }

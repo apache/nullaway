@@ -237,9 +237,9 @@ public class OracleRunnerRunTest {
       }
       """;
 
-  /** Returns the relations that compared a pair of {@link #TWO_UNITS}, with their counts. */
-  private List<String> pairs(String relations) throws Exception {
-    writeTests(TWO_UNITS);
+  /** Returns the relations that compared a pair of the seed in {@code test}, with their counts. */
+  private List<String> pairs(String test, String relations) throws Exception {
+    writeTests(test);
     boolean unused =
         OracleRunner.run(
             new String[] {"--relations", relations, "--mutants", "0", "--configs", "legacy"},
@@ -251,17 +251,40 @@ public class OracleRunnerRunTest {
 
   @Test
   public void onlyTheNamedRelationsCompareTheirPairs() throws Exception {
-    assertThat(pairs("file-order")).containsExactly("- file-order: agree: 1");
+    assertThat(pairs(TWO_UNITS, "file-order")).containsExactly("- file-order: agree: 1");
   }
 
   @Test
   public void bytecodeComparesEachUnitWithItsOwnWarnings() throws Exception {
-    assertThat(pairs("bytecode")).containsExactly("- bytecode: agree: 2");
+    assertThat(pairs(TWO_UNITS, "bytecode")).containsExactly("- bytecode: agree: 2");
+  }
+
+  @Test
+  public void bytecodeLeavesASeedWithAnAnnotationThatNoClassFileHas() throws Exception {
+    assertThat(
+            pairs(
+                """
+                void sourceRetention() {
+                  helper
+                      .addSourceLines(
+                          "com/uber/Nullable.java",
+                          "package com.uber; import java.lang.annotation.*;",
+                          "@Retention(RetentionPolicy.SOURCE) @interface Nullable {}")
+                      .addSourceLines(
+                          "com/uber/A.java",
+                          "package com.uber; class A { static @Nullable Object get() { return null; } }")
+                      .addSourceLines(
+                          "com/uber/B.java",
+                          "package com.uber; class B { String b = A.get().toString(); }");
+                }
+                """,
+                "file-order,bytecode"))
+        .containsExactly("- file-order: agree: 1");
   }
 
   @Test
   public void noneSelectsNoRelation() throws Exception {
-    assertThat(pairs("none")).isEmpty();
+    assertThat(pairs(TWO_UNITS, "none")).isEmpty();
   }
 
   /** Returns what a run with {@code argv} is rejected with, in a module without any tests. */
