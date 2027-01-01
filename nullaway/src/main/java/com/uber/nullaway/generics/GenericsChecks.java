@@ -1517,7 +1517,7 @@ public final class GenericsChecks {
               : passed + " extends " + withNullableBound + ", which has a @Nullable upper bound";
       return String.format(
           "inference failure: type variable %s is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument %s for ? extends %s admits null, since %s",
-          constrained, nullableBoundTypeVariable, typeVariable, reason);
+          constrained, prettyTypeForError(nullableBoundTypeVariable, state), typeVariable, reason);
     }
     if (e.isCausedByNonNullUpperBound()) {
       return String.format(
@@ -5374,12 +5374,13 @@ public final class GenericsChecks {
 
   /**
    * Returns a "fake" annotation {@link Type} for a type variable {@code T} that inference keeps
-   * unannotated as the type argument of a variable it did not make {@code @Nullable}, such as
-   * {@code E} in {@code List.of(t)}.
+   * unannotated as the type argument of a variable whose bound excludes null, such as {@code E} in
+   * {@code List.of(t)}.
    *
-   * <p>The annotation is not a nullness annotation: the type argument stays {@code T} wherever
-   * types are compared or printed. It distinguishes the element type of {@code List.of(t)}, whose
-   * elements are read as non-null, from that of a {@code List<T>} declared by the user.
+   * <p>The annotation is not a nullness annotation: type comparisons and {@link
+   * #prettyTypeForError} ignore it. It distinguishes the element type of {@code List.of(t)}, whose
+   * elements are read as non-null, from that of a {@code List<T>} declared by the user. {@link
+   * #isInferredWithoutNull} decides whether a type carries it.
    *
    * @param state the visitor state, used to access javac internals like {@link Names} and {@link
    *     Symtab}.
@@ -5401,8 +5402,11 @@ public final class GenericsChecks {
     return annotationType instanceof InferredWithoutNullAnnotation;
   }
 
-  /** Returns whether {@code type} carries {@link #getInferredWithoutNullAnnotType}. */
-  private static boolean isInferredWithoutNull(Type type) {
+  /**
+   * Returns whether {@code type} carries {@link #getInferredWithoutNullAnnotType}, so that its
+   * values are not null although the declared bound of the type variable admits null.
+   */
+  static boolean isInferredWithoutNull(Type type) {
     for (Attribute.TypeCompound annotation : type.getAnnotationMirrors()) {
       if (isInferredWithoutNullAnnotation(annotation.type)) {
         return true;

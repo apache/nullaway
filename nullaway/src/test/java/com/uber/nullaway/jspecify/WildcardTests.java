@@ -3580,11 +3580,13 @@ public class WildcardTests extends NullAwayTestsBase {
         .addSourceLines(
             "Test.java",
             """
+            import java.util.ArrayList;
             import java.util.List;
             import java.util.Map;
             import java.util.Objects;
             import java.util.Set;
             import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
             class Test<T extends @Nullable Object> {
@@ -3658,6 +3660,51 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               static <E> Holder<E> holderOf(E e) {
                 throw new UnsupportedOperationException();
+              }
+              @NullUnmarked
+              static class Legacy {
+                static <E> List<E> listOf(E e) {
+                  throw new UnsupportedOperationException();
+                }
+              }
+              static <E extends @Nullable Object> E first(List<? extends E> a, E b) {
+                throw new UnsupportedOperationException();
+              }
+              void inferredLocalPassedToAnotherCall(T t) {
+                if (t != null) {
+                  var list = List.of(t);
+                  for (var x : List.copyOf(list)) {
+                    x.hashCode();
+                  }
+                  first(list, "x").hashCode();
+                }
+              }
+              void declaredLocalPassedToAnotherCall(T t) {
+                if (t != null) {
+                  List<T> list = List.of(t);
+                  // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                  List.copyOf(list);
+                  // BUG: Diagnostic contains: dereferenced expression 'first(list, "x")' is @Nullable
+                  first(list, "x").hashCode();
+                }
+              }
+              void copyThatAdmitsNull(T t, T other) {
+                if (t != null) {
+                  var list = new ArrayList<>(List.of(t));
+                  list.add(other);
+                  for (var x : list) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void callResultOfUnmarkedCode(T t) {
+                if (t != null) {
+                  for (var x : Legacy.listOf(t)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
               }
               void memberOfACallResultWithAnAnnotatedElementType(T t) {
                 if (t != null) {
