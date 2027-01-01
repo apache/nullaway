@@ -214,6 +214,8 @@ public class OracleRunnerRunTest {
       assertThat(passed).isFalse();
     } finally {
       BlockingChecker.release.get().countDown();
+      BlockingChecker.release.remove();
+      BlockingChecker.blocked.remove();
     }
     assertThat(read("summary.md")).contains(" took longer than 0 s on SomeTest.java#withMethod;");
     assertThat(read("report.md"))

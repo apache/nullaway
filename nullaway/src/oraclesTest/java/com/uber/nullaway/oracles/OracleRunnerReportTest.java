@@ -93,6 +93,8 @@ public class OracleRunnerReportTest {
   @After
   public void releaseBlockedRuns() {
     BlockingChecker.release.get().countDown();
+    BlockingChecker.release.remove();
+    BlockingChecker.blocked.remove();
   }
 
   /** Throws from {@link Relation#variants}, standing in for a defect of a relation. */
