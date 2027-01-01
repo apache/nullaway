@@ -24,6 +24,7 @@ import com.google.errorprone.BugPattern;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
+import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -86,9 +87,15 @@ public class OracleRunnerDivergenceTest {
    */
   private List<String> findings(
       KnownFindings known, Compiler compiler, String text, Relation relation) throws Exception {
+    return findings("legacy", known, compiler, text, relation);
+  }
+
+  private List<String> findings(
+      String config, KnownFindings known, Compiler compiler, String text, Relation relation)
+      throws Exception {
     OracleRunner runner = new OracleRunner(known, compiler);
     Seed seed = new Seed("A.java#a", ImmutableList.of(new Source("com/uber/A.java", text)));
-    runner.check(seed, List.of("legacy"), List.of(relation), false, 1, 0);
+    runner.check(seed, List.of(config), List.of(relation), false, 1, 0);
     Path out = temporaryFolder.getRoot().toPath();
     OracleRunner.Selection selection =
         new OracleRunner.Selection(
@@ -202,6 +209,34 @@ public class OracleRunnerDivergenceTest {
     assertThat(findings(uninitialized, replacing("Object f", "Object g"))).isEmpty();
   }
 
+  /** Reports each call with the message NullAway has for a needless {@code castToNonNull}. */
+  @BugPattern(summary = "Reports every call", severity = BugPattern.SeverityLevel.WARNING)
+  public static class CastToNonNullChecker extends BugChecker
+      implements BugChecker.MethodInvocationTreeMatcher {
+    @Override
+    public Description matchMethodInvocation(MethodInvocationTree tree, VisitorState state) {
+      return buildDescription(tree)
+          .setMessage(
+              "passing known @NonNull parameter '"
+                  + state.getSourceForNode(tree)
+                  + "' to CastToNonNullMethod (m) at position 0")
+          .build();
+    }
+  }
+
+  @Test
+  public void theWordsAfterAnExpressionPassedToCastToNonNullMethodCount() throws Exception {
+    assertThat(
+            findings(
+                KnownFindings.parse(List.of()),
+                new Compiler(CastToNonNullChecker.class),
+                "package com.uber; class A { int i = \"it's\".length(); }",
+                replacing("\"it's\".length()", "0")))
+        .containsExactly(
+            "divergence\tedit\tA.java#a\tleft\t[CastToNonNullChecker] passing known @NonNull parameter '_' to"
+                + " CastToNonNullMethod (m) at position 0\tTODO");
+  }
+
   /** Reports each method with a message that holds tabs, as quoted source may. */
   @BugPattern(summary = "Reports every method", severity = BugPattern.SeverityLevel.WARNING)
   public static class TabChecker extends BugChecker implements BugChecker.MethodTreeMatcher {
@@ -249,5 +284,30 @@ public class OracleRunnerDivergenceTest {
             findings(
                 lambda, replacing("(Object o) -> {}", "new I() { public void m(Object o) {} }")))
         .isEmpty();
+  }
+
+  @Test
+  public void theTypeVariableAMessageNamesAfterAMethodCounts() throws Exception {
+    String source =
+        """
+        package com.uber;
+        import org.jspecify.annotations.Nullable;
+        class A {
+          <T, U> void f() {}
+          void g() { this.<@Nullable String, String>f(); }
+        }
+        """;
+    assertThat(
+            findings(
+                "jspecify",
+                KnownFindings.parse(List.of()),
+                new Compiler(),
+                source,
+                replacing("<@Nullable String, String>", "<String, @Nullable String>")))
+        .containsExactly(
+            "divergence\tedit\tA.java#a\tleft\t[NullAway] Type argument cannot be @Nullable, as"
+                + " method <T,U>f()'s type variable T is not @Nullable\tTODO",
+            "divergence\tedit\tA.java#a\tright\t[NullAway] Type argument cannot be @Nullable, as"
+                + " method <T,U>f()'s type variable U is not @Nullable\tTODO");
   }
 }
