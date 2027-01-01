@@ -3965,10 +3965,10 @@ public final class GenericsChecks {
     Symbol.MethodSymbol constructorSymbol = ASTHelpers.getSymbol(constructorCall);
     Type constructorType =
         TypeSubstitutionUtils.memberType(state.getTypes(), classType, constructorSymbol, config);
-    if (!constructorCall.getTypeArguments().isEmpty()
-        && constructorType instanceof Type.ForAll) {
+    if (!constructorCall.getTypeArguments().isEmpty() && constructorType instanceof Type.ForAll) {
       return substituteTypeArgsInGenericMethodType(
-          new ResolvedCall(CallSiteInfo.create(constructorCall), constructorSymbol, constructorType),
+          new ResolvedCall(
+              CallSiteInfo.create(constructorCall), constructorSymbol, constructorType),
           state.getPath(),
           state,
           calledFromDataflow);
@@ -3981,8 +3981,8 @@ public final class GenericsChecks {
    * and handler-provided models have been applied. The type arguments are those of a method call,
    * explicit or inferred, and the explicit ones of a constructor call; a constructor call without
    * explicit type arguments keeps the constructor's type variables. Unlike {@link
-   * #resolveCallForInference}, this method substitutes the method type variables with the call's type
-   * arguments.
+   * #resolveCallForInference}, this method substitutes the method type variables with the call's
+   * type arguments.
    */
   private Type.MethodType getInvokedMethodTypeAtCall(
       Symbol.MethodSymbol methodSymbol,
@@ -4043,7 +4043,6 @@ public final class GenericsChecks {
             modeled,
             jointlyInferredPolyNullness,
             path,
-
             state,
             calledFromDataflow);
   }
