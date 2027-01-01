@@ -2571,6 +2571,13 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'null'
                 return viaNonNullAnnotatedBound(null);
               }
+              static <R extends @Nullable Object, U extends @NonNull R> R viaNonNullAnnotatedBoundOfTwo(
+                  U a, U b) {
+                return a;
+              }
+              void throughANonNullAnnotatedBound(T t) {
+                viaNonNullAnnotatedBoundOfTwo(t, "x").hashCode();
+              }
               static <R extends @Nullable Object, U extends List<? extends R>> R nestedBound(
                   U u, R r) {
                 throw new UnsupportedOperationException();
@@ -3025,6 +3032,7 @@ public class WildcardTests extends NullAwayTestsBase {
             "Test.java",
             """
             import java.util.List;
+            import java.util.function.Consumer;
             import java.util.function.Function;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
@@ -3103,6 +3111,16 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               void readByAMemberCall(Box<? extends T> b) {
                 accept(b.get());
+              }
+              static class Cell<X extends @Nullable Object> {
+                X get() {
+                  throw new UnsupportedOperationException();
+                }
+                void set(X x) {}
+                void each(Consumer<Cell<X>> f) {}
+              }
+              void readByAMemberCallIntoItsOwnContainer(Cell<? extends T> c) {
+                c.each(k -> k.set(k.get()));
               }
               void intoAVariableWhoseBoundExcludesNull(List<? extends T> list) {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'first(list)'
@@ -3340,6 +3358,14 @@ public class WildcardTests extends NullAwayTestsBase {
                 // BUG: Diagnostic contains: type variable W of the constructor of GenericConstructor is constrained to be @Nullable
                 GenericConstructor<String> c = new GenericConstructor<>(b);
               }
+              static class NonGenericClass {
+                <W> NonGenericClass(Box<? extends W> b) {}
+              }
+              static <T extends @Nullable Object> void intoAGenericConstructorWithoutADiamond(
+                  Box<T> b) {
+                // a false negative: W is not inferred without a diamond (#2191)
+                new NonGenericClass(b);
+              }
             }
             """)
         .doTest();
@@ -3510,6 +3536,39 @@ public class WildcardTests extends NullAwayTestsBase {
               void declaredTypeVariableIntoACopy(List<T> list) {
                 // BUG: Diagnostic contains: inference failure
                 List.copyOf(list);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void anInferredSelfReferentialWildcardArgumentIsCheckedOnce() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface Node<V extends @Nullable Object, N extends Node<?, ?>> {}
+              static class Holder<E> {
+                <W> Holder(List<W> list, E e) {}
+              }
+              static class NullableHolder<E extends @Nullable Object> {
+                <W> NullableHolder(List<W> list, E e) {}
+              }
+              Object listOfNodes(List<Node<?, ?>> list) {
+                return new Holder<>(list, "x");
+              }
+              Object listOfListsOfNodes(List<List<Node<?, ?>>> list) {
+                return new Holder<>(list, "x");
+              }
+              Object listOfNullableNodes(List<@Nullable Node<?, ?>> list) {
+                // BUG: Diagnostic contains: inference failure
+                return new Holder<>(list, "x");
               }
             }
             """)
@@ -3742,6 +3801,131 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void
+      aGenericMethodReferenceWhoseVariableNestsANullableTypeIsRejectedUnderAnInferredFormal() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.Collections;
+            import java.util.List;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static <X extends @Nullable Object> X head(List<X> list) {
+                throw new UnsupportedOperationException();
+              }
+              static class Mapped<E extends @Nullable Object> {
+                <P extends @Nullable Object> Mapped(P p, Function<P, E> f) {}
+              }
+              static <P extends @Nullable Object, E extends @Nullable Object> void map(P p, Function<P, E> f) {}
+              void nullableElements(List<@Nullable String> list) {
+                // false positives: no nested annotation of P reaches the type variable of the reference
+                // BUG: Diagnostic contains: parameter type of referenced method is List<String>, but parameter in functional interface method has type List<@Nullable String>
+                new Mapped<>(list, Test::head);
+                // BUG: Diagnostic contains: parameter type of referenced method is List<? extends String>, but parameter in functional interface method has type List<@Nullable String>
+                new Mapped<>(list, Collections::unmodifiableList);
+                // BUG: Diagnostic contains: parameter type of referenced method is List<String>, but parameter in functional interface method has type List<@Nullable String>
+                map(list, Test::head);
+              }
+              void constructorReference(List<@Nullable String> list) {
+                new Mapped<>(list, ArrayList::new);
+              }
+              void nonNullElements(List<String> list) {
+                new Mapped<>(list, Test::head);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aValueReadFromACaptureIsRejectedByItsOwnContainerWhereItsUpperBoundAdmitsNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.Consumer;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              interface Cell<V extends @Nullable Object> {
+                V get();
+                void set(V v);
+              }
+              static <U extends @Nullable Object> void with(Cell<U> cell, Consumer<Cell<U>> consumer) {}
+              void superTypeVariable(Cell<? super T> cell) {
+                // a false positive: the value has the type of the parameter, but is read as @Nullable Object
+                // BUG: Diagnostic contains: passing @Nullable parameter 'c.get()' where @NonNull is required
+                with(cell, c -> c.set(c.get()));
+              }
+              void unbounded(Cell<?> cell) {
+                // a false positive, for the same reason
+                // BUG: Diagnostic contains: passing @Nullable parameter 'c.get()' where @NonNull is required
+                with(cell, c -> c.set(c.get()));
+              }
+              void extendsTypeVariable(Cell<? extends T> cell) {
+                with(cell, c -> c.set(c.get()));
+              }
+              void dereferenced(Cell<? super T> cell) {
+                // BUG: Diagnostic contains: dereferenced expression 'c.get()' is @Nullable
+                with(cell, c -> c.get().hashCode());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void argumentsWithDifferentTypeArgumentsAreRejectedEvenWhereAWildcardFitsBoth() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<V extends @Nullable Object> {}
+              static class Pair<E> {
+                <W> Pair(W a, W b, E e) {}
+              }
+              static <E extends @Nullable Object> List<E> listOf(E a, E b) {
+                throw new UnsupportedOperationException();
+              }
+              static <W> void pair(W a, W b) {}
+              void nestedCallFirst(T t, List<String> strings) {
+                // a false positive: List<? extends @Nullable Object> fits both arguments (#1932)
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: a non-wildcard type argument must have the same nullability in source and target; source has String where target requires @Nullable Object
+                listOf(listOf(t, "a"), strings).size();
+              }
+              void nestedCallLast(T t, List<String> strings) {
+                // a false positive: List<? extends @Nullable Object> fits both arguments (#1932)
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List: source has @Nullable Object where target requires String
+                listOf(strings, listOf(t, "a")).size();
+              }
+              void genericConstructor(Box<?> any, Box<String> string) {
+                // a false positive: Box<? extends @Nullable Object> fits both arguments (#1932)
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for V of Box: source has @Nullable Object where target requires Object
+                new Pair<>(any, string, "x");
+              }
+              void genericMethod(Box<?> any, Box<String> string) {
+                pair(any, string);
+              }
+              void nestedCallWithoutATypeVariable(List<String> strings) {
+                listOf(listOf(1, "a"), strings).size();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void aTypeVariableWithANullableBoundChangesNoReportWithJSpecifyModeAlone() {
     makeTestHelperWithArgs(
             List.of(
@@ -3850,8 +4034,7 @@ public class WildcardTests extends NullAwayTestsBase {
   }
 
   @Test
-  public void
-      aCaptureOfAWildcardBoundedByATypeVariableChangesNoReportWithoutJSpecifyExperimental() {
+  public void aCaptureOfAWildcardBoundedByATypeVariableIsReadWithoutJSpecifyExperimental() {
     makeTestHelperWithArgs(
             List.of(
                 "-XepOpt:NullAway:OnlyNullMarked=true",
@@ -3862,6 +4045,7 @@ public class WildcardTests extends NullAwayTestsBase {
             "Test.java",
             """
             import java.util.List;
+            import java.util.function.Consumer;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
@@ -3893,6 +4077,16 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               T memberCallResultReturnedAsTheTypeVariable(Box<? extends T> b) {
                 return ret(b.get());
+              }
+              static class Cell<X extends @Nullable Object> {
+                X get() {
+                  throw new UnsupportedOperationException();
+                }
+                void set(X x) {}
+                void each(Consumer<Cell<X>> f) {}
+              }
+              void memberCallResultIntoItsOwnContainer(Cell<? extends T> c) {
+                c.each(k -> k.set(k.get()));
               }
               void memberCallResultIntoANonNullParameter(Box<? extends T> b) {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'b.get()'

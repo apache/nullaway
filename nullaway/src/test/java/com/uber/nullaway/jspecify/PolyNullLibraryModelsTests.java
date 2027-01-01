@@ -1692,6 +1692,44 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void aLambdaParameterUnderInferenceTakesItsNullnessFromTheEnclosingCall() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import java.util.Optional;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static <P extends @Nullable Object, Q extends @Nullable Object> Q applyTo(Function<P, Q> f, P p) {
+                return f.apply(p);
+              }
+              static String supplier(Optional<Object> optional, String s) {
+                return applyTo(x -> optional.orElseGet(() -> x).toString(), s);
+              }
+              static String supplierThroughALocal(Optional<Object> optional, String s) {
+                return applyTo(x -> {
+                  var y = optional.orElseGet(() -> x);
+                  return y.toString();
+                }, s);
+              }
+              static String mapper(String s) {
+                return applyTo(x -> PolyNullMethods.<Object>withMapper(x, v -> v.toString()), s);
+              }
+              static String mapperOfANullableValue(@Nullable String s) {
+                // BUG: Diagnostic contains: dereferenced expression 'v' is @Nullable
+                return applyTo(x -> PolyNullMethods.<@Nullable Object>withMapper(x, v -> v.toString()), s);
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(List.of("-XepOpt:NullAway:OnlyNullMarked=true")));

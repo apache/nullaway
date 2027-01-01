@@ -140,6 +140,7 @@ public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
     assertTrue(config.isJSpecifyJDKModels());
     assertTrue(config.handleWildcardGenerics());
     assertTrue(config.isPolyNullLibraryModelsEnabled());
+    assertTrue(config.isNullableBoundInferenceEnabled());
   }
 
   @Test
