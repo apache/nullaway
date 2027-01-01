@@ -256,6 +256,7 @@ public class OracleRunnerReportTest {
         new OracleRunner(
             KnownFindings.parse(List.of()), new Compiler(CompilerTest.RecursingChecker.class));
     runner.check(SEED, List.of("legacy"), ImmutableList.of(), false, 1, 0);
+    assertThat(runner.foundNewCrash()).isTrue();
     assertThat(runner.failed()).isTrue();
   }
 

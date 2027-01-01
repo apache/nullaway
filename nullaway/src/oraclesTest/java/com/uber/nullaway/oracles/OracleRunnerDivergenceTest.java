@@ -124,6 +124,12 @@ public class OracleRunnerDivergenceTest {
   }
 
   @Test
+  public void aNewDivergenceDoesNotFailTheRun() throws Exception {
+    assertThat(findings(DEREFERENCE, replacing("s.length()", "0"))).hasSize(1);
+    assertThat(read("summary.md")).doesNotContain("The run fails");
+  }
+
+  @Test
   public void aWarningTheRewriteAddsIsAFindingOnTheRight() throws Exception {
     String silent = DEREFERENCE.replace("s.length()", "0");
     assertThat(findings(silent, replacing("return 0", "return s.length()")))

@@ -38,8 +38,9 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 /**
- * A run ends as a crash when the checker throws, as invalid when javac rejects the source, and
- * otherwise carries the checker's warnings with the unit and line they are on.
+ * A run ends as invalid when javac rejects the source, as a crash when the compilation fails only
+ * with the checker, and otherwise carries the checker's warnings with the unit and line they are
+ * on.
  */
 public class CompilerTest {
 

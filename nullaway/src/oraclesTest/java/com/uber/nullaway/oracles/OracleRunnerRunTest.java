@@ -22,6 +22,7 @@ import static com.google.common.truth.Truth.assertWithMessage;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assert.assertThrows;
 
+import com.uber.nullaway.hang.BlockingChecker;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
@@ -33,6 +34,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -90,7 +92,11 @@ public class OracleRunnerRunTest {
   /** Runs the oracles with a checker that throws on every method, in place of NullAway. */
   private boolean run(String... argv) throws Exception {
     return OracleRunner.run(
-        argv, module(), new Compiler(CompilerTest.ThrowingChecker.class), Clock.systemUTC());
+        argv,
+        module(),
+        new Compiler(CompilerTest.ThrowingChecker.class),
+        OracleRunner.RUN_TIMEOUT,
+        Clock.systemUTC());
   }
 
   private String read(String file) throws Exception {
@@ -166,7 +172,7 @@ public class OracleRunnerRunTest {
     assertThat(run("--mutants", "0", "--relations", "none")).isTrue();
     assertThat(read("report.md"))
         .contains(
-            "- `SomeTest.java#computed`: the units it compiles cannot be read from its file\n");
+            "- `SomeTest.java#computed`: the units it compiles are not known from its file\n");
   }
 
   @Test
@@ -182,6 +188,27 @@ public class OracleRunnerRunTest {
         .contains(
             "- `SomeTest.java#absolutePath`: the harness threw"
                 + " `java.lang.IllegalArgumentException: Not a relative path: /D.java`\n");
+  }
+
+  @Test
+  public void aRunThatTimesOutWritesItsReportAndFails() throws Exception {
+    writeTests(WITH_METHOD);
+    BlockingChecker.release = new CountDownLatch(1);
+    try {
+      boolean passed =
+          OracleRunner.run(
+              new String[] {"--mutants", "0", "--relations", "none"},
+              module(),
+              new Compiler(BlockingChecker.class),
+              Duration.ZERO,
+              Clock.systemUTC());
+      assertThat(passed).isFalse();
+    } finally {
+      BlockingChecker.release.countDown();
+    }
+    assertThat(read("summary.md")).contains(" took longer than 0 s on SomeTest.java#withMethod;");
+    assertThat(read("report.md"))
+        .contains("- `SomeTest.java#withMethod`: the run stopped before it finished\n");
   }
 
   /** Returns a clock that is one hour later each time it is read. */
@@ -212,7 +239,11 @@ public class OracleRunnerRunTest {
     writeTests(WITHOUT_METHOD);
     assertThat(
             OracleRunner.run(
-                new String[] {"--max-minutes", "59"}, module(), new Compiler(), hourly()))
+                new String[] {"--max-minutes", "59"},
+                module(),
+                new Compiler(),
+                OracleRunner.RUN_TIMEOUT,
+                hourly()))
         .isFalse();
     assertThat(read("summary.md"))
         .contains(", 0 of 1 seeds checked, stopped at the time budget, 120 min 0 s.");
@@ -224,7 +255,8 @@ public class OracleRunnerRunTest {
   public void theReportNamesTheFirstSeedAfterTheTimeBudgetAndCountsTheSeedsLeft() throws Exception {
     writeTests(WITHOUT_METHOD, WITH_METHOD, WITHOUT_DEPENDENCY);
     String[] argv = {"--max-minutes", "60", "--mutants", "0", "--relations", "none"};
-    assertThat(OracleRunner.run(argv, module(), new Compiler(), hourly())).isTrue();
+    assertThat(OracleRunner.run(argv, module(), new Compiler(), OracleRunner.RUN_TIMEOUT, hourly()))
+        .isTrue();
     assertThat(read("report.md"))
         .contains(
             """
@@ -273,6 +305,7 @@ public class OracleRunnerRunTest {
             new String[] {"--relations", relations, "--mutants", "0", "--configs", "legacy"},
             module(),
             new Compiler(),
+            OracleRunner.RUN_TIMEOUT,
             Clock.systemUTC());
     return read("report.md").lines().filter(l -> l.matches("- .*: (agree|DIVERGE): \\d+")).toList();
   }

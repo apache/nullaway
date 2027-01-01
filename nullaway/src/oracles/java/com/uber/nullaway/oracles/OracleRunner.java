@@ -231,7 +231,10 @@ public final class OracleRunner {
   private final Map<GroupKey, Group> groups = new TreeMap<>();
   private final Map<String, Integer> counters = new TreeMap<>();
 
-  /** Wall-clock milliseconds spent in NullAway runs and rewrites, by the kind of input. */
+  /**
+   * Wall-clock milliseconds by kind of work: NullAway runs by the kind of input, rewrites, and the
+   * javac runs that compile the libraries of {@code bytecode}.
+   */
   private final Map<String, Long> millis = new TreeMap<>();
 
   private final Duration runTimeout;
@@ -413,7 +416,7 @@ public final class OracleRunner {
    * fails.
    */
   public static void main(String[] argv) throws IOException {
-    if (!run(argv, Path.of(""), new Compiler(), Clock.systemUTC())) {
+    if (!run(argv, Path.of(""), new Compiler(), RUN_TIMEOUT, Clock.systemUTC())) {
       System.exit(1);
     }
   }
@@ -423,16 +426,18 @@ public final class OracleRunner {
    *
    * @param argv the arguments the class comment lists
    * @param module the directory the class comment calls the working directory
+   * @param runTimeout the longest one NullAway run may take
    * @param clock the clock the time budget is measured with
    * @return whether the run passed
    * @throws IllegalArgumentException if an argument is invalid, or if the arguments select no seed
    */
-  static boolean run(String[] argv, Path module, Compiler compiler, Clock clock)
+  static boolean run(
+      String[] argv, Path module, Compiler compiler, Duration runTimeout, Clock clock)
       throws IOException {
     Arguments args = Arguments.parse(argv);
     OracleRunner runner =
         new OracleRunner(
-            KnownFindings.read(module.resolve(KNOWN)), compiler, RUN_TIMEOUT, args.mutators());
+            KnownFindings.read(module.resolve(KNOWN)), compiler, runTimeout, args.mutators());
     Selection selection = select(args, module);
     System.out.println("JDK " + Runtime.version() + ", " + selection.seeds().size() + " seeds");
     System.out.println(selection.arguments());
@@ -637,8 +642,7 @@ public final class OracleRunner {
    *
    * @param arguments the arguments, as sentences for the report
    * @param seeds the seeds, in the order the run checks them
-   * @param unreadable the names of the test chains that became no seed because {@link
-   *     SeedExtractor} could not read all their units
+   * @param unreadable the names of the test chains that {@link SeedExtractor} skipped
    */
   record Selection(
       String arguments, ImmutableList<Input> seeds, ImmutableList<String> unreadable) {}
@@ -1455,7 +1459,7 @@ public final class OracleRunner {
     for (String chain : selection.unreadable()) {
       r.append("- ")
           .append(code(chain))
-          .append(": the units it compiles cannot be read from its file\n");
+          .append(": the units it compiles are not known from its file\n");
     }
     if (left > 0) {
       r.append("- ").append(code(selection.seeds().get(done).seed().name()));
