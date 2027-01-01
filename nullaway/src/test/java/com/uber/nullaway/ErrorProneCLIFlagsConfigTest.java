@@ -1,6 +1,24 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import static com.uber.nullaway.ErrorProneCLIFlagsConfig.ANNOTATED_PACKAGES_ONLY_NULLMARKED_ERROR_MSG;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -120,5 +138,42 @@ public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
 
     assertTrue(config.isJSpecifyJDKModels());
     assertTrue(config.handleWildcardGenerics());
+    assertTrue(config.isPolyNullLibraryModelsEnabled());
+  }
+
+  @Test
+  public void polyNullModelsRequireJSpecifyModeAndExperimentalRegardlessOfJdkModels() {
+    for (boolean jspecifyMode : List.of(false, true)) {
+      for (boolean experimental : List.of(false, true)) {
+        for (boolean jdkModels : List.of(false, true)) {
+          // JDK models are not a valid configuration outside JSpecify mode.
+          if (!jspecifyMode && jdkModels) {
+            continue;
+          }
+          ErrorProneCLIFlagsConfig config =
+              new ErrorProneCLIFlagsConfig(
+                  ErrorProneFlags.fromMap(
+                      Map.of(
+                          "NullAway:AnnotatedPackages",
+                          "foo",
+                          "NullAway:JSpecifyMode",
+                          Boolean.toString(jspecifyMode),
+                          "NullAway:JSpecifyExperimental",
+                          Boolean.toString(experimental),
+                          "NullAway:JSpecifyJDKModels",
+                          Boolean.toString(jdkModels))));
+          assertEquals(
+              jspecifyMode && experimental,
+              config.isPolyNullLibraryModelsEnabled(),
+              () ->
+                  "JSpecifyMode="
+                      + jspecifyMode
+                      + ", JSpecifyExperimental="
+                      + experimental
+                      + ", JSpecifyJDKModels="
+                      + jdkModels);
+        }
+      }
+    }
   }
 }

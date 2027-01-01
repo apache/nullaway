@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2021 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 package com.uber.nullaway.jdk17;
 
@@ -160,6 +155,87 @@ public class SwitchTests {
                 int j2 = 3 + (switch (j1) { case 3, 4, 5 -> Integer.valueOf(4); default -> null; });
                 // This is safe
                 int j3 = 3 + (switch (j1) { case 3, 4, 5 -> Integer.valueOf(4); default -> Integer.valueOf(6); });
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void unboxingOfPrimitiveSwitchExpressionResults() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "SwitchExpr.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class SwitchExpr {
+              static void takeInt(int i) {}
+              static int arrowCase(int k, @Nullable Integer n) {
+                // BUG: Diagnostic contains: unboxing of a @Nullable expression 'n'
+                int x = switch (k) { case 1 -> n; case 2 -> throw new IllegalStateException(); default -> 0; };
+                return x;
+              }
+              static int yieldInStatementCase(int k, @Nullable Integer n) {
+                return switch (k) {
+                  // BUG: Diagnostic contains: unboxing of a @Nullable expression 'n'
+                  case 1: yield n;
+                  default: yield 0;
+                };
+              }
+              static int yieldInBlockBody(int k, boolean b, @Nullable Integer n) {
+                return switch (k) {
+                  case 1 -> {
+                    if (b) {
+                      // BUG: Diagnostic contains: unboxing of a @Nullable expression 'n'
+                      yield n;
+                    }
+                    yield 1;
+                  }
+                  default -> 0;
+                };
+              }
+              static void argument(int k, @Nullable Integer n) {
+                // BUG: Diagnostic contains: unboxing of a @Nullable expression 'n'
+                takeInt(switch (k) { case 1 -> n; default -> 0; });
+              }
+              static int nullChecked(int k, @Nullable Integer n) {
+                if (n == null) {
+                  return 0;
+                }
+                return switch (k) { case 1 -> n; default -> 0; };
+              }
+              static int nullCheckedYield(int k, @Nullable Integer n) {
+                return switch (k) {
+                  case 1 -> {
+                    if (n != null) {
+                      yield n;
+                    }
+                    yield 1;
+                  }
+                  default -> 0;
+                };
+              }
+              static int yieldOfNestedReferenceSwitch(int k, int j, @Nullable Integer n) {
+                return switch (k) {
+                  case 1 -> {
+                    Integer inner = switch (j) {
+                      case 0 -> {
+                        yield n;
+                      }
+                      default -> 1;
+                    };
+                    yield 2;
+                  }
+                  default -> 0;
+                };
+              }
+              static int referenceSwitchUnboxedAsAWhole(int k, @Nullable Integer n, Integer m) {
+                // BUG: Diagnostic contains: unboxing of a @Nullable expression
+                return 3 + (switch (k) {
+                  case 1 -> n;
+                  default -> m;
+                });
               }
             }
             """)

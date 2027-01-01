@@ -1,22 +1,44 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.generics;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 import static com.google.errorprone.BugPattern.SeverityLevel.SUGGESTION;
 import static com.google.errorprone.matchers.Description.NO_MATCH;
 
+import com.google.common.collect.ImmutableList;
 import com.google.errorprone.BugPattern;
 import com.google.errorprone.CompilationTestHelper;
 import com.google.errorprone.ErrorProneFlags;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
+import com.google.errorprone.suppliers.Supplier;
 import com.google.errorprone.util.ASTHelpers;
 import com.sun.source.tree.VariableTree;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
+import com.sun.tools.javac.util.Name;
 import com.uber.nullaway.Config;
 import com.uber.nullaway.NullAway;
+import com.uber.nullaway.librarymodel.NestedTypePathUpdater;
 import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -54,6 +76,19 @@ public class TypeSubstitutionUtilsTests {
             """
             class Test<T> {
               Test<?> capturedTypeField;
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void annotateCapturedWildcardPreservesBoundsAndDoesNotMutateOriginalTypes() {
+    CompilationTestHelper.newInstance(TypeCopyIsolationChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            class Test<T> {
+              Test<?> capturedWildcardAnnotationField;
             }
             """)
         .doTest();
@@ -99,6 +134,92 @@ public class TypeSubstitutionUtilsTests {
         .doTest();
   }
 
+  @Test
+  public void restoreClassArgumentsUsesAnnotatedSupertypeOnlyWhenAvailable() {
+    CompilationTestHelper.newInstance(ClassTypeRestorationChecker.class, getClass())
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+
+            interface Parent<X, Y> {}
+            interface Middle<X> extends Parent<List<@Nullable X>, @NonNull String> {}
+            interface Child<X> extends Middle<X> {}
+            interface Swapped<X, Y> extends Parent<List<Y>, X> {}
+            interface Unrelated<X, Y> {}
+            interface RawChild<X> extends Parent {}
+
+            class Inherited {
+              Child<String> source;
+              // BUG: Diagnostic contains: Inherited: nestedNullable=true, secondNonNull=true, inputsPreserved=true
+              Parent<List<String>, String> target;
+            }
+
+            class Substituted {
+              Swapped<@NonNull String, @Nullable String> source;
+              // BUG: Diagnostic contains: Substituted: nestedNullable=true, secondNonNull=true, inputsPreserved=true
+              Parent<List<String>, String> target;
+            }
+
+            class NoSupertype {
+              Child<String> source;
+              // BUG: Diagnostic contains: NoSupertype: nestedNullable=false, secondNonNull=false, inputsPreserved=true
+              Unrelated<List<String>, String> target;
+            }
+
+            class RawSupertype {
+              RawChild<String> source;
+              // BUG: Diagnostic contains: RawSupertype: nestedNullable=false, secondNonNull=false, inputsPreserved=true
+              Parent<List<String>, String> target;
+            }
+            """)
+        .doTest();
+  }
+
+  /** Reports restored nested nullability using the fixture's source and target fields. */
+  @BugPattern(summary = "Checks annotation restoration through supertypes", severity = SUGGESTION)
+  public static final class ClassTypeRestorationChecker extends BugChecker
+      implements BugChecker.VariableTreeMatcher {
+
+    private static final Supplier<Name> SOURCE = VisitorState.memoize(s -> s.getName("source"));
+
+    private final Config config =
+        new NullAway(ErrorProneFlags.fromMap(Map.of("NullAway:OnlyNullMarked", "true")))
+            .getConfig();
+
+    /** Restores onto the target and reports annotations and preservation of both input types. */
+    @Override
+    public Description matchVariable(VariableTree tree, VisitorState state) {
+      if (!tree.getName().contentEquals("target")) {
+        return NO_MATCH;
+      }
+      Symbol.VarSymbol targetSymbol = ASTHelpers.getSymbol(tree);
+      Symbol.ClassSymbol owner = (Symbol.ClassSymbol) targetSymbol.owner;
+      Type source = owner.members().findFirst(SOURCE.get(state)).type;
+      Type target = targetSymbol.type;
+      String sourceBefore = source.toString();
+      String targetBefore = target.toString();
+      Type result =
+          TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+              source, target, state.getTypes(), config);
+      Type nestedArgument = result.getTypeArguments().head.getTypeArguments().head;
+      Type secondArgument = result.getTypeArguments().tail.head;
+      return buildDescription(tree)
+          .setMessage(
+              owner.getSimpleName()
+                  + ": nestedNullable="
+                  + GenericsUtils.isAnnotatedAsNullable(nestedArgument, config)
+                  + ", secondNonNull="
+                  + GenericsUtils.isAnnotatedAsNonNull(secondArgument, config)
+                  + ", inputsPreserved="
+                  + (sourceBefore.equals(source.toString())
+                      && targetBefore.equals(target.toString())))
+          .build();
+    }
+  }
+
   /**
    * Checker that exercises javac type copying and annotation restoration.
    *
@@ -107,7 +228,9 @@ public class TypeSubstitutionUtilsTests {
    * capturedTypeMetadataField} exercise the metadata-copying path used by {@link
    * TypeSubstitutionUtils#typeWithAnnot}. The fields named {@code wildcardAnnotationField} and
    * {@code wildcardWithoutFormalField} exercise annotation restoration from unbounded wildcards,
-   * with and without a corresponding formal type variable.
+   * with and without a corresponding formal type variable. The field named {@code
+   * capturedWildcardAnnotationField} checks annotation updates to captured unbounded and super
+   * wildcards.
    */
   @BugPattern(
       summary = "Checks javac type copying and annotation restoration",
@@ -117,6 +240,8 @@ public class TypeSubstitutionUtilsTests {
 
     private static final String TYPE_VAR_FIELD = "typeVarField";
     private static final String CAPTURED_TYPE_FIELD = "capturedTypeField";
+    private static final String CAPTURED_WILDCARD_ANNOTATION_FIELD =
+        "capturedWildcardAnnotationField";
     private static final String TYPE_VAR_METADATA_FIELD = "typeVarMetadataField";
     private static final String CAPTURED_TYPE_METADATA_FIELD = "capturedTypeMetadataField";
     private static final String WILDCARD_ANNOTATION_FIELD = "wildcardAnnotationField";
@@ -129,13 +254,15 @@ public class TypeSubstitutionUtilsTests {
       switch (fieldName) {
         case TYPE_VAR_FIELD -> checkUnboundedWildcardReplacement(testTypeContext);
         case CAPTURED_TYPE_FIELD -> checkCapturedWildcardReplacement(testTypeContext, tree, state);
+        case CAPTURED_WILDCARD_ANNOTATION_FIELD ->
+            checkCapturedWildcardAnnotation(testTypeContext, tree, state);
         case TYPE_VAR_METADATA_FIELD -> checkTypeVariableMetadataCopy(testTypeContext);
         case CAPTURED_TYPE_METADATA_FIELD ->
             checkCapturedTypeMetadataCopy(testTypeContext, tree, state);
         case WILDCARD_ANNOTATION_FIELD ->
-            checkWildcardAnnotationRestoration(testTypeContext, false);
+            checkWildcardAnnotationRestoration(testTypeContext, false, state);
         case WILDCARD_WITHOUT_FORMAL_FIELD ->
-            checkWildcardAnnotationRestoration(testTypeContext, true);
+            checkWildcardAnnotationRestoration(testTypeContext, true, state);
         default -> {
           throw new RuntimeException("Unknown field name: " + fieldName);
         }
@@ -184,6 +311,71 @@ public class TypeSubstitutionUtilsTests {
           .isSameInstanceAs(context.updatedUpperBound());
     }
 
+    /**
+     * Checks that annotating a captured implicit upper bound preserves its lower bound and returns
+     * detached copies, whether or not javac records a corresponding formal type variable.
+     */
+    private static void checkCapturedWildcardAnnotation(
+        TestTypeContext context, VariableTree tree, VisitorState state) {
+      for (BoundKind kind : ImmutableList.of(BoundKind.UNBOUND, BoundKind.SUPER)) {
+        for (boolean missingFormal : ImmutableList.of(false, true)) {
+          for (Type annotationType :
+              ImmutableList.of(
+                  context.nullableAnnotationType(),
+                  GenericsChecks.getSyntheticNonNullAnnotType(state))) {
+            var assertions =
+                assertWithMessage(
+                    "kind=%s, missingFormal=%s, annotation=%s",
+                    kind, missingFormal, annotationType);
+            Type lowerBound =
+                kind == BoundKind.SUPER ? state.getSymtab().stringType : state.getSymtab().botType;
+            Type.WildcardType wildcard =
+                new Type.WildcardType(
+                    kind == BoundKind.SUPER ? lowerBound : context.sourceWildcard().type,
+                    kind,
+                    context.sourceWildcard().tsym,
+                    missingFormal ? null : context.formalTypeVariable());
+            Type.CapturedType capture =
+                new Type.CapturedType(
+                    context.formalTypeVariable().tsym.name,
+                    ASTHelpers.getSymbol(tree),
+                    context.originalUpperBound(),
+                    lowerBound,
+                    wildcard);
+            Type.CapturedType updated =
+                (Type.CapturedType)
+                    NestedTypePathUpdater.addAnnotation(
+                        capture, ImmutableList.of(), annotationType);
+            assertions.that(updated).isNotSameInstanceAs(capture);
+            assertions.that(updated.lower).isSameInstanceAs(lowerBound);
+            assertions.that(updated.wildcard).isNotSameInstanceAs(wildcard);
+            assertions.that(updated.wildcard.kind).isEqualTo(kind);
+            assertions.that(updated.wildcard.type).isSameInstanceAs(wildcard.type);
+            assertions
+                .that(updated.getUpperBound().getAnnotationMirrors().head.type)
+                .isSameInstanceAs(annotationType);
+            assertions
+                .that(updated.wildcard.bound.getUpperBound().getAnnotationMirrors().head.type)
+                .isSameInstanceAs(annotationType);
+
+            // Metadata wrappers can delegate mutations to compiler-owned types. Exercise both
+            // copied bounds to ensure that neither can mutate the original capture or formal.
+            updated.setUpperBound(state.getSymtab().stringType);
+            updated.wildcard.bound.setUpperBound(state.getSymtab().stringType);
+            assertions.that(capture.getUpperBound()).isSameInstanceAs(context.originalUpperBound());
+            assertions.that(capture.wildcard).isSameInstanceAs(wildcard);
+            assertions
+                .that(wildcard.bound)
+                .isSameInstanceAs(missingFormal ? null : context.formalTypeVariable());
+            assertions
+                .that(context.formalTypeVariable().getUpperBound())
+                .isSameInstanceAs(context.originalUpperBound());
+            assertions.that(context.originalUpperBound().getAnnotationMirrors()).isEmpty();
+          }
+        }
+      }
+    }
+
     /** Checks that adding metadata to a type variable does not share its mutable upper bound. */
     private static void checkTypeVariableMetadataCopy(TestTypeContext context) {
       Type.TypeVar updatedTypeVariable =
@@ -205,7 +397,7 @@ public class TypeSubstitutionUtilsTests {
      * upper bound, leaving compiler-owned types intact. Without a formal, restoration is skipped.
      */
     private static void checkWildcardAnnotationRestoration(
-        TestTypeContext context, boolean missingFormal) {
+        TestTypeContext context, boolean missingFormal, VisitorState state) {
       Config config =
           new NullAway(
                   ErrorProneFlags.fromMap(
@@ -228,7 +420,8 @@ public class TypeSubstitutionUtilsTests {
               context.originalUpperBound(), BoundKind.EXTENDS, context.sourceWildcard().tsym);
       Type.WildcardType restored =
           (Type.WildcardType)
-              TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(source, target, config);
+              TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+                  source, target, state.getTypes(), config);
       if (missingFormal) {
         assertThat(restored).isSameInstanceAs(target);
       } else {

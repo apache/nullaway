@@ -44,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.tools.Diagnostic;
@@ -90,6 +91,7 @@ public final class DualModeCompilationTestHelper {
   private final Class<?> resourceClass;
   private final TestMode testMode;
   private final List<TestSource> sources = new ArrayList<>();
+  private final Map<String, Predicate<? super String>> expectedMessages = new LinkedHashMap<>();
   private List<String> args = List.of();
 
   private DualModeCompilationTestHelper(
@@ -157,6 +159,19 @@ public final class DualModeCompilationTestHelper {
   public DualModeCompilationTestHelper setArgs(List<String> args) {
     Preconditions.checkState(this.args.isEmpty(), "Args already set: %s", this.args);
     this.args = List.copyOf(args);
+    return this;
+  }
+
+  /**
+   * Binds a key of a {@code // BUG: Diagnostic matches:} marker to a check of the message text.
+   *
+   * @param key the key the marker names
+   * @param matcher the check the diagnostic's message must pass
+   * @return this helper
+   */
+  public DualModeCompilationTestHelper expectErrorMessage(
+      String key, Predicate<? super String> matcher) {
+    expectedMessages.put(key, matcher);
     return this;
   }
 
@@ -318,6 +333,9 @@ public final class DualModeCompilationTestHelper {
     CompilationTestHelper helper = CompilationTestHelper.newInstance(checkers, resourceClass);
     if (!args.isEmpty()) {
       helper = helper.setArgs(args);
+    }
+    for (Map.Entry<String, Predicate<? super String>> expected : expectedMessages.entrySet()) {
+      helper = helper.expectErrorMessage(expected.getKey(), expected.getValue());
     }
     for (TestSource source : sources) {
       helper = source.addTo(helper);

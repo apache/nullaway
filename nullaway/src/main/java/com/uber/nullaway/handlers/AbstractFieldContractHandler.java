@@ -1,31 +1,28 @@
 /*
- * Copyright (c) 2017-2020 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway.handlers;
 
 import static com.google.errorprone.util.ASTHelpers.getEnclosedElements;
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
+import static com.uber.nullaway.NullabilityUtil.getAnnotationValueArray;
 
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableSet;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.util.ASTHelpers;
 import com.sun.source.tree.MethodTree;
@@ -33,12 +30,14 @@ import com.sun.tools.javac.code.Symbol;
 import com.uber.nullaway.ErrorMessage;
 import com.uber.nullaway.NullAway;
 import com.uber.nullaway.NullabilityUtil;
+import com.uber.nullaway.dataflow.AccessPath;
 import com.uber.nullaway.handlers.contract.ContractUtils;
 import java.util.Collections;
 import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.VariableElement;
+import org.checkerframework.nullaway.dataflow.cfg.node.MethodInvocationNode;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -232,6 +231,46 @@ public abstract class AbstractFieldContractHandler implements Handler {
       }
     }
     return true;
+  }
+
+  /**
+   * Returns the access paths of the fields named in this handler's annotation on {@code
+   * methodSymbol}, as seen from the call {@code node}. Instance fields are read from the receiver
+   * of the call, so that {@code other.m()} refers to {@code other.f}, not {@code this.f}. Static
+   * fields use their static access path. Fields that cannot be found are skipped, since validation
+   * reports them.
+   *
+   * @param node A call to a method annotated with this handler's annotation.
+   * @param methodSymbol The symbol of the called method.
+   * @param apContext The access path context of the dataflow analysis.
+   * @return The access paths of the annotated fields, or an empty set if the method has no such
+   *     annotation.
+   */
+  protected ImmutableSet<AccessPath> getFieldAccessPathsAtCall(
+      MethodInvocationNode node,
+      Symbol.MethodSymbol methodSymbol,
+      AccessPath.AccessPathContext apContext) {
+    Set<String> fieldNames = getAnnotationValueArray(methodSymbol, annotName, false);
+    if (fieldNames == null) {
+      return ImmutableSet.of();
+    }
+    ImmutableSet.Builder<AccessPath> accessPaths = ImmutableSet.builder();
+    for (String fieldName : ContractUtils.trimReceivers(fieldNames)) {
+      VariableElement field =
+          getFieldOfClass(castToNonNull(ASTHelpers.enclosingClass(methodSymbol)), fieldName);
+      if (field == null) {
+        // Invalid annotation, will result in an error during validation. For now, skip field.
+        continue;
+      }
+      AccessPath accessPath =
+          field.getModifiers().contains(Modifier.STATIC)
+              ? AccessPath.fromStaticField(field)
+              : AccessPath.fromBaseAndElement(node.getTarget().getReceiver(), field, apContext);
+      if (accessPath != null) {
+        accessPaths.add(accessPath);
+      }
+    }
+    return accessPaths.build();
   }
 
   /**

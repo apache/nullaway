@@ -1,11 +1,137 @@
 Changelog
 =========
 
-Unreleased
-----------
+Version 0.14.4
+--------------
 
+Mostly a bug fix release.  Some changes may lead to new errors being reported
+in code that previously passed NullAway.
+
+* Resolve the implicit receiver of a call inside an anonymous class (#1954)
+* Constrain enclosing type arguments in generic method inference (#2022)
+* Keep individually passed varargs out of a top-level PolyNull varargs location (#2035)
+* Report unboxing of nullable Iterable elements in enhanced-for loops (#2047)
+* Model getProperty return nullness from its default value (#2062)
+* Recognize @MonotonicNonNullDecl as a @MonotonicNonNull annotation (#2054)
+* Treat a primitive-typed expression as non-null even when its declaration is @Nullable (#2056)
+* Skip FluentFutureHandler in JSpecify mode (#2066)
+* Don't generate assignment context constraints for result-discarding expression lambda (#2060)
+* Skip type-argument nullness checks of method references against unmarked functional interfaces (#2074)
+* Check expression-body lambda returns against unannotated interface methods (#2052)
+* Skip type-argument nullness checks of overrides and explicit lambda parameters against null-unmarked methods (#2072)
+* Avoid recomputing dataflow for constructors and initializers by @agrieve (#2079)
+* Honor explicit type-use `@Nullable` annotations on lambda parameters (#2071)
+* Pin flow-sensitive nullness after parameter assignments (#2077)
+* Preserve nullable upper bound when passing arguments through a raw receiver by @samuelcney (#2083)
+* Preserve nullability of intersection bounds (#1972)
+* Store and reuse `TreePath`s to `var`-declared variables (#2094)
+* Fix NPE for captured wildcard of non-static inner class by @adityaanikam (#2097)
+* Restore wildcard bound annotations through matching supertypes (#2104)
+* Skip redundant/misleading checks after unboxing by @jeffrey-easyesi (#2123)
+* Read array element nullness from the type when the array has no symbol (#2130)
+* Read nested array nullness of locals for array writes before JDK 27 (#2131)
+* Apply the qualifier's type arguments to qualified inner class creation (#2136)
+* Preserve explicit class exclusions across nested null marking (#2151)
+* Report malformed contracts without crashing analysis by @codingkiddo (#2149)
+* Accept `? extends T` reads and enhanced-for elements of type `T` where `T` is expected (#2069)
+* Stop rerunning dataflow on safe-init helpers, @EnsuresNonNull methods, and stream filters (#2139)
 * Maintenance
-  - Report diff coverage after each test run, quoting the changed lines the run did not execute and the branches it took one way, and writing the whole report to `<module>/build/reports/diff-coverage/test.txt`; a `// diff-coverage: ignore` comment moves a line out of that list without changing the counts by @vlsi (#1833)
+  - Update Gradle to 9.8.2 (#2110)
+  - Update build plugins (#2111, #2167)
+  - Update library and test dependencies (#2024, #2106, #2107, #2108, #2109, #2114, #2115, #2116, #2117, #2118, #2120, #2121, #2122, #2168)
+  - Update GitHub Actions (#2112, #2119, #2169, #2170, #2171)
+  - Update third-party projects built in CI (#2076, #2105, #2147)
+  - Add regression tests for enum super calls, restrictive varargs, and JDK models (#2028)
+  - Test that a nullable assignment to a final field is reported only at the assignment (#2031)
+  - Test castToNonNull library models with extra arguments in initializers (#2032)
+  - Test requireNonNullElse inference with and without the JSpecify JDK models (#2033)
+  - Test wildcard return types in JarInfer astubx signatures (#2036)
+  - Enable the test for a call on a new expression with a @Nullable type argument (#2037)
+  - Assert the @Nullable type argument inferred for a var diamond local (#2041)
+  - Add regression tests for cast map reads and nullable Supplier type arguments (#2046)
+  - Update configuration for building Caffeine integration test (#2049)
+  - Build reactor-core and spring-batch with the NullAway snapshot in CI (#2067)
+  - Compile third-party projects with compileAllJava instead of assemble (#2068)
+  - Test @EnsuresNonNull on a guard that throws instead of assigning the field (#2055)
+  - Cleanup: centralize lambda and method-reference type lookup (#2070)
+  - Extract common functions for checking top-level nullness compatibility at pseudo-assignments (#2089)
+  - Show Gradle errors when pre-commit hook fails by @GabrielPdoCarmo (#2092)
+  - Fix typo 'overriden' to 'overridden' in NullAway.java by @siddiqueirshad (#2135)
+  - Cut CodeRabbit review output down to the findings (#2148)
+  - Stop CodeRabbit from adding a summary to PR descriptions (#2152)
+  - Add AGENTS.md rules against repeated analysis work and recursion cycles (#2138)
+  - Add Vavr to the third-party CI regression builds (#2154)
+  - Measure diff coverage and diff mutation testing with the cribro plugin (#2157)
+  - Highlight Java test sources in IntelliJ with a language injection (#2163)
+
+Version 0.14.3
+--------------
+
+Many bug fixes in this release.  Thanks especially to @vlsi and @subhramit for
+all the contributions!  As they are now committers, their many contributions are
+not credited individually below.
+
+Two bug fixes of note are #2005 and #2003, which may lead to new warnings even
+outside JSpecify mode.
+
+We have also added initial support for `@PolyNull` in library models in #1813.
+We will continue to enhance this support, but it should be helpful in removing
+some false positives from `JSpecifyExperimental` mode.
+
+* Allow configuring suppression-remover source encoding (#1894)
+* Compute a call's executable type once per generic inference by @ericschlarmann (#1896)
+* Skip nested annotation restoration from raw source types (#1898)
+* Refine argument nullness after Objects.equals calls by @Beluomini (#1900)
+* Keep nullable map values nullable after `containsKey` (#1902)
+* Read nullable fields from JSpecify JDK models into astubx (#1901)
+* Avoid initialization-check crashes in `@NullMarked` constructors by @ZedingZhang (#1929)
+* Store types of implicit lambda parameters during inference (#1930)
+* Compute erasure before binary promotion (#1935)
+* Preserve captured type variables during constraint generation (#1941)
+* Cache conversion of MethodSymbols to MethodRefs (#1964)
+* Restore nullness annotations from implicit wildcard bounds (#1967)
+* Use call-specific generic inference variables (#1965)
+* Account for nullable map values in getOrDefault (#1985)
+* Fix crash in map callbacks after an unmarked or suppressed filter predicate (#1996)
+* Strip reference casts when computing access paths (#1997)
+* Handle negated null checks in multi-argument boolean contracts (#1998)
+* Skip parentheses around a lambda or method reference passed to unmarked code (#1999)
+* Fix crash on method references to annotated array types (#2000)
+* Skip a lower-bounded wildcard when restoring annotations on a call type (#2001)
+* Strip parentheses before handlers match stream callbacks and boolean literals (#2002)
+* Check explicitly typed lambda parameters against unmarked interface methods (#2003)
+* Add PolyNull library models and apply them to Optional.orElseGet and Map.computeIfAbsent (#1813)
+* Report unboxing of a @Nullable operand inside a primitive conditional expression (#2005)
+* Report unboxing of a @Nullable result inside a primitive switch expression (#2006)
+* Fix crash on null-marked code nested in unmarked lambdas and local classes (#2007)
+* Strip parentheses before the futures and gRPC handlers match an argument (#2010)
+* Recognize boolean constants behind a cast in EnsuresNonNullIf and stream filters (#2011)
+* Treat a parenthesized lambda or method reference like an unwrapped one in generics checks (#2012)
+* Recognize a cast null check in a boolean contract argument (#2013)
+* Keep the access path of a map key, call argument, or array index cast to its own type (#2014)
+* Check nested nullness of explicitly typed lambda parameters (#2015)
+* Keep distinct constant map keys and call arguments on distinct access paths (#2016)
+* Apply conditional library return models to method references (#1968)
+* Reject conflicting fixed parameter models regardless of PolyNull (#2025)
+* Keep the boxing wrapper in the identity of a variable map key (#2017)
+* Maintenance
+  - Report diff coverage after each test run, quoting the changed lines the run did not execute and the branches it took one way, and writing the whole report to `<module>/build/reports/diff-coverage/test.txt`; a `// diff-coverage: ignore` comment moves a line out of that list without changing the counts (#1833)
+  - Update Gradle to 9.8.1 (#1915, #1959)
+  - Update build plugins (#1878, #1917, #1918, #1969)
+  - Update library and test dependencies (#1884, #1885, #1921, #1922, #1923, #1925, #1927, #1970, #1973, #1974, #1976, #1977, #1978, #1981)
+  - Update GitHub Actions (#1920, #1928, #1979)
+  - Decouple build, lint and test CI checks (#1906)
+  - Update instructions for building jspecify-jdk.astubx (#1914)
+  - Add script to re-generate jspecify-jdk.astubx (#1916)
+  - Update dependency python to 3.14 (#1924)
+  - Update NullAway JMH benchmark to 0.14.2 (#1962)
+  - Add pitestDiff to mutation-test the lines a branch changed (#1975)
+  - Tell agents that Error Prone reports every mismatched test line (#2018)
+  - Update JSpecify JDK astubx (#2020)
+  - Keep git maintenance from racing temp directory cleanup in buildSrc tests (#2008)
+  - Pin oracle-actions/setup-java to the v1.5.0 tag (#2021)
+  - Build third-party projects at pinned commits with patches until upstream merges fixes (#2026)
+  - Enable zizmor job for merge queue (#2039)
 
 Version 0.14.2
 --------------

@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import com.uber.nullaway.tools.DualModeCompilationTestHelper;
@@ -746,6 +763,115 @@ public class ContractsBooleanTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void castNullCheckSatisfiesOneArgumentFailContract() {
+    helper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Test {
+              String test(@Nullable Object m) {
+                Validation.checkTrue((boolean) (m != null));
+                return m.toString();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void castNullCheckSatisfiesTwoArgumentFailContract() {
+    helper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Test {
+              String test(@Nullable Object m, Object r) {
+                Validation.checkEither((boolean) (m != null), r == null);
+                return m.toString();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void castNullCheckOfNonNullArgumentKeepsTwoArgumentFailContract() {
+    helper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Test {
+              String test(@Nullable Object m, Object r) {
+                Validation.checkEither(m != null, (boolean) (r == null));
+                return m.toString();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void negatedCastNullCheckSatisfiesTwoArgumentFailContract() {
+    helper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Test {
+              String test(@Nullable Object m, Object r) {
+                Validation.checkEither(!((boolean) (m == null)), r == null);
+                return m.toString();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void castNegatedNullCheckSatisfiesTwoArgumentFailContract() {
+    helper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Test {
+              String test(@Nullable Object m, Object r) {
+                Validation.checkEither((boolean) !(m == null), r == null);
+                return m.toString();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void castNullCheckLeavesArgumentNullableAfterTwoArgumentFailContract() {
+    helper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Test {
+              String test(@Nullable Object m, Object r) {
+                Validation.checkEither((boolean) (m == null), r == null);
+                // BUG: Diagnostic contains: dereferenced expression
+                return m.toString();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void negatedNonNullCheckLeavesArgumentNullableAfterTwoArgumentFailContract() {
     helper()
         .addSourceLines(
@@ -855,6 +981,26 @@ public class ContractsBooleanTests extends NullAwayTestsBase {
               String test(@Nullable Object m, Object other) {
                 if (Validation.identity(!(m != null), other)) {
                   // BUG: Diagnostic contains: dereferenced expression
+                  return m.toString();
+                }
+                return "";
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void castNullCheckSatisfiesTrueImpliesTrueContract() {
+    helper()
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Test {
+              String test(@Nullable Object m, Object other) {
+                if (Validation.identity((boolean) (m != null), other)) {
                   return m.toString();
                 }
                 return "";

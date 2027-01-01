@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2017 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway.thirdpartylibs;
@@ -111,6 +106,48 @@ public class GrpcTest {
                if (headers.containsKey(Keys.KEY_1)) {
                  // BUG: Diagnostic contains: passing @Nullable parameter 'headers.get(Keys.KEY_2)'
                  takeNonNullString(headers.get(Keys.KEY_2)); // Expect error: KEY_2 != KEY_1
+               }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * A parenthesized {@code containsKey} key makes {@code get} of the same key non-null, as an
+   * unparenthesized one does, and leaves {@code get} of another key nullable. Before the fix,
+   * {@code GrpcHandler} found no field symbol behind the parentheses and left {@code get} of the
+   * same key nullable.
+   */
+  @Test
+  public void ioGrpcMetadataAsMapParenthesizedKeyTest() {
+    ioGrpcCompilationTestHelper
+        .addSourceLines(
+            "Keys.java",
+            """
+            package com.uber;
+            import io.grpc.Metadata;
+            public final class Keys {
+              static final Metadata.Key<String> KEY_1 = Metadata.Key.of("KEY1", Metadata.ASCII_STRING_MARSHALLER);
+              static final Metadata.Key<String> KEY_2 = Metadata.Key.of("KEY2", Metadata.ASCII_STRING_MARSHALLER);
+            }
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import io.grpc.Metadata;
+            public class Test {
+              public void takeNonNullString(String s) { }
+              public void safeDeref(Metadata headers) {
+               if (headers.containsKey(((Keys.KEY_1)))) {
+                 takeNonNullString(headers.get(Keys.KEY_1));
+               }
+              }
+              public void unsafeDeref(Metadata headers) {
+               if (headers.containsKey((Keys.KEY_1))) {
+                 // BUG: Diagnostic contains: passing @Nullable parameter 'headers.get(Keys.KEY_2)'
+                 takeNonNullString(headers.get(Keys.KEY_2));
                }
               }
             }

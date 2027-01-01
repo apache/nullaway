@@ -1,26 +1,21 @@
-package com.uber.nullaway.handlers;
-
 /*
- * Copyright (c) 2019 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
+
+package com.uber.nullaway.handlers;
 
 import static com.uber.nullaway.NullabilityUtil.castToNonNull;
 
@@ -30,11 +25,11 @@ import com.google.common.collect.LinkedHashMultimap;
 import com.google.common.collect.SetMultimap;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.util.ASTHelpers;
+import com.sun.source.tree.BlockTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.LambdaExpressionTree;
-import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
@@ -42,18 +37,18 @@ import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.Tree;
-import com.sun.source.util.TreePath;
+import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.tree.JCTree;
 import com.uber.nullaway.NullAway;
-import com.uber.nullaway.NullabilityUtil;
 import com.uber.nullaway.Nullness;
 import com.uber.nullaway.dataflow.AccessPath;
 import com.uber.nullaway.dataflow.AccessPathElement;
 import com.uber.nullaway.dataflow.AccessPathNullnessAnalysis;
 import com.uber.nullaway.dataflow.NullnessStore;
 import com.uber.nullaway.generics.GenericsChecks;
+import com.uber.nullaway.generics.GenericsUtils;
 import com.uber.nullaway.generics.TypeMetadataBuilder;
 import com.uber.nullaway.generics.TypeSubstitutionUtils;
 import com.uber.nullaway.handlers.stream.CollectLikeMethodRecord;
@@ -369,8 +364,8 @@ class StreamNullabilityPropagator implements Handler {
       return type;
     }
     Type streamElementType = typeArgs.get(0);
-    if (!Nullness.hasNullableAnnotation(
-        streamElementType.getAnnotationMirrors().stream(), castToNonNull(analysis).getConfig())) {
+    if (!GenericsUtils.isAnnotatedAsNullable(
+        streamElementType, castToNonNull(analysis).getConfig())) {
       return type;
     }
     // Rather than just stripping the @Nullable annotation, use an explicit @NonNull annotation, as
@@ -530,27 +525,75 @@ class StreamNullabilityPropagator implements Handler {
 
   @Override
   public void onMatchMethod(MethodTree tree, MethodAnalysisContext methodAnalysisContext) {
+    // A filter that is also map-like reads this entry for its initial store in the run forced below
     if (mapOrCollectRecordToFilterMap.containsKey(tree)) {
       bodyToMethodOrLambda.put(tree.getBody(), tree);
+    }
+    BlockTree body = tree.getBody();
+    if (filterMethodOrLambdaSet.contains(tree) && body != null) {
+      analyzeFilterWithReturns(tree, body, methodAnalysisContext);
     }
   }
 
   @Override
   public void onMatchLambdaExpression(
       LambdaExpressionTree tree, MethodAnalysisContext methodAnalysisContext) {
+    // A filter that is also map-like reads this entry for its initial store in the run forced below
+    if (mapOrCollectRecordToFilterMap.containsKey(tree)) {
+      bodyToMethodOrLambda.put(tree.getBody(), tree);
+    }
     VisitorState state = methodAnalysisContext.state();
     if (filterMethodOrLambdaSet.contains(tree)
         && tree.getBodyKind().equals(LambdaExpressionTree.BodyKind.EXPRESSION)) {
       expressionBodyToFilterLambda.put((ExpressionTree) tree.getBody(), tree);
-      // Single expression lambda, onMatchReturn will not be triggered, force the dataflow analysis
-      // here
+      // An expression lambda has no return statement; this run records its body through
+      // onDataflowVisitLambdaResultExpression
       AccessPathNullnessAnalysis nullnessAnalysis =
           methodAnalysisContext.analysis().getNullnessAnalysis(state);
       nullnessAnalysis.forceRunOnMethod(state.getPath(), state.context);
+    } else if (filterMethodOrLambdaSet.contains(tree)) {
+      analyzeFilterWithReturns(tree, tree.getBody(), methodAnalysisContext);
     }
-    if (mapOrCollectRecordToFilterMap.containsKey(tree)) {
-      bodyToMethodOrLambda.put(tree.getBody(), tree);
-    }
+  }
+
+  /**
+   * Maps every return statement of a filter method or block lambda to the filter, then runs
+   * dataflow over the filter once, so that {@link #onDataflowVisitReturn} sees each reachable
+   * return before any callback after the filter in the chain is analyzed.
+   *
+   * <p>A return inside a lambda or class nested in {@code body} returns from that lambda or class
+   * and is not mapped. The run uses the scanner's path to the filter, which the later checks of the
+   * filter's own expressions also reach, so they reuse its result.
+   *
+   * @param filter the filter method or lambda, the leaf of the state's path
+   * @param body the filter's body
+   * @param methodAnalysisContext the context of the scanner's visit of {@code filter}
+   */
+  private void analyzeFilterWithReturns(
+      Tree filter, Tree body, MethodAnalysisContext methodAnalysisContext) {
+    new TreeScanner<@Nullable Void, @Nullable Void>() {
+      @Override
+      public @Nullable Void visitReturn(ReturnTree returnTree, @Nullable Void unused) {
+        returnToEnclosingMethodOrLambda.put(returnTree, filter);
+        return super.visitReturn(returnTree, null);
+      }
+
+      @Override
+      public @Nullable Void visitLambdaExpression(
+          LambdaExpressionTree lambda, @Nullable Void unused) {
+        return null;
+      }
+
+      @Override
+      public @Nullable Void visitClass(ClassTree classTree, @Nullable Void unused) {
+        return null;
+      }
+    }.scan(body, null);
+    VisitorState state = methodAnalysisContext.state();
+    methodAnalysisContext
+        .analysis()
+        .getNullnessAnalysis(state)
+        .forceRunOnMethod(state.getPath(), state.context);
   }
 
   @Override
@@ -604,44 +647,13 @@ class StreamNullabilityPropagator implements Handler {
     }
   }
 
+  /**
+   * Returns {@code false} only when {@code expressionTree} is a constant expression whose value is
+   * {@code false}, such as the literal {@code false}, a cast of it, or a constant field. Any other
+   * expression may evaluate to {@code true}.
+   */
   private boolean canBooleanExpressionEvalToTrue(ExpressionTree expressionTree) {
-    if (ASTHelpers.stripParentheses(expressionTree) instanceof LiteralTree expressionAsLiteral) {
-      if (expressionAsLiteral.getValue() instanceof Boolean) {
-        return (boolean) expressionAsLiteral.getValue();
-      } else {
-        throw new RuntimeException("not a boolean expression!");
-      }
-    }
-    // We are fairly conservative, anything other than 'return false;' is assumed to potentially be
-    // true.
-    // No SAT-solving or any other funny business.
-    return true;
-  }
-
-  @Override
-  public void onMatchReturn(NullAway analysis, ReturnTree tree, VisitorState state) {
-    // Figure out the enclosing method node
-    TreePath enclosingMethodOrLambda =
-        NullabilityUtil.findEnclosingMethodOrLambdaOrInitializer(state.getPath());
-    if (enclosingMethodOrLambda == null) {
-      throw new RuntimeException("no enclosing method, lambda or initializer!");
-    }
-    if (!(enclosingMethodOrLambda.getLeaf() instanceof MethodTree
-        || enclosingMethodOrLambda.getLeaf() instanceof LambdaExpressionTree)) {
-      throw new RuntimeException(
-          "return statement outside of a method or lambda! (e.g. in an initializer block)");
-    }
-    Tree leaf = enclosingMethodOrLambda.getLeaf();
-    if (filterMethodOrLambdaSet.contains(leaf)) {
-      returnToEnclosingMethodOrLambda.put(tree, leaf);
-      // We need to manually trigger the dataflow analysis to run on the filter method,
-      // this ensures onDataflowVisitReturn(...) gets called for all return statements in this
-      // method before
-      // onDataflowInitialStore(...) is called for all successor methods in the observable chain.
-      // Caching should prevent us from re-analyzing any given method.
-      AccessPathNullnessAnalysis nullnessAnalysis = analysis.getNullnessAnalysis(state);
-      nullnessAnalysis.forceRunOnMethod(new TreePath(state.getPath(), leaf), state.context);
-    }
+    return !Boolean.FALSE.equals(ASTHelpers.constValue(expressionTree, Boolean.class));
   }
 
   @Override

@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import org.junit.Test;
@@ -30,7 +47,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 
@@ -84,7 +107,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 
@@ -150,7 +179,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 
@@ -195,8 +230,112 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
+  }
+
+  @Test
+  public void throwingGuardMakesFieldNonNullAfterTheCall() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Reader.java",
+            readerWithThrowingGuard(
+                "com.uber.nullaway.annotations.EnsuresNonNull",
+                """
+                checkOpen();
+                return seq.charAt(pos++);
+                """))
+        .doTest();
+  }
+
+  @Test
+  public void throwingGuardWithCheckerFrameworkAnnotationMakesFieldNonNullAfterTheCall() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Reader.java",
+            readerWithThrowingGuard(
+                "org.checkerframework.checker.nullness.qual.EnsuresNonNull",
+                """
+                checkOpen();
+                return seq.charAt(pos++);
+                """))
+        .doTest();
+  }
+
+  @Test
+  public void fieldStaysNullableWithoutACallToTheThrowingGuard() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Reader.java",
+            readerWithThrowingGuard(
+                "com.uber.nullaway.annotations.EnsuresNonNull",
+                """
+                // BUG: Diagnostic contains: dereferenced expression 'seq' is @Nullable
+                return seq.charAt(pos++);
+                """))
+        .doTest();
+  }
+
+  @Test
+  public void throwingGuardThatLeavesFieldNullOnNormalExitIsReported() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Reader.java",
+            """
+            package com.uber;
+            import java.io.IOException;
+            import javax.annotation.Nullable;
+            import com.uber.nullaway.annotations.EnsuresNonNull;
+            class Reader {
+              @Nullable private CharSequence seq;
+              @EnsuresNonNull("this.seq")
+              // BUG: Diagnostic contains: fails to ensure the following fields are non-null at exit: [seq]
+              private void checkOpen() throws IOException {
+                if (seq != null) {
+                  throw new IOException("Already open.");
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * Returns the source of a class whose {@code checkOpen()} guard declares that it ensures {@code
+   * this.seq} is non-null, and does so by throwing rather than by assigning {@code seq}, as in
+   * issue #115.
+   *
+   * @param ensuresNonNullAnnotation fully qualified name of the {@code EnsuresNonNull} annotation
+   *     to import
+   * @param readBody body of {@code read()}, which dereferences {@code seq}
+   */
+  private static String readerWithThrowingGuard(String ensuresNonNullAnnotation, String readBody) {
+    return """
+    package com.uber;
+    import java.io.IOException;
+    import javax.annotation.Nullable;
+    import %s;
+    class Reader {
+      private int pos;
+      @Nullable private CharSequence seq;
+      @EnsuresNonNull("this.seq")
+      private void checkOpen() throws IOException {
+        if (seq == null) {
+          throw new IOException("Not open.");
+        }
+      }
+      public int read() throws IOException {
+    %s
+      }
+    }
+    """
+        .formatted(ensuresNonNullAnnotation, readBody);
   }
 
   @Test
@@ -248,7 +387,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 
@@ -292,7 +437,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .addSourceLines(
             "Box.java",
             """
@@ -361,7 +512,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Bar.java", "package com.uber;", "class Bar {", "  public void call() { }", "}")
+            "Bar.java",
+            """
+            package com.uber;
+            class Bar {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 
@@ -390,7 +547,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 
@@ -421,7 +584,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 
@@ -479,7 +648,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 
@@ -519,7 +694,13 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             }
             """)
         .addSourceLines(
-            "Item.java", "package com.uber;", "class Item {", "  public void call() { }", "}")
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
         .doTest();
   }
 }

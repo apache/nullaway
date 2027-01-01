@@ -1,23 +1,18 @@
 /*
- * Copyright (c) 2022 Uber Technologies, Inc.
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
+ *      https://www.apache.org/licenses/LICENSE-2.0
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.uber.nullaway;
@@ -880,11 +875,85 @@ public class SerializationTest extends NullAwayTestsBase {
                  // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field
                  foo = bar;
                }
+               void nullableWriteFollowedByNullCheck(@Nullable Object value) {
+                 // The null check makes foo nonnull at exit, but the write itself is nullable.
+                 // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field
+                 foo = value;
+                 if (foo == null) {
+                   throw new IllegalArgumentException();
+                 }
+               }
             }
             """)
         .setExpectedOutputs(
             new FieldInitDisplay(
                 "foo", "actualInit()", "null", "METHOD", "com.uber.Test", "com/uber/Test.java"))
+        .setOutputFileNameAndHeader(FIELD_INIT_FILE_NAME, FIELD_INIT_HEADER)
+        .setFactory(fieldInitDisplayFactory)
+        .doTest();
+  }
+
+  /**
+   * A method that stores a wildcard read in a field of its type variable initializes that field,
+   * since the field accepts the value; a field of type {@code Object} does not accept it.
+   */
+  @Test
+  public void fieldInitializationSerializationRecordsWildcardReadStoredInTypeVariableField() {
+    Path tempRoot =
+        Paths.get(temporaryFolder.getRoot().getAbsolutePath(), "test_field_init_no_change");
+    String output = tempRoot.toString();
+    try {
+      Files.createDirectories(tempRoot);
+      FixSerializationConfig.Builder builder =
+          new FixSerializationConfig.Builder().setFieldInitInfo(true).setOutputDirectory(output);
+      Path config = tempRoot.resolve("serializer.xml");
+      Files.createFile(config);
+      configPath = config.toString();
+      builder.writeAsXML(configPath);
+    } catch (IOException ex) {
+      throw new UncheckedIOException(ex);
+    }
+    SerializationTestHelper<FieldInitDisplay> tester = new SerializationTestHelper<>(tempRoot);
+    tester
+        .setArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                Arrays.asList(
+                    "-d",
+                    temporaryFolder.getRoot().getAbsolutePath(),
+                    "-XepOpt:NullAway:AnnotatedPackages=com.uber",
+                    "-XepOpt:NullAway:SerializeFixMetadata=true",
+                    "-XepOpt:NullAway:SerializeFixMetadataVersion=3",
+                    "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath)))
+        .addSourceLines(
+            "com/uber/Test.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.Nullable;
+            public class Test<T extends @Nullable Object> {
+               interface Box<R extends @Nullable Object> {
+                 R get();
+               }
+               T current;
+               Object other;
+               // BUG: Diagnostic contains: fields 'current' (line 7), 'other' (line 8) are initialized
+               Test() {}
+               void init(Box<? extends T> box) {
+                 current = box.get();
+               }
+               void initOther(Box<? extends T> box) {
+                 // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field
+                 other = box.get();
+               }
+            }
+            """)
+        .setExpectedOutputs(
+            new FieldInitDisplay(
+                "current",
+                "init(com.uber.Test.Box)",
+                "null",
+                "METHOD",
+                "com.uber.Test",
+                "com/uber/Test.java"))
         .setOutputFileNameAndHeader(FIELD_INIT_FILE_NAME, FIELD_INIT_HEADER)
         .setFactory(fieldInitDisplayFactory)
         .doTest();
@@ -1365,7 +1434,12 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:SerializeFixMetadata=true",
                 "-XepOpt:NullAway:SerializeFixMetadataVersion=3",
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
-        .addSourceLines("com/uber/Foo.java", "package com.uber;", "public interface Foo { }")
+        .addSourceLines(
+            "com/uber/Foo.java",
+            """
+            package com.uber;
+            public interface Foo { }
+            """)
         .addSourceLines(
             "com/uber/Main.java",
             """
@@ -2088,11 +2162,13 @@ public class SerializationTest extends NullAwayTestsBase {
             // toString() call on method symbol will serialize the annotation below which should not
             // be present in string representation fo a method signature.
             "com/uber/Custom.java",
-            "package com.uber;",
-            "import java.lang.annotation.Target;",
-            "import static java.lang.annotation.ElementType.TYPE_USE;",
-            "@Target({TYPE_USE})",
-            "public @interface Custom { }")
+            """
+            package com.uber;
+            import java.lang.annotation.Target;
+            import static java.lang.annotation.ElementType.TYPE_USE;
+            @Target({TYPE_USE})
+            public @interface Custom { }
+            """)
         .addSourceLines(
             "com/uber/Test.java",
             """
@@ -2159,14 +2235,16 @@ public class SerializationTest extends NullAwayTestsBase {
             // inner classes, where the name is technically the name of the super-class, not of the
             // anonymous inner class
             "com/uber/Foo.java",
-            "package com.uber;",
-            "public class Foo {",
-            "  Foo(Object o) {}",
-            "  void bar() {",
-            "    // BUG: Diagnostic contains: passing @Nullable parameter",
-            "    Foo f = new Foo(null) {};",
-            "  }",
-            "}")
+            """
+            package com.uber;
+            public class Foo {
+              Foo(Object o) {}
+              void bar() {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                Foo f = new Foo(null) {};
+              }
+            }
+            """)
         .setExpectedOutputs(
             new ErrorDisplay(
                 "PASS_NULLABLE",
@@ -2430,18 +2508,20 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   @Nullable Object f;",
-            "   public void init() {",
-            "     this.f = new Object();",
-            "   }",
-            "   public String bar() {",
-            "     // BUG: Diagnostic contains: dereferenced expression",
-            "     return f.toString();",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Foo {
+               @Nullable Object f;
+               public void init() {
+                 this.f = new Object();
+               }
+               public String bar() {
+                 // BUG: Diagnostic contains: dereferenced expression
+                 return f.toString();
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         tempRoot,
@@ -2463,17 +2543,19 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   @Nullable Object f;",
-            "   public void foo(Object p) { }",
-            "   public void bar(boolean b, Object p) {",
-            "     Object l = b ? f : p;",
-            "     // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable",
-            "     l.toString();",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Foo {
+               @Nullable Object f;
+               public void foo(Object p) { }
+               public void bar(boolean b, Object p) {
+                 Object l = b ? f : p;
+                 // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable
+                 l.toString();
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root,
@@ -2497,30 +2579,34 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Bar.java",
-            "package com.uber;",
-            "import java.util.Map;",
-            "import javax.annotation.Nullable;",
-            "public class Bar {",
-            "   @Nullable public Map<String, String> baz() {",
-            "     return null;",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import java.util.Map;
+            import javax.annotation.Nullable;
+            public class Bar {
+               @Nullable public Map<String, String> baz() {
+                 return null;
+               }
+            }
+            """)
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import java.util.Map;",
-            "import java.util.List;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   List<Bar> list = List.of();",
-            "   public void bar() {",
-            "     for(Bar b : list){",
-            "       Map<String, String> l = b.baz();",
-            "       // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable",
-            "       for(String s : l.values()) {}",
-            "     }",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import java.util.Map;
+            import java.util.List;
+            import javax.annotation.Nullable;
+            public class Foo {
+               List<Bar> list = List.of();
+               public void bar() {
+                 for(Bar b : list){
+                   Map<String, String> l = b.baz();
+                   // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable
+                   for(String s : l.values()) {}
+                 }
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root,
@@ -2543,19 +2629,21 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   @Nullable Object f;",
-            "   public void bar(boolean b) {",
-            "     Object l = new Object();",
-            "     if (b) {",
-            "       l = f;",
-            "     }",
-            "     // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable",
-            "     l.toString();",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Foo {
+               @Nullable Object f;
+               public void bar(boolean b) {
+                 Object l = new Object();
+                 if (b) {
+                   l = f;
+                 }
+                 // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable
+                 l.toString();
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root,
@@ -2575,17 +2663,19 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   @Nullable Object f;",
-            "   public void bar() {",
-            "     Object a = f;",
-            "     Object b = a;",
-            "     // BUG: Diagnostic contains: dereferenced expression 'b' is @Nullable",
-            "     b.toString();",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Foo {
+               @Nullable Object f;
+               public void bar() {
+                 Object a = f;
+                 Object b = a;
+                 // BUG: Diagnostic contains: dereferenced expression 'b' is @Nullable
+                 b.toString();
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root,
@@ -2605,16 +2695,18 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   @Nullable Object get() { return null; }",
-            "   public void bar() {",
-            "     Object l = get();",
-            "     // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable",
-            "     l.toString();",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Foo {
+               @Nullable Object get() { return null; }
+               public void bar() {
+                 Object l = get();
+                 // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable
+                 l.toString();
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root,
@@ -2641,16 +2733,18 @@ public class SerializationTest extends NullAwayTestsBase {
                     "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath)))
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import org.jspecify.annotations.Nullable;",
-            "public class Foo {",
-            "   static <T extends @Nullable Object> T pick(T x) { return x; }",
-            "   public void bar(@Nullable Object p) {",
-            "     Object l = pick(p);",
-            "     // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable",
-            "     l.toString();",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import org.jspecify.annotations.Nullable;
+            public class Foo {
+               static <T extends @Nullable Object> T pick(T x) { return x; }
+               public void bar(@Nullable Object p) {
+                 Object l = pick(p);
+                 // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable
+                 l.toString();
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root, "<message_type>DEREFERENCE_NULLABLE</message_type>", "<origins>", "<symbol>pick");
@@ -2667,23 +2761,27 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Bar.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Bar {",
-            "   @Nullable public Object val;",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Bar {
+               @Nullable public Object val;
+            }
+            """)
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   Bar b = new Bar();",
-            "   public void bar() {",
-            "     Object l = b.val;",
-            "     // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable",
-            "     l.toString();",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Foo {
+               Bar b = new Bar();
+               public void bar() {
+                 Object l = b.val;
+                 // BUG: Diagnostic contains: dereferenced expression 'l' is @Nullable
+                 l.toString();
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root,
@@ -2703,15 +2801,17 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   public void take(Object o) { }",
-            "   public void bar(@Nullable Object p) {",
-            "     // BUG: Diagnostic contains: passing @Nullable parameter",
-            "     take(p);",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Foo {
+               public void take(Object o) { }
+               public void bar(@Nullable Object p) {
+                 // BUG: Diagnostic contains: passing @Nullable parameter
+                 take(p);
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root,
@@ -2731,16 +2831,18 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         .addSourceLines(
             "com/uber/Foo.java",
-            "package com.uber;",
-            "import javax.annotation.Nullable;",
-            "public class Foo {",
-            "   Object f = new Object();",
-            "   @Nullable Object getNullable() { return null; }",
-            "   public void bar() {",
-            "     // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field",
-            "     f = getNullable();",
-            "   }",
-            "}")
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            public class Foo {
+               Object f = new Object();
+               @Nullable Object getNullable() { return null; }
+               public void bar() {
+                 // BUG: Diagnostic contains: assigning @Nullable expression to @NonNull field
+                 f = getNullable();
+               }
+            }
+            """)
         .doTest();
     assertXmlContains(
         root,
@@ -2832,7 +2934,12 @@ public class SerializationTest extends NullAwayTestsBase {
                 "-XepOpt:NullAway:FixSerializationConfigPath=" + configPath))
         // Just to run serialization features, the serialized fixes are not point of interest in
         // this test.
-        .addSourceLines("com/uber/Test.java", "package com.uber;", "public class Test { }")
+        .addSourceLines(
+            "com/uber/Test.java",
+            """
+            package com.uber;
+            public class Test { }
+            """)
         .expectNoOutput()
         .setFactory(errorDisplayFactory)
         .setOutputFileNameAndHeader(ERROR_FILE_NAME, adapter.getErrorsOutputFileHeader())

@@ -39,6 +39,7 @@ import com.sun.source.util.TreeScanner;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.tree.JCTree;
 import java.util.ArrayDeque;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Queue;
 import java.util.Set;
@@ -160,7 +161,7 @@ public class OriginScanner extends TreeScanner<Set<OriginLocation>, Symbol> {
    *
    * @param tree the enclosing method.
    * @param target the variable to find the origins of.
-   * @return a set of symbols that are the origins of the variable.
+   * @return an unmodifiable set of origin locations for the variable.
    */
   public Set<OriginLocation> retrieveOrigins(@Nullable MethodTree tree, Symbol target) {
     if (tree == null) {
@@ -180,19 +181,18 @@ public class OriginScanner extends TreeScanner<Set<OriginLocation>, Symbol> {
       }
       visited.add(current);
       Set<OriginLocation> involvedSymbols = tree.accept(this, current);
-      involvedSymbols.forEach(
-          location -> {
-            Symbol origin = location.origin();
-            if (isOriginal(origin)) {
-              result.add(location);
-            } else {
-              if (!visited.contains(origin)) {
-                queue.add(origin);
-              }
-            }
-          });
+      involvedSymbols.forEach(location -> {
+        Symbol origin = location.origin();
+        if (isOriginal(origin)) {
+          result.add(location);
+        } else {
+          if (!visited.contains(origin)) {
+            queue.add(origin);
+          }
+        }
+      });
     }
-    return result;
+    return Collections.unmodifiableSet(result);
   }
 
   /**
