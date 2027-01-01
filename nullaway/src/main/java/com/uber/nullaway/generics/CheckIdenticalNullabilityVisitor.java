@@ -77,11 +77,16 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   }
 
   /**
-   * Whether the comparison in progress is below a formal {@code ?}. The specification's {@code ?}
-   * contains every type argument, so nothing below it is judged by the bounds of a type variable.
-   * An annotation there is still compared.
+   * Whether the comparison in progress rejects only an annotation that it sees, and does not judge
+   * a type variable by its bounds. This holds in two places:
+   *
+   * <ul>
+   *   <li>below a formal {@code ?}, which contains every type argument by the specification;
+   *   <li>for the type arguments that an actual type has as a supertype, where unmarked code names
+   *       that supertype, as {@link WrittenTypes#areSupertypeClausesWritten} decides.
+   * </ul>
    */
-  private boolean belowUnboundedWildcard;
+  private boolean byAnnotation;
 
   /** Where to record each rejected comparison, or {@code null} to return at the first one. */
   private final @Nullable NullabilityMismatches mismatches;
@@ -141,13 +146,13 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
 
   /**
    * A cached containment check: the LHS wildcard, RHS argument, their position, their containing
-   * parameterized types, whether the bound of a type parameter makes the argument fit, and whether
-   * the check is below a formal {@code ?}. The position is required since after substitutions the
-   * same javac wildcard object may be used in multiple positions. The containing parameterized
-   * types matter since upper bounds relevant to wildcard containment checking may depend on other
-   * bounds in the type, e.g., if we have {@code Pair<T extends @Nullable Object, U extends T>}. The
-   * RHS type is the supertype with the base type of the LHS, so it does not show the bounds of the
-   * subclass's own type parameters.
+   * parameterized types, whether the bound of a type parameter makes the argument fit, and {@link
+   * #byAnnotation} at the check. The position is required since after substitutions the same javac
+   * wildcard object may be used in multiple positions. The containing parameterized types matter
+   * since upper bounds relevant to wildcard containment checking may depend on other bounds in the
+   * type, e.g., if we have {@code Pair<T extends @Nullable Object, U extends T>}. The RHS type is
+   * the supertype with the base type of the LHS, so it does not show the bounds of the subclass's
+   * own type parameters.
    */
   private record ContainmentKey(
       Object lhsWildcard,
@@ -156,7 +161,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       ParameterizationKey lhsParameterization,
       ParameterizationKey rhsParameterization,
       boolean parameterBoundFits,
-      boolean belowUnboundedWildcard) {}
+      boolean byAnnotation) {}
 
   CheckIdenticalNullabilityVisitor(
       VisitorState state,
@@ -311,15 +316,37 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     if (rhsTypeAsSuper.isRaw() || lhsType.isRaw()) {
       return true;
     }
-    List<Type> lhsTypeArguments = lhsType.getTypeArguments();
-    List<Type> rhsTypeArguments = rhsTypeAsSuper.getTypeArguments();
     // This is impossible, considering the fact that standard Java subtyping succeeds before
     // running NullAway
-    if (lhsTypeArguments.size() != rhsTypeArguments.size()) {
+    if (lhsType.getTypeArguments().size() != rhsTypeAsSuper.getTypeArguments().size()) {
       throw new RuntimeException(
           "Number of types arguments in " + rhsTypeAsSuper + " does not match " + lhsType);
     }
-    Type.ClassType rhsClassTypeAsSuper = (Type.ClassType) rhsTypeAsSuper;
+    boolean saved = byAnnotation;
+    byAnnotation =
+        saved
+            || (config.handleWildcardGenerics()
+                && !WrittenTypes.areSupertypeClausesWritten(
+                    rhsType, lhsType.tsym, state, config, handler));
+    try {
+      return haveCompatibleTypeArguments(lhsType, rhsType, (Type.ClassType) rhsTypeAsSuper);
+    } finally {
+      byAnnotation = saved;
+    }
+  }
+
+  /**
+   * Compares the type arguments of two parameterizations of one class, and then those of their
+   * enclosing types.
+   *
+   * @param lhsType the formal type
+   * @param rhsType the actual type
+   * @param rhsClassTypeAsSuper {@code rhsType} as the class of {@code lhsType}
+   */
+  private boolean haveCompatibleTypeArguments(
+      Type.ClassType lhsType, Type rhsType, Type.ClassType rhsClassTypeAsSuper) {
+    List<Type> lhsTypeArguments = lhsType.getTypeArguments();
+    List<Type> rhsTypeArguments = rhsClassTypeAsSuper.getTypeArguments();
     List<Type> lhsUpperBounds = lhsTypeArguments;
     List<Type> rhsUpperBounds = rhsTypeArguments;
     ParameterizationKey lhsParameterization = null;
@@ -369,12 +396,12 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     // If there is an enclosing type (for non-static inner classes), its type argument nullability
     // should also match.  When there is no enclosing type, getEnclosingType() returns a NoType
     // object, which gets handled by the fallback visitType() method
-    // We use rhsTypeAsSuper here rather than rhsType, since rhsType may be a captured type
+    // We use rhsClassTypeAsSuper here rather than rhsType, since rhsType may be a captured type
     // variable, whose getEnclosingType() returns null.
     NullabilityMismatches.Scope saved =
         mismatches == null ? null : mismatches.enterEnclosingType(lhsType, rhsClassTypeAsSuper);
     try {
-      return lhsType.getEnclosingType().accept(this, rhsTypeAsSuper.getEnclosingType())
+      return lhsType.getEnclosingType().accept(this, rhsClassTypeAsSuper.getEnclosingType())
           && contained;
     } finally {
       restore(saved);
@@ -481,7 +508,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
                 castToNonNull(lhsParameterization),
                 castToNonNull(rhsParameterization),
                 parameterBoundFits,
-                belowUnboundedWildcard));
+                byAnnotation));
       }
       if (rhsWildcard != null) {
         // This case should only arise when generic method invocation inference / capture conversion
@@ -511,7 +538,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       return lhsType.accept(this, rhsType);
     }
     return recordingGraph.compareConcrete(
-        lhsType, rhsType, belowUnboundedWildcard, () -> lhsType.accept(this, rhsType));
+        lhsType, rhsType, byAnnotation, () -> lhsType.accept(this, rhsType));
   }
 
   /**
@@ -521,8 +548,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * {@code ? super S} contains concrete actuals {@code T} and wildcard actuals {@code ? super T}
    * when {@code S <: T}; and a formal {@code ?} is treated as {@code ? extends B}, where {@code B}
    * is the corresponding type variable's upper bound. The top-level nullness of each subtype check
-   * is {@link #isNullnessSubtype}, which judges a type variable by its declared bounds except below
-   * a formal {@code ?}.
+   * is {@link #isNullnessSubtype}, which judges a type variable by its declared bounds except where
+   * {@link #byAnnotation} is true.
    *
    * @param lhsWildcard the formal wildcard type argument on the left
    * @param lhsUpperBound the upper bound of {@code lhsWildcard}
@@ -612,13 +639,13 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       boolean parameterBoundFits) {
     return switch (lhsWildcard.kind) {
       case UNBOUND -> {
-        boolean saved = belowUnboundedWildcard;
-        belowUnboundedWildcard = true;
+        boolean saved = byAnnotation;
+        byAnnotation = true;
         try {
           yield upperBoundContains(
               lhsWildcard, lhsUpperBound, rhsTypeArgument, rhsUpperBound, parameterBoundFits);
         } finally {
-          belowUnboundedWildcard = saved;
+          byAnnotation = saved;
         }
       }
       case EXTENDS ->
@@ -814,11 +841,12 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       case NO_CHANGE -> {
         Type wildcardBound = extendsBound(type);
         if (wildcardBound != null) {
-          boolean boundExcludesNull =
-              isNullExclusive(wildcardBound, writtenOperatorOf(wildcardBound));
+          if (isNullExclusive(wildcardBound, writtenOperatorOf(wildcardBound))) {
+            yield true;
+          }
           // a capture also has the bound of the type parameter it instantiates
-          if (boundExcludesNull || !(type instanceof Type.CapturedType)) {
-            yield boundExcludesNull;
+          if (!(type instanceof Type.CapturedType)) {
+            yield false;
           }
         }
         if (type instanceof Type.TypeVar typeVar) {
@@ -852,10 +880,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * no annotation.
    */
   private NullnessOperator writtenOperatorOf(Type type) {
-    NullnessOperator operator = operatorOf(type);
-    return operator == NullnessOperator.MINUS_NULL && GenericsUtils.hasSyntheticNonNull(type)
-        ? NullnessOperator.NO_CHANGE
-        : operator;
+    return GenericsUtils.hasSyntheticNonNull(type) ? NullnessOperator.NO_CHANGE : operatorOf(type);
   }
 
   /**
@@ -907,8 +932,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * <p>Where either side is one of {@link ComparisonContext#uninferredTypeVariables} without an
    * annotation, the bounds of both sides are ignored, and only a {@code subtype} annotated
    * {@code @Nullable} fails. The same holds for a {@code supertype} that inference made non-null by
-   * default ({@link ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT}), for every type below
-   * a formal {@code ?}, and where {@link ComparisonContext#typesAreWritten} is false.
+   * default ({@link ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT}), and where {@link
+   * #byAnnotation} is true or {@link ComparisonContext#typesAreWritten} is false.
    */
   private boolean isNullnessSubtype(
       Type subtype,
@@ -930,7 +955,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       return true;
     }
     return subtypeOperator != NullnessOperator.UNION_NULL
-        && (belowUnboundedWildcard || !context.typesAreWritten().getAsBoolean());
+        && (byAnnotation || !context.typesAreWritten().getAsBoolean());
   }
 
   /**

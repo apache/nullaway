@@ -1109,18 +1109,14 @@ public final class GenericsChecks {
       if (varLocalDeclaration) {
         lhsType = rhsType;
       }
-      Type targetType = lhsType;
-      Type sourceType = rhsType;
       ComparisonContext context =
           new ComparisonContext(
               ImmutableSet.of(),
               () ->
                   writtenTypes.isWritten(rhsTree, state)
-                      && (tree instanceof AssignmentTree assignment
-                          ? writtenTypes.isWritten(assignment.getVariable(), state)
-                          : writtenTypes.isWritten(
-                              (Symbol.VarSymbol) castToNonNull(ASTHelpers.getSymbol(tree)), state))
-                      && writtenTypes.areSupertypeClausesWritten(sourceType, targetType, state));
+                      // a declaration has a written type, or takes the type of its initializer
+                      && (!(tree instanceof AssignmentTree assignment)
+                          || writtenTypes.isWritten(assignment.getVariable(), state)));
       boolean isAssignmentValid = subtypeParameterNullability(lhsType, rhsType, state, context);
       if (!isAssignmentValid) {
         reportInvalidAssignmentInstantiationError(tree, lhsType, rhsType, state, context);
@@ -2701,15 +2697,10 @@ public final class GenericsChecks {
       if (returnExpressionType == null) {
         return;
       }
-      Type sourceType = returnExpressionType;
       ComparisonContext context =
           new ComparisonContext(
               ImmutableSet.of(),
-              () ->
-                  !returnedFromLambda
-                      && writtenTypes.isWritten(retExpr, state)
-                      && writtenTypes.areSupertypeClausesWritten(
-                          sourceType, formalReturnType, state));
+              () -> !returnedFromLambda && writtenTypes.isWritten(retExpr, state));
       boolean isReturnTypeValid =
           subtypeParameterNullability(formalReturnType, returnExpressionType, state, context);
       if (!isReturnTypeValid) {
@@ -2882,8 +2873,7 @@ public final class GenericsChecks {
             uninferredTypeVariablesOfTarget(state),
             () ->
                 writtenTypes.isWritten(branch, state)
-                    && writtenTypes.isTargetWritten(state.getPath(), state)
-                    && writtenTypes.areSupertypeClausesWritten(branchType, conditionalType, state));
+                    && writtenTypes.isTargetWritten(state.getPath(), state));
     if (!subtypeParameterNullability(conditionalType, branchType, state, context)) {
       reportMismatchedTypeForTernaryOperator(branch, conditionalType, branchType, state);
     }
@@ -3170,10 +3160,6 @@ public final class GenericsChecks {
    */
   private ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariables(
       Tree site, Symbol.MethodSymbol method, VisitorState state) {
-    List<Symbol.TypeVariableSymbol> typeParameters = method.getTypeParameters();
-    if (typeParameters.isEmpty()) {
-      return ImmutableSet.of();
-    }
     List<? extends Tree> typeArguments;
     if (site instanceof NewClassTree newClassTree) {
       typeArguments = newClassTree.getTypeArguments();
@@ -3194,7 +3180,7 @@ public final class GenericsChecks {
         }
       }
     }
-    return ImmutableSet.copyOf(typeParameters);
+    return ImmutableSet.copyOf(method.getTypeParameters());
   }
 
   /**
@@ -3256,7 +3242,9 @@ public final class GenericsChecks {
                         () ->
                             writtenTypes.isParameterWritten((ExpressionTree) tree, argPos, state)
                                 && writtenTypes.isReferencedMethodWritten(
-                                    memberReferenceTree, state));
+                                    memberReferenceTree, state)
+                                && writtenTypes.isInterfaceMethodWritten(
+                                    memberReferenceTree, groundFormalParameter, state));
                 GenericsUtils.processMethodRefTypeRelations(
                     this,
                     groundFormalParameter,
@@ -3319,15 +3307,13 @@ public final class GenericsChecks {
             if (actualParameterType == null) {
               return;
             }
-            Type sourceType = actualParameterType;
             ComparisonContext context =
                 new ComparisonContext(
                     uninferredTypeVariables,
                     () ->
                         writtenTypes.isWritten(currentActualParam, state)
-                            && writtenTypes.isParameterWritten((ExpressionTree) tree, argPos, state)
-                            && writtenTypes.areSupertypeClausesWritten(
-                                sourceType, formalParameter, state));
+                            && writtenTypes.isParameterWritten(
+                                (ExpressionTree) tree, argPos, state));
             if (!subtypeParameterNullability(
                 formalParameter, actualParameterType, state, context)) {
               reportInvalidParametersNullabilityError(
@@ -3487,8 +3473,12 @@ public final class GenericsChecks {
             ImmutableSet.of(),
             () ->
                 boundsAgree
-                    && writtenTypes.areSupertypeClausesWritten(
-                        overridingMethod.owner.type, overriddenMethod.owner.type, state));
+                    && WrittenTypes.areSupertypeClausesWritten(
+                        overridingMethod.owner.type,
+                        overriddenMethod.owner,
+                        state,
+                        config,
+                        handler));
     checkTypeParameterNullnessForOverridingMethodReturnType(
         tree, overriddenMethodType, state, context);
     checkTypeParameterNullnessForOverridingMethodParameterType(
@@ -3529,7 +3519,10 @@ public final class GenericsChecks {
     List<Type> fiParameterTypes = fiMethodType.getParameterTypes();
     ComparisonContext context =
         new ComparisonContext(
-            ImmutableSet.of(), () -> writtenTypes.isTargetWritten(state.getPath(), state));
+            ImmutableSet.of(),
+            () ->
+                writtenTypes.isTargetWritten(state.getPath(), state)
+                    && writtenTypes.isInterfaceMethodWritten(tree, targetType, state));
     for (int i = 0; i < parameters.size(); i++) {
       VariableTree parameter = parameters.get(i);
       Type parameterType = getTreeType(parameter, state);
@@ -4945,7 +4938,7 @@ public final class GenericsChecks {
    * @param tree tree for overriding method
    * @param overriddenMethodType type of the overridden method
    * @param state the visitor state
-   * @param context whether {@code overriddenMethodType} is written
+   * @param context whether the nullness of bare type variables is compared by their bounds
    */
   private void checkTypeParameterNullnessForOverridingMethodParameterType(
       MethodTree tree, Type overriddenMethodType, VisitorState state, ComparisonContext context) {
@@ -5000,7 +4993,7 @@ public final class GenericsChecks {
    * @param tree tree for overriding method
    * @param overriddenMethodType type of the overridden method
    * @param state the visitor state
-   * @param context whether {@code overriddenMethodType} is written
+   * @param context whether the nullness of bare type variables is compared by their bounds
    */
   private void checkTypeParameterNullnessForOverridingMethodReturnType(
       MethodTree tree, Type overriddenMethodType, VisitorState state, ComparisonContext context) {

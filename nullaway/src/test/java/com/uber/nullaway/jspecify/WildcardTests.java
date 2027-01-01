@@ -6221,6 +6221,7 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.Arrays;
             import java.util.Collection;
             import java.util.List;
+            import java.util.Map;
             import java.util.stream.Stream;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.Nullable;
@@ -6234,6 +6235,27 @@ public class WildcardTests extends NullAwayTestsBase {
                   c.clear();
                 }
                 Stream.of(a, b).forEach(List::clear);
+              }
+              static <E extends @Nullable Object> void two(List<? extends E> a, List<? extends E> b) {}
+              static <E extends @Nullable Object> void element(List<? extends E> a, E b) {}
+              static class Merged<E extends @Nullable Object> {
+                Merged(List<? extends E> a, List<? extends E> b) {}
+              }
+              @SafeVarargs
+              static <E extends @Nullable Object> void any(List<? extends E>... lists) {}
+              static <K extends @Nullable Object, V extends @Nullable Object> void maps(
+                  Map<? extends K, ? extends V> a, Map<? extends K, ? extends V> b) {}
+              static <T extends @Nullable Object> void leastUpperBoundInAParameter(
+                  List<List<T>> a, List<List<String>> b, List<String> s) {
+                Stream.concat(a.stream(), b.stream()).count();
+                two(a, b);
+                element(a, s);
+                new Merged<>(a, b);
+                any(a, b);
+              }
+              static <T extends @Nullable Object> void leastUpperBoundInASecondTypeArgument(
+                  Map<String, List<T>> a, Map<String, List<String>> b) {
+                maps(a, b);
               }
               static <T extends @Nullable Object> void assignedToAVar(
                   boolean c, List<T> a, List<String> b) {
@@ -6261,6 +6283,7 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.function.Consumer;
             import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
             import org.jspecify.annotations.Nullable;
             @NullMarked
             class Test<T extends @Nullable Object> {
@@ -6268,6 +6291,9 @@ public class WildcardTests extends NullAwayTestsBase {
                 Box<E> field = this;
                 Box<E> self() {
                   return this;
+                }
+                static <E extends @Nullable Object> Box<E> make() {
+                  return new Box<>();
                 }
                 void each(Consumer<? super E> c) {}
               }
@@ -6341,6 +6367,51 @@ public class WildcardTests extends NullAwayTestsBase {
                     // BUG: Diagnostic contains: Conditional expression must have type Box<? extends Object>
                     : b);
               }
+              static void takeCollection(Collection<? extends Object> c) {}
+              <L extends ArrayList<T>> void typeVariableThatExtendsAClass(L l) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires Object
+                takeCollection(l);
+              }
+              <L extends Runnable & List<T>> void typeVariableThatExtendsAnInterface(L l) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires Object
+                takeCollection(l);
+              }
+              static class Holder<E extends @Nullable Object> {
+                E value;
+                Holder(E value) {
+                  this.value = value;
+                }
+                void set(E value) {}
+              }
+              void captureThatExtendsAClass(Holder<? extends ArrayList<T>> h) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires Object
+                takeCollection(h.value);
+              }
+              void parameterDeclaredWithATypeVariableOfTheClass(Holder<Box<? extends Object>> h, Box<T> b) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
+                h.set(b);
+              }
+              void cloneOfAnArray(Box<T>[] boxes) {
+                // BUG: Diagnostic contains: incompatible nullability in nested wildcard upper bound for E of Box: source has T where target requires Object
+                Box<? extends Object>[] copy = boxes.clone();
+              }
+              @SafeVarargs
+              static <U> void takeAll(U u, Box<? extends Object>... boxes) {}
+              void variableArityParameterOfAnInferredCall(Box<Object> o, Box<T> b) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
+                takeAll("", o, b);
+              }
+              @NullUnmarked
+              static class UnmarkedBox<X> extends Box<X> {}
+              void staticMemberOfAnUnmarkedSubclass() {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
+                take(UnmarkedBox.<T>make());
+              }
+              void typedLambdaParameterOfADifferentType() {
+                Consumer<Box<? extends T>> c =
+                    // BUG: Diagnostic contains: Parameter has type Box<? extends @NonNull T>, but overridden method has parameter type Box<? extends T>
+                    (Box<? extends @NonNull T> b) -> {};
+              }
               void parameterWithTypeArgumentsOfItsOwn(List<T> in) {
                 // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has T where target requires Object
                 List<Object> copy = new ArrayList<>(in);
@@ -6363,6 +6434,7 @@ public class WildcardTests extends NullAwayTestsBase {
         .addSourceLines(
             "Test.java",
             """
+            import java.util.ArrayList;
             import java.util.List;
             import java.util.Optional;
             import java.util.function.Consumer;
@@ -6393,6 +6465,9 @@ public class WildcardTests extends NullAwayTestsBase {
               }
               void lambdaParameter(List<Box<T>> boxes) {
                 boxes.forEach(q -> take(q));
+              }
+              void wildcardOfTheTargetThatInferenceRepeats(List<Box<T>> boxes) {
+                List<Box<? extends Object>> copy = new ArrayList<>(boxes);
               }
               void lambdaParameterAsAReceiver(List<T> l, Consumer<Object> c) {
                 l.stream().map(x -> x).forEach(c);
@@ -6450,6 +6525,7 @@ public class WildcardTests extends NullAwayTestsBase {
             import java.util.Comparator;
             import java.util.List;
             import java.util.function.Function;
+            import org.jspecify.annotations.NonNull;
             import org.jspecify.annotations.NullMarked;
             import org.jspecify.annotations.NullUnmarked;
             import org.jspecify.annotations.Nullable;
@@ -6497,6 +6573,72 @@ public class WildcardTests extends NullAwayTestsBase {
                 public Box<Object> get() {
                   return new Box<>();
                 }
+              }
+              static class Base<E extends @Nullable Object> {
+                Box<E> field = new Box<>();
+                Box<E> method() {
+                  return field;
+                }
+                void accept(Box<? super E> b) {}
+              }
+              @NullUnmarked
+              static class UnmarkedSub<X> extends Base<X> {}
+              static class MarkedSub<X extends @Nullable Object> extends Base<X> {}
+              <V extends @Nullable Object> void memberInheritedThroughAnUnmarkedClass(
+                  UnmarkedSub<V> u, MarkedSub<V> m, Box<Object> b) {
+                take(u.field);
+                take(u.method());
+                u.accept(b);
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has V where target requires Object
+                take(m.field);
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has V where target requires Object
+                take(m.method());
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of V
+                m.accept(b);
+              }
+              static class InsideOfAnUnmarkedClass<V extends @Nullable Object> extends UnmarkedSub<V> {
+                void simpleNames(Box<Object> b) {
+                  take(field);
+                  take(method());
+                  accept(b);
+                }
+              }
+              static class InsideOfAMarkedClass<V extends @Nullable Object> extends MarkedSub<V> {
+                void simpleNames(Box<Object> b) {
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has V where target requires Object
+                  take(field);
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Box: source has V where target requires Object
+                  take(method());
+                  // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of V
+                  accept(b);
+                }
+              }
+              <V extends @Nullable Object> void supertypeInATypeArgument(
+                  Box<UnmarkedSub<V>> u, Box<MarkedSub<V>> m) {
+                Box<? extends Base<? extends Object>> b = u;
+                // BUG: Diagnostic contains: source has V where target requires Object
+                b = m;
+              }
+              <V extends @Nullable Object> void supertypeInAnArray(UnmarkedSub<V>[] u, MarkedSub<V>[] m) {
+                Base<? extends Object>[] b = u;
+                // BUG: Diagnostic contains: source has V where target requires Object
+                b = m;
+              }
+              interface Sink<E extends @Nullable Object> {
+                void put(Box<? extends E> b);
+              }
+              @NullUnmarked
+              interface UnmarkedSink<E> extends Sink<E> {}
+              interface MarkedSink<E extends @Nullable Object> extends Sink<E> {}
+              static <V extends @Nullable Object> void unmarkedSink(UnmarkedSink<V> s) {}
+              static <V extends @Nullable Object> void markedSink(MarkedSink<V> s) {}
+              <V extends @Nullable Object> void functionalInterface() {
+                Test.<V>unmarkedSink(Test::take);
+                UnmarkedSink<V> u = (Box<? extends @NonNull V> b) -> {};
+                // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends Object>
+                Test.<V>markedSink(Test::take);
+                // BUG: Diagnostic contains: Parameter has type Box<? extends @NonNull V>
+                MarkedSink<V> m = (Box<? extends @NonNull V> b) -> {};
               }
               static void take(Box<? extends Object> b) {}
               static <V extends @Nullable Object> void count(Function<Box<V>, Integer> f) {}
