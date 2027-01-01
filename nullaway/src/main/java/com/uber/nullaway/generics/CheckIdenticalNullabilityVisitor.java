@@ -784,6 +784,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     if (typeVar.tsym.equals(target.tsym)) {
       return true;
     }
+    if (!(typeVar instanceof Type.CapturedType) && !GenericsUtils.hasSubstitutedBound(typeVar)) {
+      return GenericsUtils.declaredBoundsReach(
+          typeVar.asElement(), target.asElement(), config, handler, state);
+    }
     if (GenericsUtils.useBoundIsNullableItself(typeVar, config, handler, state)) {
       return false;
     }

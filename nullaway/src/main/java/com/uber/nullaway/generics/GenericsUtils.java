@@ -43,10 +43,12 @@ import com.uber.nullaway.Nullness;
 import com.uber.nullaway.ResolvedMethodReference;
 import com.uber.nullaway.handlers.Handler;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeVariable;
@@ -620,7 +622,7 @@ public class GenericsUtils {
    * wrote, so its bound counts as the declared one.
    */
   @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // javac shares an unchanged bound
-  private static boolean hasSubstitutedBound(Type.TypeVar use) {
+  static boolean hasSubstitutedBound(Type.TypeVar use) {
     return !(use instanceof CapturedType)
         && use.getUpperBound() != ((TypeVariable) use.asElement().asType()).getUpperBound();
   }
@@ -667,6 +669,38 @@ public class GenericsUtils {
   }
 
   /**
+   * Returns whether the declared bounds of {@code typeVarElement} reach the type variable {@code
+   * target} with no explicitly nullable bound on the way, as {@link
+   * #declaredBoundIsExplicitlyNullable} decides for each of them. Every type variable reaches
+   * itself.
+   */
+  static boolean declaredBoundsReach(
+      Element typeVarElement, Element target, Config config, Handler handler, VisitorState state) {
+    return typeVariablesReached(typeVarElement, config, handler, state).contains(target);
+  }
+
+  /** Returns every target for which {@link #declaredBoundsReach} holds. */
+  private static Set<Element> typeVariablesReached(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, config, handler, state);
+    Set<Element> cached = cache == null ? null : cache.reached.get(typeVarElement);
+    if (cached != null) {
+      return cached;
+    }
+    Set<Element> result = Collections.newSetFromMap(new IdentityHashMap<>());
+    result.add(typeVarElement);
+    Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
+    if (upperBound.getKind() == TypeKind.TYPEVAR
+        && !declaredBoundIsExplicitlyNullable(typeVarElement, config, handler, state)) {
+      result.addAll(typeVariablesReached(upperBound.asElement(), config, handler, state));
+    }
+    if (cache != null) {
+      cache.reached.put(typeVarElement, result);
+    }
+    return result;
+  }
+
+  /**
    * The bound nullness of each declared type variable, computed once per compiler context, since
    * the code being checked can pass values of the same type variable to any number of calls.
    */
@@ -685,6 +719,9 @@ public class GenericsUtils {
     /** Results of {@link #typeVariableWithNullableBound}. */
     private final IdentityHashMap<Element, Optional<Element>> withNullableBound =
         new IdentityHashMap<>();
+
+    /** Results of {@link #typeVariablesReached}. */
+    private final IdentityHashMap<Element, Set<Element>> reached = new IdentityHashMap<>();
 
     private BoundNullness(Config config, Handler handler) {
       this.config = config;
@@ -716,6 +753,7 @@ public class GenericsUtils {
         cache.handler = handler;
         cache.nullable.clear();
         cache.withNullableBound.clear();
+        cache.reached.clear();
       }
       return cache;
     }

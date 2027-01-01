@@ -319,13 +319,22 @@ public class GenericInferencePerformanceTests {
               .that(
                   GenericsUtils.typeVariableWithNullableBound(typeVariable, config, handler, state))
               .isEqualTo(typeVariables.get(0));
+          assertWithMessage("type variables reached from %s, query %s", typeVariable, query)
+              .that(
+                  typeVariables.stream()
+                      .filter(target ->
+                          GenericsUtils.declaredBoundsReach(
+                              typeVariable, target, config, handler, state))
+                      .toList())
+              .isEqualTo(typeVariables.subList(0, typeVariables.indexOf(typeVariable) + 1));
         }
       }
-      // the nullness of a bound takes one visit per type variable, and so does the search for
-      // the declaration, which reads the @Nullable of A before it asks the handler
+      // each of the three queries takes one visit per type variable; only the nullness of a bound
+      // visits A, since the search for the declaration reads the @Nullable of A before it asks the
+      // handler, and the walk of the bounds ends at A, whose bound is a class
       assertWithMessage("links visited with %s", queriedWith)
           .that(visitedLinks.get())
-          .isEqualTo(typeVariables.size() + (typeVariables.size() - 1));
+          .isEqualTo(typeVariables.size() + 2 * (typeVariables.size() - 1));
     }
   }
 
