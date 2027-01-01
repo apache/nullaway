@@ -309,9 +309,7 @@ final class SyntacticRelations {
                   // cover the initializer once it moves into an assignment.
                   if (init == null
                       || !variable.getModifiers().getAnnotations().isEmpty()
-                      || variable.getType() == null
-                      || parsed.start(variable.getType()) < 0
-                      || parsed.textOf(variable.getType()).equals("var")
+                      || !AttributedRelations.hasWrittenType(parsed, variable)
                       || mayBeConstant(variable)
                       || (init instanceof NewArrayTree array && array.getType() == null)) {
                     return;

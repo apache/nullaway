@@ -18,8 +18,11 @@
 package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import com.google.common.collect.ImmutableList;
+import com.uber.nullaway.oracles.Relation.Change;
+import java.util.List;
 import java.util.stream.Stream;
 import org.junit.Test;
 
@@ -38,7 +41,9 @@ public class RelationsTest {
    * Returns the text of the single unit in the first variant of {@code relation} over {@code text}.
    */
   private static String rewritten(Relation relation, String text) {
-    return variants(relation, new Source("A.java", text)).get(0).get(0).text();
+    ImmutableList<ImmutableList<Source>> variants = variants(relation, new Source("A.java", text));
+    assertWithMessage("variants of %s for:\n%s", relation.name(), text).that(variants).isNotEmpty();
+    return variants.get(0).get(0).text();
   }
 
   @Test
@@ -1074,5 +1079,196 @@ public class RelationsTest {
         SyntacticRelations.PACKAGE_NULL_MARKED,
         new Source(
             pkg.replace('.', '/') + "/A.java", "package " + pkg + ";\n@NullMarked class A {}\n"));
+  }
+
+  @Test
+  public void parenthesesWrapEachKindOfExpressionButNoElementValueOrArrayInitializer() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.PARENTHESES,
+                """
+                class A {
+                  int x;
+                  A(int i) {}
+                  @SuppressWarnings(value = "x")
+                  int f(boolean b, int i) {
+                    if (b) x = i;
+                    while (b) x = 1;
+                    do { x = 2; } while (b);
+                    new A(i);
+                    int[] z = {1};
+                    return b ? i : 2;
+                  }
+                  enum E { P(1); E(int i) {} }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              int x;
+              A(int i) {}
+              @SuppressWarnings(value = "x")
+              int f(boolean b, int i) {
+                if ((b)) x = (i);
+                while ((b)) x = (1);
+                do { x = (2); } while ((b));
+                new A((i));
+                int[] z = {1};
+                return (b ? (i) : (2));
+              }
+              enum E { P((1)); E(int i) {} }
+            }
+            """);
+  }
+
+  @Test
+  public void splitDeclarationLeavesAVarDeclarationAndAnArrayInitializer() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.SPLIT_DECLARATION,
+                "class A { void f() { var v = 1; int[] a = {1}; int[] b = new int[] {1}; } }"))
+        .isEqualTo(
+            "class A { void f() { var v = 1; int[] a = {1}; int[] b ; b = new int[] {1}; } }");
+  }
+
+  @Test
+  public void packageNullMarkedLeavesASeedOfTwoPackages() {
+    assertThat(
+            variants(
+                SyntacticRelations.PACKAGE_NULL_MARKED,
+                new Source("p/A.java", "package p;\n@NullMarked class A {}\n"),
+                new Source("q/B.java", "package q;\n@NullMarked class B {}\n")))
+        .isEmpty();
+  }
+
+  @Test
+  public void packageNullMarkedLeavesASeedWithAPackageInfo() {
+    assertThat(
+            variants(
+                SyntacticRelations.PACKAGE_NULL_MARKED,
+                new Source("p/A.java", "package p;\n@NullMarked class A {}\n"),
+                new Source("p/package-info.java", "package p;\n")))
+        .isEmpty();
+  }
+
+  @Test
+  public void fileOrderReversesTheUnitsOfASeed() {
+    Source a = new Source("A.java", "class A {}");
+    Source b = new Source("B.java", "class B {}");
+    Source c = new Source("C.java", "class C {}");
+    assertThat(variants(SyntacticRelations.FILE_ORDER, a, b, c))
+        .containsExactly(ImmutableList.of(c, b, a));
+  }
+
+  @Test
+  public void fileOrderLeavesASeedOfOneUnit() {
+    assertThat(variants(SyntacticRelations.FILE_ORDER, new Source("A.java", "class A {}")))
+        .isEmpty();
+  }
+
+  /** Returns the text of the single unit {@code text} in each variant that makes the changes. */
+  private static List<String> changed(String text, Change... changes) {
+    Seed seed = new Seed("seed", ImmutableList.of(new Source("A.java", text)));
+    return Relation.variants(seed, List.of(changes), 2).stream().map(v -> v.get(0).text()).toList();
+  }
+
+  private static Change replace(int start, int end, String replacement) {
+    return Change.of(0, new TextEdit(start, end, replacement));
+  }
+
+  @Test
+  public void variantsWithOneChangeEachFollowTheOneWithAllUpToTheLimit() {
+    assertThat(changed("abc", replace(2, 3, "C"), replace(0, 1, "A"), replace(1, 2, "B")))
+        .containsExactly("ABC", "Abc", "aBc")
+        .inOrder();
+  }
+
+  @Test
+  public void aChangeInsideTheSpanAnotherReplacesIsDropped() {
+    assertThat(changed("abc", replace(1, 2, "B"), replace(0, 3, "xyz"))).containsExactly("xyz");
+  }
+
+  @Test
+  public void aVariantWithAnotherNumberOfLinesIsDropped() {
+    assertThat(changed("abc", replace(1, 1, "\n"), replace(2, 3, "C"))).containsExactly("abC");
+  }
+
+  @Test
+  public void aChangeWithoutAPositionIsDropped() {
+    assertThat(changed("abc", replace(-1, -1, "x"), replace(2, 3, "C"))).containsExactly("abC");
+  }
+
+  @Test
+  public void aLambdaWhoseMeaningDependsOnWhereItIsStaysALambda() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                """
+                class A {
+                  interface F { Object get(); }
+                  static class B<T> { B(T t, F f) {} }
+                  F usesThis = () -> this;
+                  F usesSuper = () -> super.hashCode();
+                  Object diamond = new B<>("", () -> "");
+                  Object explicit = new B<String>("", () -> "");
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              interface F { Object get(); }
+              static class B<T> { B(T t, F f) {} }
+              F usesThis = () -> this;
+              F usesSuper = () -> super.hashCode();
+              Object diamond = new B<>("", () -> "");
+              Object explicit = new B<String>("", new A.F() { @Override public java.lang.Object get() { return ""; } });
+            }
+            """);
+  }
+
+  @Test
+  public void anAnonymousClassDeclaresTheExceptionsOfTheInterfaceMethod() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                "class A { interface F { void run() throws java.io.IOException; }"
+                    + " F f = () -> { throw new java.io.IOException(); }; }"))
+        .isEqualTo(
+            "class A { interface F { void run() throws java.io.IOException; }"
+                + " F f = new A.F() { @Override public void run() throws java.io.IOException"
+                + " { throw new java.io.IOException(); } }; }");
+  }
+
+  @Test
+  public void castWrapsAPrimitiveAndLeavesAGenericTypeAndAnArrayCreation() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class A {
+                  int f(int i) { return i; }
+                  java.util.List<String> g(java.util.List<String> l) { return l; }
+                  int[] h() { return new int[1]; }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              int f(int i) { return (int) (i); }
+              java.util.List<String> g(java.util.List<String> l) { return l; }
+              int[] h() { return new int[1]; }
+            }
+            """);
+  }
+
+  @Test
+  public void aUnitWhosePathEndsWithThePathOfAnotherIsToldApart() {
+    Source unnamed = new Source("A.java", "class A { int f(int i) { return i; } }");
+    Source named = new Source("p/A.java", "package p; class A { long g(long l) { return l; } }");
+    assertThat(variants(AttributedRelations.CAST, unnamed, named).get(0))
+        .containsExactly(
+            unnamed.withText("class A { int f(int i) { return (int) (i); } }"),
+            named.withText("package p; class A { long g(long l) { return (long) (l); } }"))
+        .inOrder();
   }
 }

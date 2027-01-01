@@ -294,7 +294,7 @@ final class AttributedRelations {
   /**
    * Returns whether {@code variable} is declared with a type, as opposed to {@code var} or none.
    */
-  private static boolean hasWrittenType(ParsedUnit parsed, VariableTree variable) {
+  static boolean hasWrittenType(ParsedUnit parsed, VariableTree variable) {
     Tree type = variable.getType();
     // javac 25 gives the type of a var parameter a start position and no end position.
     return type != null
