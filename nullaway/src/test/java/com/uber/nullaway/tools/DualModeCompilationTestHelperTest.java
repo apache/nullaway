@@ -392,4 +392,42 @@ public class DualModeCompilationTestHelperTest {
     runExpectingNoSkip(helper);
     assertThrows(IllegalStateException.class, helper::doTest);
   }
+
+  @Test
+  public void bytecodeModeKeepsSourcesWithTheSamePathApart() {
+    runExpectingNoSkip(
+        DualModeCompilationTestHelper.newInstance(NullAway.class, getClass(), TestMode.BYTECODE)
+            .setArgs(List.of("-XepOpt:NullAway:OnlyNullMarked=true"))
+            .addSourceLines(
+                "package-info.java", "@org.jspecify.annotations.NullMarked package com.a;")
+            .addSourceLines(
+                "Dep.java", "package com.a; public class Dep { public void take(Object o) {} }")
+            .addSourceLines(
+                "package-info.java", "@org.jspecify.annotations.NullMarked package com.b;")
+            .addSourceLines(
+                "Dep.java", "package com.b; public class Dep { public void take(Object o) {} }")
+            .addSourceLines(
+                "Test.java",
+                """
+                package com.uber;
+                @org.jspecify.annotations.NullMarked
+                class Test {
+                  void f(com.a.Dep a, com.b.Dep b) {
+                    // BUG: Diagnostic contains: passing @Nullable parameter
+                    a.take(null);
+                    // BUG: Diagnostic contains: passing @Nullable parameter
+                    b.take(null);
+                  }
+                }
+                """));
+  }
+
+  @Test
+  public void bytecodeModeAcceptsAnAbsoluteSourcePath() {
+    runExpectingNoSkip(
+        snippetStartingWith(
+                TestMode.BYTECODE, "/com/uber/Dep.java", "package com.uber; public class Dep {}")
+            .addSourceLines(
+                "/com/uber/Test.java", "package com.uber; class Test { Dep d = new Dep(); }"));
+  }
 }

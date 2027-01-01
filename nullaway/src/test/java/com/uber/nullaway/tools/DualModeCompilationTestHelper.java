@@ -348,7 +348,12 @@ public final class DualModeCompilationTestHelper {
     try {
       Files.createDirectories(classes);
       for (TestSource source : dependencies) {
-        Path file = sourceDir.resolve(source.path());
+        // A directory per source keeps two sources with one path apart, and the file name alone
+        // keeps an absolute path inside the working directory.
+        Path file =
+            sourceDir
+                .resolve(Integer.toString(files.size()))
+                .resolve(Path.of(source.path()).getFileName());
         Files.createDirectories(file.getParent());
         Files.writeString(file, source.content(), UTF_8);
         files.add(file);
