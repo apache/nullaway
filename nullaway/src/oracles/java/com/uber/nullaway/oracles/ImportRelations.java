@@ -220,7 +220,7 @@ final class ImportRelations {
    */
   private static List<ClassChange> qualifiedNameChanges(
       int unitIndex, ParsedUnit parsed, CompilationUnitTree unit, Trees trees) {
-    Set<Tree> afterDeclarationAnnotations = typesAfterModifierAnnotations(unit);
+    Set<Tree> afterDeclarationAnnotations = namesAfterModifierAnnotations(unit);
     Map<String, Set<TextEdit>> sites = new LinkedHashMap<>();
     new TreePathScanner<Void, Void>() {
       @Override
@@ -237,7 +237,11 @@ final class ImportRelations {
       public Void visitIdentifier(IdentifierTree tree, Void unused) {
         TypeElement type = topLevelClass(trees.getElement(getCurrentPath()));
         int start = parsed.start(tree);
-        if (type == null || afterDeclarationAnnotations.contains(tree) || start < 0) {
+        // javac gives an enum constant a type tree that names the enum and starts at the constant.
+        if (type == null
+            || afterDeclarationAnnotations.contains(tree)
+            || start < 0
+            || !parsed.text().startsWith(tree.getName().toString(), start)) {
           return null;
         }
         String qualified = type.getQualifiedName().toString();
@@ -322,10 +326,11 @@ final class ImportRelations {
   }
 
   /**
-   * Returns the base type trees of declarations whose modifiers carry annotations: a package name
-   * may not follow a type-use annotation there, and the declaration annotations cannot move.
+   * Returns, for each declaration whose modifiers carry annotations, the first identifier of its
+   * type, such as {@code Outer} in {@code @Nullable Outer.Inner[]}: a package name may not follow a
+   * type-use annotation there, and the declaration annotations cannot move.
    */
-  private static Set<Tree> typesAfterModifierAnnotations(CompilationUnitTree unit) {
+  private static Set<Tree> namesAfterModifierAnnotations(CompilationUnitTree unit) {
     Set<Tree> result = new HashSet<>();
     new TreePathScanner<Void, Void>() {
       @Override
@@ -344,15 +349,22 @@ final class ImportRelations {
         if (modifiers.getAnnotations().isEmpty()) {
           return;
         }
-        Tree base = type;
-        while (base instanceof ParameterizedTypeTree || base instanceof ArrayTypeTree) {
-          base =
-              base instanceof ParameterizedTypeTree parameterized
-                  ? parameterized.getType()
-                  : ((ArrayTypeTree) base).getType();
+        Tree first = type;
+        while (first != null && !(first instanceof IdentifierTree)) {
+          if (first instanceof AnnotatedTypeTree annotated) {
+            first = annotated.getUnderlyingType();
+          } else if (first instanceof ParameterizedTypeTree parameterized) {
+            first = parameterized.getType();
+          } else if (first instanceof ArrayTypeTree array) {
+            first = array.getType();
+          } else if (first instanceof MemberSelectTree select) {
+            first = select.getExpression();
+          } else {
+            first = null;
+          }
         }
-        if (base != null) {
-          result.add(base);
+        if (first != null) {
+          result.add(first);
         }
       }
     }.scan(new TreePath(unit), null);

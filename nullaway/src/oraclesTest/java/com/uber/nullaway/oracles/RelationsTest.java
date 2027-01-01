@@ -990,4 +990,68 @@ public class RelationsTest {
                 new Source("A.java", "class A { boolean f() { return null == null; } }")))
         .isEmpty();
   }
+
+  @Test
+  public void qualifiedNamesLeaveOnlyTheFirstNameAfterAnAnnotationInTheModifiers() {
+    assertThat(
+            rewritten(
+                ImportRelations.QUALIFIED_NAMES,
+                """
+                package p;
+                import java.util.*;
+                import javax.annotation.Nullable;
+                class A {
+                  class Inner {}
+                  @Nullable String plain;
+                  @Nullable List<String> generic;
+                  @Nullable String[] array;
+                  @Nullable String @Use [] annotatedArray;
+                  @Nullable A.Inner inner;
+                  void f(@Nullable String @Use ... varargs) {}
+                }
+                @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)
+                @interface Use {}
+                """))
+        .isEqualTo(
+            """
+            package p;
+            import java.util.*;
+            import javax.annotation.Nullable;
+            class A {
+              class Inner {}
+              @javax.annotation.Nullable String plain;
+              @javax.annotation.Nullable List<java.lang.String> generic;
+              @javax.annotation.Nullable String[] array;
+              @javax.annotation.Nullable String @p.Use [] annotatedArray;
+              @javax.annotation.Nullable A.Inner inner;
+              void f(@javax.annotation.Nullable String @p.Use ... varargs) {}
+            }
+            @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)
+            @interface Use {}
+            """);
+  }
+
+  @Test
+  public void qualifiedNamesLeaveTheConstantsOfAnEnum() {
+    assertThat(
+            rewritten(
+                ImportRelations.QUALIFIED_NAMES,
+                """
+                package p;
+                enum E {
+                  A, B(""), C { E e; };
+                  E() {}
+                  E(String s) {}
+                }
+                """))
+        .isEqualTo(
+            """
+            package p;
+            enum E {
+              A, B(""), C { p.E e; };
+              E() {}
+              E(java.lang.String s) {}
+            }
+            """);
+  }
 }
