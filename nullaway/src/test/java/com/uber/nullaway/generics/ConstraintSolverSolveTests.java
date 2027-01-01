@@ -446,11 +446,10 @@ public class ConstraintSolverSolveTests extends NullAwayTestsBase {
       assertThat(result.inferredTypes()).hasSize(declarations.size());
       result
           .inferredTypes()
-          .forEach(
-              (variable, type) -> {
-                Type expected = shapes.get(variable.typeVariable());
-                assertThat(state.getTypes().isSameType(type, expected)).isTrue();
-              });
+          .forEach((variable, type) -> {
+            Type expected = shapes.get(variable.typeVariable());
+            assertThat(state.getTypes().isSameType(type, expected)).isTrue();
+          });
       assertThat(reads.get()).isGreaterThan(0);
       assertThat(reads.get()).isAtMost(budget);
       checkMaterializedLowers(tree, method, solver);
@@ -860,13 +859,12 @@ public class ConstraintSolverSolveTests extends NullAwayTestsBase {
     private static void assertCertifiedProper(Solution result) {
       result
           .inferredTypes()
-          .forEach(
-              (variable, type) -> {
-                if (!result.incompleteVariables().contains(variable)
-                    && !result.inconsistentVariables().contains(variable)) {
-                  assertProper(type, "inferred type");
-                }
-              });
+          .forEach((variable, type) -> {
+            if (!result.incompleteVariables().contains(variable)
+                && !result.inconsistentVariables().contains(variable)) {
+              assertProper(type, "inferred type");
+            }
+          });
     }
 
     /**

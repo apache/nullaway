@@ -138,16 +138,15 @@ public final class GenericsChecks {
       this.polyNullnessByInvocation = polyNullnessByInvocation;
       solution
           .inferredTypes()
-          .forEach(
-              (variable, type) -> {
-                SiteTypes siteTypes =
-                    typesBySite.computeIfAbsent(variable.site(), unused -> new SiteTypes());
-                siteTypes.candidates.put(variable.typeVariable(), type);
-                if (!solution.incompleteVariables().contains(variable)
-                    && !solution.inconsistentVariables().contains(variable)) {
-                  siteTypes.substitutionVariables.add(variable.typeVariable());
-                }
-              });
+          .forEach((variable, type) -> {
+            SiteTypes siteTypes =
+                typesBySite.computeIfAbsent(variable.site(), unused -> new SiteTypes());
+            siteTypes.candidates.put(variable.typeVariable(), type);
+            if (!solution.incompleteVariables().contains(variable)
+                && !solution.inconsistentVariables().contains(variable)) {
+              siteTypes.substitutionVariables.add(variable.typeVariable());
+            }
+          });
     }
 
     /** Returns only complete, consistent type arguments for this site. */
@@ -1395,7 +1394,7 @@ public final class GenericsChecks {
   /** Creates a solver for Java type constraints and modeled PolyNull qualifiers. */
   private ConstraintSolver makeSolver(VisitorState state, NullAway analysis) {
     return new PolyNullInference.Solver(
-            new ConstraintSolverImpl(config, state, analysis), state, config, handler);
+        new ConstraintSolverImpl(config, state, analysis), state, config, handler);
   }
 
   /**
@@ -1443,26 +1442,26 @@ public final class GenericsChecks {
     }
     Map<Element, Type> typeVarNullability = successResult.typeVarNullabilityForSite(callTree);
     Map<Element, Type> fullTypes = successResult.fullTypesForSite(callTree);
-      Type inferredCallType =
-          TypeSubstitutionUtils.updateTypeWithInferredTypes(
-              typeAtCallSite,
-              inferenceCall.resultTemplate(),
-              typeVarNullability,
-              fullTypes,
-              state,
-              config);
+    Type inferredCallType =
+        TypeSubstitutionUtils.updateTypeWithInferredTypes(
+            typeAtCallSite,
+            inferenceCall.resultTemplate(),
+            typeVarNullability,
+            fullTypes,
+            state,
+            config);
     if (callTree instanceof MethodInvocationTree invocationTree) {
-        Nullness polyNullness = successResult.polyNullnessByInvocation.get(invocationTree);
-        if (polyNullness != null) {
-          inferredCallType =
-              PolyNullInference.applyToReturnType(
-                  inferredCallType,
-                  handler.onGetPolyNullLocations(ASTHelpers.getSymbol(invocationTree), state),
-                  polyNullAnnotationType(polyNullness, state));
-        }
+      Nullness polyNullness = successResult.polyNullnessByInvocation.get(invocationTree);
+      if (polyNullness != null) {
+        inferredCallType =
+            PolyNullInference.applyToReturnType(
+                inferredCallType,
+                handler.onGetPolyNullLocations(ASTHelpers.getSymbol(invocationTree), state),
+                polyNullAnnotationType(polyNullness, state));
       }
-      return inferredCallType;
     }
+    return inferredCallType;
+  }
 
   /**
    * Runs inference for a generic call, side-effecting the {@link #inferenceResultsBySite} map with
@@ -1520,7 +1519,7 @@ public final class GenericsChecks {
             allInferenceSites,
             polyNullContexts,
             path,
-                          state,
+            state,
             calledFromDataflow);
       }
       return successResult;
@@ -1578,27 +1577,26 @@ public final class GenericsChecks {
           successResult.typeVarNullabilityForSite(inferredExpression);
       Map<Element, Type> fullTypes = successResult.fullTypesForSite(inferredExpression);
       new InvocationArguments((ExpressionTree) inferredExpression, callMethodType)
-          .forEach(
-              (argumentWithParentheses, argPos, formalParamType, unused) -> {
-                ExpressionTree argument = ASTHelpers.stripParentheses(argumentWithParentheses);
-                if (argument instanceof LambdaExpressionTree
-                    || argument instanceof MemberReferenceTree) {
-                  Type polyExprTreeType = ASTHelpers.getType(argument);
-                  if (polyExprTreeType != null) {
-                    Type formalParamGroundTargetType =
-                        GenericsUtils.groundTargetType(formalParamType, state, config, handler);
-                    Type typeWithInferredNullability =
-                        TypeSubstitutionUtils.updateTypeWithInferredTypes(
-                            polyExprTreeType,
-                            formalParamGroundTargetType,
-                            argumentTypes,
-                            fullTypes,
-                            state,
-                            config);
-                    inferredPolyExpressionTypes.put(argument, typeWithInferredNullability);
-                  }
-                }
-              });
+          .forEach((argumentWithParentheses, argPos, formalParamType, unused) -> {
+            ExpressionTree argument = ASTHelpers.stripParentheses(argumentWithParentheses);
+            if (argument instanceof LambdaExpressionTree
+                || argument instanceof MemberReferenceTree) {
+              Type polyExprTreeType = ASTHelpers.getType(argument);
+              if (polyExprTreeType != null) {
+                Type formalParamGroundTargetType =
+                    GenericsUtils.groundTargetType(formalParamType, state, config, handler);
+                Type typeWithInferredNullability =
+                    TypeSubstitutionUtils.updateTypeWithInferredTypes(
+                        polyExprTreeType,
+                        formalParamGroundTargetType,
+                        argumentTypes,
+                        fullTypes,
+                        state,
+                        config);
+                inferredPolyExpressionTypes.put(argument, typeWithInferredNullability);
+              }
+            }
+          });
     }
   }
 
@@ -1697,16 +1695,15 @@ public final class GenericsChecks {
     }
     List<ExpressionTree> matches = new ArrayList<>();
     new InvocationArguments(site, signature)
-        .forEach(
-            (argument, position, parameter, unused) -> {
-              if (parameter instanceof Type.TypeVar parameterVariable
-                  && parameterVariable.tsym.equals(variable)) {
-                ExpressionTree source = findBoundViolationSource(argument, lower, state);
-                if (source != null) {
-                  matches.add(source);
-                }
-              }
-            });
+        .forEach((argument, position, parameter, unused) -> {
+          if (parameter instanceof Type.TypeVar parameterVariable
+              && parameterVariable.tsym.equals(variable)) {
+            ExpressionTree source = findBoundViolationSource(argument, lower, state);
+            if (source != null) {
+              matches.add(source);
+            }
+          }
+        });
     return matches.size() == 1 ? matches.get(0) : null;
   }
 
@@ -1823,7 +1820,7 @@ public final class GenericsChecks {
       // Restore superclass bounds while keeping synthetic anonymous-class constructor variables
       // for registration and javac attribution.
       executable =
-              TypeSubstitutionUtils.restoreMemberDeclarationBounds(
+          TypeSubstitutionUtils.restoreMemberDeclarationBounds(
               state.getTypes(), executable, declaration, config);
     }
     return new ResolvedCall(site, declaration, executable);
@@ -3367,8 +3364,7 @@ public final class GenericsChecks {
     new InvocationArguments(tree, finalMethodType)
         .forEach((currentActualParam, argPos, formalParameter, unused) -> {
           FailedFormal failedFormal = formalsWithFailedInference.get(currentActualParam);
-          ExpressionTree actualWithoutParentheses =
-              ASTHelpers.stripParentheses(currentActualParam);
+          ExpressionTree actualWithoutParentheses = ASTHelpers.stripParentheses(currentActualParam);
           if (failedFormal != null
               && ((failedFormal.declaration() instanceof Type.TypeVar variable
                       && failedFormal.variables().contains(variable.tsym))
@@ -3605,13 +3601,12 @@ public final class GenericsChecks {
 
     Map<ExpressionTree, FailedFormal> arguments = new LinkedHashMap<>();
     new InvocationArguments(call, method.type.asMethodType())
-        .forEach(
-            (argument, position, formal, unused) -> {
-              if ((failure.nestedBoundViolation() || hasUntouchedInferenceCall(argument, failure))
-                  && TypeVarWithSymbolCollector.containsAny(formal, variables::contains)) {
-                arguments.put(argument, new FailedFormal(formal, variables));
-              }
-            });
+        .forEach((argument, position, formal, unused) -> {
+          if ((failure.nestedBoundViolation() || hasUntouchedInferenceCall(argument, failure))
+              && TypeVarWithSymbolCollector.containsAny(formal, variables::contains)) {
+            arguments.put(argument, new FailedFormal(formal, variables));
+          }
+        });
     return Collections.unmodifiableMap(arguments);
   }
 

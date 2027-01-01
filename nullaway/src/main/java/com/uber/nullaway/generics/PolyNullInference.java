@@ -387,19 +387,18 @@ final class PolyNullInference {
       Map<Element, Type.TypeVar> fresh =
           delegate.registerInferenceVariables(
               site, typeVariables, bounds, markedBounds, instantiations);
-      fresh.forEach(
-          (declaration, type) -> {
-            InferenceVariable variable = new InferenceVariable(declaration, site);
-            variables.put(type.asElement(), variable);
-            freshVariables.put(variable, type);
-            Type shape = instantiations.get(declaration);
-            if (shape != null) {
-              shapes.put(type.asElement(), shape);
-            }
-            if (declaration instanceof PolyNullVariableSymbol) {
-              polySymbols.add(type.asElement());
-            }
-          });
+      fresh.forEach((declaration, type) -> {
+        InferenceVariable variable = new InferenceVariable(declaration, site);
+        variables.put(type.asElement(), variable);
+        freshVariables.put(variable, type);
+        Type shape = instantiations.get(declaration);
+        if (shape != null) {
+          shapes.put(type.asElement(), shape);
+        }
+        if (declaration instanceof PolyNullVariableSymbol) {
+          polySymbols.add(type.asElement());
+        }
+      });
       return fresh;
     }
 

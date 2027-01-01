@@ -125,7 +125,7 @@ final class JavacInstantiations {
         if (declaration
             != null) { // mutant: equivalent RemoveConditionalMutator_EQUAL_IF -- collectVariables
           // ignores null
-        rejectVariables(declaration);
+          rejectVariables(declaration);
         }
         return;
       }
@@ -170,7 +170,7 @@ final class JavacInstantiations {
       if (variables.contains(symbol)) {
         if (attributed == null) {
           reject(symbol);
-      } else {
+        } else {
           record(symbol, attributed);
         }
       }
@@ -260,7 +260,7 @@ final class JavacInstantiations {
         instantiations.put(variable, attributed);
       } else if (!sameShape(previous, attributed, new IdentityHashMap<>())) {
         reject(variable);
-        }
+      }
     }
 
     /** Permanently removes all listed variables occurring in a mismatched declaration subtree. */
@@ -320,14 +320,14 @@ final class JavacInstantiations {
     /** Compares exact nominal shapes, without subtype alignment or annotation comparisons. */
     private boolean sameShape(Type left, Type right, Map<Type, Set<Type>> compared) {
       if (!markPairVisited(compared, left, right)) {
-            return true;
-          }
+        return true;
+      }
       if (left instanceof CapturedType || right instanceof CapturedType) {
         // Distinct captures cannot be equated just because their bounds happen to agree.
         return left instanceof CapturedType
             && right instanceof CapturedType
             && variableSymbol((TypeVar) left).equals(variableSymbol((TypeVar) right));
-        }
+      }
       if (left instanceof TypeVar || right instanceof TypeVar) {
         return left instanceof TypeVar leftVariable
             && right instanceof TypeVar rightVariable
@@ -362,9 +362,9 @@ final class JavacInstantiations {
       }
       for (int i = 0; i < left.size(); i++) {
         if (!sameShape(left.get(i), right.get(i), compared)) {
-      return false;
-    }
-  }
+          return false;
+        }
+      }
       return true;
     }
   }

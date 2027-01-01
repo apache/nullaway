@@ -648,7 +648,6 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
       }
     }
 
-
     // Validation must not depend on whether candidate construction can unfold a cycle or merge
     // the lower bounds into a single annotation source.
     declarationBoundFallbacks.clear();
@@ -808,13 +807,12 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
               && st.nullness == NullnessState.UNKNOWN
               && !bounds.lower().isEmpty()
               && resolvedSources.stream()
-                  .anyMatch(
-                      source ->
-                          source instanceof TypeVar
-                              && !(source instanceof CapturedType)
-                              && source.tsym.equals(shape.tsym)
-                              && !GenericsUtils.isAnnotatedAsNullable(source, config)
-                              && !GenericsUtils.isAnnotatedAsNonNull(source, config));
+                  .anyMatch(source ->
+                      source instanceof TypeVar
+                          && !(source instanceof CapturedType)
+                          && source.tsym.equals(shape.tsym)
+                          && !GenericsUtils.isAnnotatedAsNullable(source, config)
+                          && !GenericsUtils.isAnnotatedAsNonNull(source, config));
       Type candidate = null;
       for (Type resolved : resolvedSources) {
         Type evidence =
@@ -934,12 +932,11 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
       Set<InferenceVariable> incomplete,
       Set<InferenceVariable> inconsistent) {
     Map<Element, Type> replacements = new LinkedHashMap<>();
-    inferenceVariables.forEach(
-        (symbol, variable) -> {
-          if (!incomplete.contains(variable) && !inconsistent.contains(variable)) {
-            replacements.put(symbol, castToNonNull(result.get(variable)));
-          }
-        });
+    inferenceVariables.forEach((symbol, variable) -> {
+      if (!incomplete.contains(variable) && !inconsistent.contains(variable)) {
+        replacements.put(symbol, castToNonNull(result.get(variable)));
+      }
+    });
     for (InferenceVariable variable : vars.keySet()) {
       Type shape = javacInstantiations.get(variable);
       if (shape != null) {
