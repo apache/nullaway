@@ -6529,4 +6529,139 @@ public class WildcardTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void aTypeVariableIsJudgedByTheBoundItHasInTheSubclass() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Collection;
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              interface Repo<T extends @Nullable Object> {
+                <S extends T> List<? extends Object> saveAll(List<S> in);
+              }
+              static class OfAClass implements Repo<String> {
+                @Override
+                public <S extends String> List<S> saveAll(List<S> in) {
+                  return in;
+                }
+              }
+              static class OfATypeVariable<V extends @Nullable Object> implements Repo<V> {
+                @Override
+                // BUG: Diagnostic contains: Method returns List<S>, but overridden method returns List<? extends Object>
+                public <S extends V> List<S> saveAll(List<S> in) {
+                  return in;
+                }
+              }
+              static class OfANullableClass implements Repo<@Nullable String> {
+                @Override
+                // BUG: Diagnostic contains: Method returns List<S>, but overridden method returns List<? extends Object>
+                public <S extends @Nullable String> List<S> saveAll(List<S> in) {
+                  return in;
+                }
+              }
+              interface Chain<T extends @Nullable Object> {
+                <R extends T, S extends R> List<? extends Object> last(List<S> in);
+              }
+              static class ChainOfATypeVariable<V extends @Nullable Object> implements Chain<V> {
+                @Override
+                // BUG: Diagnostic contains: Method returns List<S>, but overridden method returns List<? extends Object>
+                public <R extends V, S extends R> List<S> last(List<S> in) {
+                  return in;
+                }
+              }
+              interface Wrapper<V extends @Nullable Object> {
+                <U extends V> Box<? extends V> wrap(U u);
+              }
+              static class WrapperOfObject implements Wrapper<Object> {
+                @Override
+                public <U> Box<U> wrap(U u) {
+                  return new Box<>();
+                }
+              }
+              interface Graph<N extends @Nullable Object> {
+                <M extends N> Collection<? super M> collect(Class<M> t);
+              }
+              static class NumberGraph implements Graph<Number> {
+                @Override
+                public <M extends Number> Collection<Number> collect(Class<M> t) {
+                  throw new UnsupportedOperationException();
+                }
+              }
+              static class NullableGraph<W> implements Graph<@Nullable W> {
+                @Override
+                // BUG: Diagnostic contains: Method returns Collection<W>, but overridden method returns Collection<? super M>
+                public <M extends @Nullable W> Collection<W> collect(Class<M> t) {
+                  throw new UnsupportedOperationException();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aTypeVariableIsJudgedByTheBoundItHasInTheFunctionalInterfaceType() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              interface Gen<V extends @Nullable Object> {
+                <U extends V> void accept(Box<U> b);
+              }
+              interface Chain<V extends @Nullable Object> {
+                <U extends V, W extends U> void accept(Box<W> b);
+              }
+              static void takeNonNull(Box<? extends Object> b) {}
+              static void ofAClass(Gen<Object> g) {}
+              static void ofANullableClass(Gen<@Nullable Object> g) {}
+              static void chainOfAClass(Chain<Object> c) {}
+              static void chainOfANullableClass(Chain<@Nullable Object> c) {}
+              static void test() {
+                ofAClass(Test::takeNonNull);
+                // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends Object>
+                ofANullableClass(Test::takeNonNull);
+                chainOfAClass(Test::takeNonNull);
+                // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends Object>
+                chainOfANullableClass(Test::takeNonNull);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aCapturedTypeVariableIsJudgedByItsDeclaredBound() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static <E extends @Nullable Object> void drain(Box<? super E> sink, Box<E> source) {}
+              static <T extends @Nullable Object> void nullableBound(Box<? extends T> source, Box<Object> sink) {
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of capture of ?
+                drain(sink, source);
+              }
+              static <T> void nonNullBound(Box<? extends T> source, Box<Object> sink) {
+                drain(sink, source);
+              }
+            }
+            """)
+        .doTest();
+  }
 }

@@ -683,7 +683,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    *
    * <ul>
    *   <li>a type variable whose bound is not explicitly nullable, as {@link
-   *       GenericsUtils#boundIsExplicitlyNullable} decides;
+   *       GenericsUtils#useBoundIsExplicitlyNullable} decides;
    *   <li>an intersection with a null-exclusive explicit element, as the bound of a capture or the
    *       least upper bound of the branches of a conditional expression can be;
    *   <li>any other type: a class or an array.
@@ -695,8 +695,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       case MINUS_NULL, UNSPECIFIED -> true;
       case NO_CHANGE -> {
         if (type instanceof Type.TypeVar typeVar) {
-          yield !GenericsUtils.boundIsExplicitlyNullable(
-              typeVar.asElement(), config, handler, state);
+          yield !GenericsUtils.useBoundIsExplicitlyNullable(typeVar, config, handler, state);
         }
         if (type instanceof Type.IntersectionClassType intersection) {
           yield intersection.getExplicitComponents().stream()
@@ -708,13 +707,13 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
   }
 
   /**
-   * Returns whether the type reaches the type variable {@code target} through declared upper bounds
-   * none of which is explicitly nullable: the specification's nullness-subtype-establishing path,
-   * which makes {@code S} a subtype of {@code T} for {@code <S extends T>} and {@code <S
-   * extends @NonNull T>} but not for {@code <S extends @Nullable T>}. The path may pass through any
-   * element of an intersection, so a capture bounded by {@code T & @Nullable Runnable} reaches
-   * {@code T}. Returns {@code false} where no chain of bounds reaches {@code target}, as for a
-   * {@code target} declared by another method.
+   * Returns whether the type reaches the type variable {@code target} through upper bounds none of
+   * which is explicitly nullable: the specification's nullness-subtype-establishing path, which
+   * makes {@code S} a subtype of {@code T} for {@code <S extends T>} and {@code <S extends @NonNull
+   * T>} but not for {@code <S extends @Nullable T>}. The path may pass through any element of an
+   * intersection, so a capture bounded by {@code T & @Nullable Runnable} reaches {@code T}. Returns
+   * {@code false} where no chain of bounds reaches {@code target}, as for a {@code target} declared
+   * by another method.
    */
   private boolean hasSubtypeEstablishingPath(
       Type type, NullnessOperator operator, Type.TypeVar target) {
@@ -732,8 +731,7 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
     if (typeVar.tsym.equals(target.tsym)) {
       return true;
     }
-    if (GenericsUtils.declaredBoundIsExplicitlyNullable(
-        typeVar.asElement(), config, handler, state)) {
+    if (GenericsUtils.useBoundIsNullableItself(typeVar, config, handler, state)) {
       return false;
     }
     return hasSubtypeEstablishingPath(typeVar.getUpperBound(), NullnessOperator.NO_CHANGE, target);

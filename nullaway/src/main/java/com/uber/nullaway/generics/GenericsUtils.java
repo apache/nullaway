@@ -568,6 +568,56 @@ public class GenericsUtils {
   }
 
   /**
+   * Returns true if the upper bound of {@code use}, which substitution may have changed from the
+   * declared one, is explicitly nullable as {@link #typeVariableWithNullableBound} defines it for a
+   * declared bound. In {@code Repo<String>}, the {@code S} of a method {@code <S extends T>} has
+   * the bound {@code String}, whatever the bound of {@code T}.
+   */
+  static boolean useBoundIsExplicitlyNullable(
+      Type.TypeVar use, Config config, Handler handler, VisitorState state) {
+    if (!hasSubstitutedBound(use)) {
+      return boundIsExplicitlyNullable(use.asElement(), config, handler, state);
+    }
+    Type bound = use.getUpperBound();
+    return useBoundIsNullableItself(use, config, handler, state)
+        || (bound instanceof Type.TypeVar typeVariable
+            && !isAnnotatedAsNonNull(bound, config)
+            && useBoundIsExplicitlyNullable(typeVariable, config, handler, state));
+  }
+
+  /**
+   * Returns true if the upper bound of {@code use} is annotated {@code @Nullable}, or a library
+   * model makes it nullable. Unlike {@link #useBoundIsExplicitlyNullable}, this does not follow a
+   * bound that is itself a type variable.
+   */
+  static boolean useBoundIsNullableItself(
+      Type.TypeVar use, Config config, Handler handler, VisitorState state) {
+    Type bound = use.getUpperBound();
+    if (hasSubstitutedBound(use)) {
+      if (hasNullnessAnnotation(bound, config)) {
+        return isAnnotatedAsNullable(bound, config);
+      }
+      // substitution drops the annotation of a declared bound it leaves as it is
+      Type declaredBound = (Type) ((TypeVariable) use.asElement().asType()).getUpperBound();
+      if (!state.getTypes().isSameType(bound, declaredBound)) {
+        return libraryModelMakesBoundNullable(use.asElement(), handler, state);
+      }
+    }
+    return declaredBoundIsExplicitlyNullable(use.asElement(), config, handler, state);
+  }
+
+  /**
+   * Returns true if the bound of {@code use} is not the one its declaration has. A capture has no
+   * declaration, and the bound that inference gives it can carry a {@code @NonNull} that nobody
+   * wrote, so its bound counts as the declared one.
+   */
+  @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // javac shares an unchanged bound
+  private static boolean hasSubstitutedBound(Type.TypeVar use) {
+    return !(use instanceof CapturedType)
+        && use.getUpperBound() != ((TypeVariable) use.asElement().asType()).getUpperBound();
+  }
+
+  /**
    * Returns the type variable whose declared bound makes the bound of {@code typeVarElement}
    * explicitly nullable, or {@code null} where that bound is not explicitly nullable.
    *
