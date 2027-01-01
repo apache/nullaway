@@ -909,7 +909,7 @@ public final class GenericsChecks {
             /* preserveRaw= */ false);
     return receiverType == null
         ? withDeclaredAnnotations
-        : getFieldTarget(receiverType, field, withDeclaredAnnotations, state).type();
+        : getFieldType(receiverType, field, withDeclaredAnnotations, state);
   }
 
   /**
@@ -5438,9 +5438,8 @@ public final class GenericsChecks {
   }
 
   /**
-   * Returns the location of {@code field} as a member of {@code receiverType}. Its type is {@code
-   * javacType} with the annotations restored that {@link TypeSubstitutionUtils#memberType} keeps,
-   * so it holds the same captures as the expression whose type javac computed.
+   * Returns the location of {@code field} as a member of {@code receiverType}. Its type holds the
+   * same captures as {@code javacType}.
    *
    * @param receiverType the type of the receiver of the field access
    * @param field an instance field
@@ -5449,13 +5448,20 @@ public final class GenericsChecks {
    */
   public ValueTarget getFieldTarget(
       Type receiverType, Symbol field, Type javacType, VisitorState state) {
-    return ValueTarget.of(
-        TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
-            TypeSubstitutionUtils.memberType(state.getTypes(), receiverType, field, config),
-            javacType,
-            state.getTypes(),
-            config),
-        field);
+    return ValueTarget.of(getFieldType(receiverType, field, javacType, state), field);
+  }
+
+  /**
+   * Returns {@code javacType}, javac's type of an access to the instance field {@code field}, with
+   * the annotations restored that {@link TypeSubstitutionUtils#memberType} keeps for the field as a
+   * member of {@code receiverType}.
+   */
+  private Type getFieldType(Type receiverType, Symbol field, Type javacType, VisitorState state) {
+    return TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+        TypeSubstitutionUtils.memberType(state.getTypes(), receiverType, field, config),
+        javacType,
+        state.getTypes(),
+        config);
   }
 
   /**
