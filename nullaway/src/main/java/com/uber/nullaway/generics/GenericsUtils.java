@@ -76,6 +76,14 @@ public class GenericsUtils {
     return Nullness.hasNullableAnnotation(type.getAnnotationMirrors().stream(), config);
   }
 
+  /** Returns whether {@code type} has a {@code @NonNull} that inference added. */
+  static boolean hasSyntheticNonNull(Type type) {
+    return type.getAnnotationMirrors().stream()
+        .anyMatch(annotation ->
+            GenericsChecks.isSyntheticNullnessAnnotation(annotation.type)
+                && annotation.type.tsym.getSimpleName().contentEquals("NonNull"));
+  }
+
   /**
    * Returns whether {@code type} is explicitly annotated as non-null. For an intersection, one
    * explicitly non-null component suffices.

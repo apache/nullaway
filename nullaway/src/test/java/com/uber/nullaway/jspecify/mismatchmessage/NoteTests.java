@@ -2787,4 +2787,25 @@ public class NoteTests extends MismatchMessageTestBase {
         }
         """);
   }
+
+  @Test
+  public void aCapturedWildcardShowsNoNonNullThatInferenceAddedAndHasNoNote() {
+    assertMessage(
+        """
+        incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of capture of ? extends T
+            source: Box<Object>
+                        ^^^^^^
+            target: Box<? super capture of ? extends T>
+                                ^^^^^^^^^^^^^^^^^^^^^^
+            reason: the target's ? super bound capture of ? extends T must be a subtype of Object.
+        """,
+        """
+        static class Box<E extends @Nullable Object> {}
+        static <E extends @Nullable Object> void drain(Box<? super E> sink, Box<E> source) {}
+        static <T extends @Nullable Object> void test(Box<? extends T> source, Box<Object> sink) {
+          // BUG: Diagnostic matches: MESSAGE
+          drain(sink, source);
+        }
+        """);
+  }
 }

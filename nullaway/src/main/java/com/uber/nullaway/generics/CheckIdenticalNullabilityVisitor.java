@@ -617,11 +617,27 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
                 GenericsUtils.asWildcard(rhsTypeArgument) == null ? null : rhsTypeArgument,
                 rhsUpperBound);
     try {
+      Type lowerBound = capturedLowerBound(lhsWildcard.getExtendsBound());
+      if (lowerBound != null
+          && isNullnessSubtype(
+              rhsUpperBound, operatorOf(rhsUpperBound), lowerBound, operatorOf(lowerBound))) {
+        // a subtype of the lower bound of a capture is a subtype of the capture
+        return isSubtype(lowerBound, rhsUpperBound);
+      }
       return typeArgumentSubtype(
           lhsUpperBound, rhsUpperBound, actualOperator(formalTypeVariable, rhsUpperBound));
     } finally {
       restore(saved);
     }
+  }
+
+  /**
+   * Returns {@code S} where {@code type} is the capture of a {@code ? super S}, and {@code null}
+   * for any other type.
+   */
+  private static @Nullable Type capturedLowerBound(@Nullable Type type) {
+    Type lowerBound = type instanceof Type.CapturedType capture ? capture.getLowerBound() : null;
+    return lowerBound instanceof NullType ? null : lowerBound;
   }
 
   /**
@@ -682,11 +698,12 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    * NullnessOperator#NO_CHANGE} where the type is one of these:
    *
    * <ul>
-   *   <li>a type variable whose bound is not explicitly nullable, as {@link
+   *   <li>a wildcard {@code ? extends S} or a capture of one, where {@code S} is null-exclusive;
+   *   <li>a type variable or a capture whose bound is not explicitly nullable, as {@link
    *       GenericsUtils#useBoundIsExplicitlyNullable} decides;
    *   <li>an intersection with a null-exclusive explicit element, as the bound of a capture or the
    *       least upper bound of the branches of a conditional expression can be;
-   *   <li>any other type: a class or an array.
+   *   <li>any other type: a class, an array, {@code ?}, or {@code ? super S}.
    * </ul>
    */
   private boolean isNullExclusive(Type type, NullnessOperator operator) {
@@ -694,6 +711,15 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       case UNION_NULL -> false;
       case MINUS_NULL, UNSPECIFIED -> true;
       case NO_CHANGE -> {
+        Type wildcardBound = extendsBound(type);
+        if (wildcardBound != null) {
+          boolean boundExcludesNull =
+              isNullExclusive(wildcardBound, writtenOperatorOf(wildcardBound));
+          // a capture also has the bound of the type parameter it instantiates
+          if (boundExcludesNull || !(type instanceof Type.CapturedType)) {
+            yield boundExcludesNull;
+          }
+        }
         if (type instanceof Type.TypeVar typeVar) {
           yield !GenericsUtils.useBoundIsExplicitlyNullable(typeVar, config, handler, state);
         }
@@ -704,6 +730,31 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
         yield true;
       }
     };
+  }
+
+  /**
+   * Returns the bound {@code S} of a wildcard {@code ? extends S} or of a capture of one, with the
+   * annotations written on it, which javac can drop from the bound of the captured type variable.
+   * Returns {@code null} for any other type, and where no usable bound can be computed.
+   */
+  private @Nullable Type extendsBound(Type type) {
+    Type.WildcardType wildcard = GenericsUtils.asWildcard(type);
+    if (wildcard == null || wildcard.kind != BoundKind.EXTENDS) {
+      return null;
+    }
+    Type bound = GenericsUtils.effectiveWildcardUpperBound(type, state, config, handler);
+    return GenericsUtils.asWildcard(bound) == null ? bound : null;
+  }
+
+  /**
+   * Returns the operator of {@code type}, where a {@code @NonNull} that inference added counts as
+   * no annotation.
+   */
+  private NullnessOperator writtenOperatorOf(Type type) {
+    NullnessOperator operator = operatorOf(type);
+    return operator == NullnessOperator.MINUS_NULL && GenericsUtils.hasSyntheticNonNull(type)
+        ? NullnessOperator.NO_CHANGE
+        : operator;
   }
 
   /**
@@ -726,7 +777,9 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
               component -> hasSubtypeEstablishingPath(component, operatorOf(component), target));
     }
     if (!(type instanceof Type.TypeVar typeVar)) {
-      return false;
+      Type wildcardBound = extendsBound(type);
+      return wildcardBound != null
+          && hasSubtypeEstablishingPath(wildcardBound, operatorOf(wildcardBound), target);
     }
     if (typeVar.tsym.equals(target.tsym)) {
       return true;

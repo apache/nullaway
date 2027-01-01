@@ -6664,4 +6664,120 @@ public class WildcardTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void aCapturedWildcardInALowerBoundHasTheBoundWrittenOnIt() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.function.Consumer;
+            import java.util.function.Predicate;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface Node<N extends @Nullable Object> {
+                List<? extends @NonNull N> children();
+                List<? extends N> nullableChildren();
+              }
+              static <V extends @Nullable Object> void ofATypeVariable(
+                  Node<V> n, Consumer<Object> c, Predicate<Object> p) {
+                n.children().forEach(c);
+                n.children().stream().forEach(c);
+                n.children().removeIf(p);
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of capture of ? extends V
+                n.nullableChildren().forEach(c);
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of capture of ? extends V
+                n.nullableChildren().removeIf(p);
+              }
+              static void ofANullableClass(Node<@Nullable String> n, Consumer<Object> c) {
+                n.children().forEach(c);
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of capture of ? extends @Nullable String
+                n.nullableChildren().forEach(c);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aWildcardOfAVariableInALowerBoundHasTheBoundWrittenOnIt() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.List;
+            import java.util.function.Consumer;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<V extends @Nullable Object> {
+              List<? extends V> field = new ArrayList<V>();
+              void parameter(List<? extends V> l, Consumer<Object> c, Consumer<V> d) {
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of ? extends V
+                l.forEach(c);
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of capture of ? extends V
+                l.subList(0, 1).forEach(c);
+                l.forEach(d);
+              }
+              void nonNullParameter(List<? extends @NonNull V> l, Consumer<Object> c) {
+                l.forEach(c);
+              }
+              void field(Consumer<Object> c) {
+                // BUG: Diagnostic contains: source has Object where target requires a supertype of ? extends V
+                field.forEach(c);
+              }
+              void unbounded(List<?> l, Consumer<Object> c) {
+                l.forEach(c);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aTypeVariableFitsTheCaptureWhoseLowerBoundItIs() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Comparator;
+            import java.util.List;
+            import java.util.PriorityQueue;
+            import java.util.TreeSet;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static <T extends @Nullable Object> void argument(Comparator<? super T> c, List<T> l) {
+                new TreeSet<>(c).addAll(l);
+              }
+              static <T extends @Nullable Object> void var(Comparator<? super T> c, List<T> l) {
+                var q = new PriorityQueue<>(c);
+                q.addAll(l);
+              }
+              static void nullableClass(Comparator<? super @Nullable String> c, List<@Nullable String> l) {
+                new TreeSet<>(c).addAll(l);
+              }
+              static void nonNullLowerBound(Comparator<? super String> c, List<@Nullable String> l) {
+                // BUG: Diagnostic contains: source has @Nullable String where target requires
+                new TreeSet<>(c).addAll(l);
+              }
+              static void nestedArgument(Comparator<? super List<String>> c, List<List<@Nullable String>> l) {
+                // BUG: Diagnostic contains: source has @Nullable String where target requires String
+                new TreeSet<>(c).addAll(l);
+              }
+            }
+            """)
+        .doTest();
+  }
 }

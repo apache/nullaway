@@ -31,7 +31,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * Prints a Java type and records the text ranges requested by the diagnostic. Class, variable,
  * capture and array nodes retain nullable annotations. Type variables can also carry a non-null
- * projection. Wildcards print their constraint, without annotations on the wildcard itself.
+ * projection. Wildcards print their constraint, without annotations on the wildcard itself. The
+ * bound of a captured wildcard omits a {@code @NonNull} that inference added, which the source does
+ * not show and the declared bound of the capture does not have.
  */
 final class GenericTypePrettyPrintingVisitor
     extends Types.DefaultTypeVisitor<@Nullable Void, @Nullable Void> {
@@ -46,6 +48,9 @@ final class GenericTypePrettyPrintingVisitor
   private final List<Range> ranges = new ArrayList<>();
   private TypePath currentPath = TypePath.root();
   private int depth;
+
+  /** The bound of the captured wildcard whose text is being printed. */
+  private @Nullable Type capturedBound;
 
   GenericTypePrettyPrintingVisitor(
       VisitorState state, List<@Nullable TypePath> markedPaths, @Nullable Config config) {
@@ -151,11 +156,13 @@ final class GenericTypePrettyPrintingVisitor
   }
 
   /** Prints non-null projections on variables, where omitting the qualifier changes the type. */
+  @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // the one occurrence of the bound
   private void appendNullness(Type t, StringBuilder sb) {
     if (config != null
         && t instanceof Type.TypeVar
         && !(t instanceof Type.CapturedType)
-        && GenericsUtils.isAnnotatedAsNonNull(t, config)) {
+        && GenericsUtils.isAnnotatedAsNonNull(t, config)
+        && !(t == capturedBound && GenericsUtils.hasSyntheticNonNull(t))) {
       sb.append("@NonNull ");
       return;
     }
@@ -178,7 +185,10 @@ final class GenericTypePrettyPrintingVisitor
   public @Nullable Void visitCapturedType(Type.CapturedType t, @Nullable Void unused) {
     appendNullness(t, text);
     text.append("capture of ");
+    Type outerBound = capturedBound;
+    capturedBound = t.wildcard.type;
     t.wildcard.accept(this, null);
+    capturedBound = outerBound;
     return null;
   }
 
