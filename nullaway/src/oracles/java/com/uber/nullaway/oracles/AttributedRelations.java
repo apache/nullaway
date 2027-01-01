@@ -236,7 +236,6 @@ final class AttributedRelations {
                       // type.
                       if (!(trees.getElement(path) instanceof ExecutableElement method)
                           || !method.getTypeParameters().isEmpty()
-                          || hasNestedType(method.getReturnType())
                           || method.getParameters().stream()
                               .anyMatch(p -> hasNestedType(p.asType()))) {
                         return;
