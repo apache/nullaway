@@ -106,8 +106,8 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
      * Whether a type with parametric nullness ({@link GenericsUtils#hasParametricNullness}) that is
      * not under inference flowed into this variable. Such a flow fixes no nullness: a variable that
      * nothing else fixes resolves to {@link InferredNullability#TYPE_VARIABLE_OR_NULLABLE} or
-     * {@link InferredNullability#TYPE_VARIABLE_OR_NONNULL} instead of {@code NONNULL}. Recorded
-     * only where {@link Config#isNullableBoundInferenceEnabled} holds.
+     * {@link InferredNullability#TYPE_VARIABLE_OR_NONNULL} instead of a non-null one. Recorded only
+     * where {@link Config#isNullableBoundInferenceEnabled} holds.
      */
     boolean parametric;
 
@@ -522,7 +522,9 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
             // decides its nullness
             case UNKNOWN -> {
               if (!st.parametric) {
-                yield InferredNullability.NONNULL;
+                yield st.nullableAllowed
+                    ? InferredNullability.NONNULL_BY_DEFAULT
+                    : InferredNullability.NONNULL;
               }
               yield st.parametricNullable
                       && GenericsUtils.boundIsExplicitlyNullable(

@@ -384,6 +384,7 @@ public class TypeSubstitutionUtils {
           switch (entry.getValue()) {
             case NULLABLE -> GenericsChecks.getSyntheticNullableAnnotType(state);
             case NONNULL -> GenericsChecks.getSyntheticNonNullAnnotType(state);
+            case NONNULL_BY_DEFAULT -> GenericsChecks.getDefaultNonNullAnnotType(state);
             // updateTypeWithInferredNullability resolves these against the type javac inferred
             case TYPE_VARIABLE_OR_NULLABLE, TYPE_VARIABLE_OR_NONNULL -> null;
           };

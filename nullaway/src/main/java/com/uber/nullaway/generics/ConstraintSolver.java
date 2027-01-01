@@ -176,13 +176,20 @@ public interface ConstraintSolver {
   /** The nullness the solver found for an inference variable. */
   enum InferredNullability {
     /**
-     * A constraint fixed the variable to be non-null, or no constraint fixed it and no unannotated
-     * type variable that is not under inference and whose bound admits null flowed into it, so
-     * non-null is the least solution. The solver tracks such a flow only where {@link
-     * com.uber.nullaway.Config#isNullableBoundInferenceEnabled} holds; otherwise every variable
-     * that no constraint fixed is {@code NONNULL}.
+     * A constraint fixed the variable to be non-null, or no constraint fixed it and its own bound
+     * excludes null.
      */
     NONNULL,
+    /**
+     * No constraint fixed the variable, its own bound admits null, and no unannotated type variable
+     * that is not under inference and whose bound admits null flowed into it, so non-null is the
+     * least solution. The solver tracks such a flow only where {@link
+     * com.uber.nullaway.Config#isNullableBoundInferenceEnabled} holds; otherwise every such
+     * variable that no constraint fixed is {@code NONNULL_BY_DEFAULT}. Nothing requires the
+     * variable to exclude null, so a type compared against it is rejected only where it is
+     * annotated {@code @Nullable}.
+     */
+    NONNULL_BY_DEFAULT,
     /** A constraint fixed the variable to be nullable. */
     NULLABLE,
     /**
@@ -205,8 +212,8 @@ public interface ConstraintSolver {
      * not explicitly nullable. Where javac inferred a type with parametric nullness ({@link
      * GenericsUtils#hasParametricNullness}), a capture included, the variable is that type with no
      * synthetic annotation; where javac inferred an intersection type, it carries no annotation;
-     * where javac inferred any other type, the variable is {@code @NonNull}, as if no type variable
-     * had flowed into it.
+     * where javac inferred any other type, the variable is {@code @NonNull} by default, as for
+     * {@link #NONNULL_BY_DEFAULT}.
      */
     TYPE_VARIABLE_OR_NONNULL;
   }

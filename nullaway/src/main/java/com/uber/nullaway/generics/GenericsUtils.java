@@ -87,6 +87,15 @@ public class GenericsUtils {
   }
 
   /**
+   * Returns whether {@code type} has the {@code @NonNull} that inference adds where no constraint
+   * requires it, as {@link ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT} describes.
+   */
+  static boolean isNonNullByDefault(Type type) {
+    return type.getAnnotationMirrors().stream()
+        .anyMatch(annotation -> GenericsChecks.isDefaultNonNullAnnotation(annotation.type));
+  }
+
+  /**
    * Returns whether {@code type} is explicitly annotated as non-null. For an intersection, one
    * explicitly non-null component suffices.
    */
@@ -461,14 +470,14 @@ public class GenericsUtils {
    * inferredType}, the type javac inferred for the variable at one location, or {@code null} where
    * that type takes no synthetic annotation.
    *
-   * <p>{@code NULLABLE} and {@code NONNULL} annotate every type. {@code TYPE_VARIABLE_OR_NULLABLE}
-   * and {@code TYPE_VARIABLE_OR_NONNULL} add no annotation to two kinds of {@code inferredType}: an
-   * intersection type, whose nullness comes from its elements and stays non-null where they exclude
-   * null, and a type with parametric nullness. {@link #hasParametricNullness} decides the second
-   * kind, and the solver applies the same test to a type that flows into the variable. Any other
-   * type, including a wildcard and a type variable with a nullness annotation, takes
-   * {@code @Nullable} for {@code TYPE_VARIABLE_OR_NULLABLE} and {@code @NonNull} for {@code
-   * TYPE_VARIABLE_OR_NONNULL}.
+   * <p>{@code NULLABLE}, {@code NONNULL}, and {@code NONNULL_BY_DEFAULT} annotate every type.
+   * {@code TYPE_VARIABLE_OR_NULLABLE} and {@code TYPE_VARIABLE_OR_NONNULL} add no annotation to two
+   * kinds of {@code inferredType}: an intersection type, whose nullness comes from its elements and
+   * stays non-null where they exclude null, and a type with parametric nullness. {@link
+   * #hasParametricNullness} decides the second kind, and the solver applies the same test to a type
+   * that flows into the variable. Any other type, including a wildcard and a type variable with a
+   * nullness annotation, takes {@code @Nullable} for {@code TYPE_VARIABLE_OR_NULLABLE} and the
+   * {@code @NonNull} of {@code NONNULL_BY_DEFAULT} for {@code TYPE_VARIABLE_OR_NONNULL}.
    */
   static @Nullable Type inferredNullnessAnnotation(
       Type inferredType,
@@ -479,6 +488,7 @@ public class GenericsUtils {
     return switch (inferred) {
       case NULLABLE -> GenericsChecks.getSyntheticNullableAnnotType(state);
       case NONNULL -> GenericsChecks.getSyntheticNonNullAnnotType(state);
+      case NONNULL_BY_DEFAULT -> GenericsChecks.getDefaultNonNullAnnotType(state);
       case TYPE_VARIABLE_OR_NULLABLE ->
           inferredType.isCompound() || hasParametricNullness(inferredType, config, handler, state)
               ? null
@@ -486,7 +496,7 @@ public class GenericsUtils {
       case TYPE_VARIABLE_OR_NONNULL ->
           inferredType.isCompound() || hasParametricNullness(inferredType, config, handler, state)
               ? null
-              : GenericsChecks.getSyntheticNonNullAnnotType(state);
+              : GenericsChecks.getDefaultNonNullAnnotType(state);
     };
   }
 

@@ -1515,12 +1515,14 @@ public final class GenericsChecks {
       Map<ConstraintSolver.InferenceVariable, ConstraintSolver.InferredNullability> solution =
           new LinkedHashMap<>(solver.solve());
       // The solver only computes a solution for variables that appear in constraints. For
-      // unconstrained variables of the top-level call, treat them as NONNULL, consistent with
-      // solver behavior for unconstrained variables that do appear in the constraint graph.
+      // unconstrained variables of the top-level call, treat them as the solver treats an
+      // unconstrained variable that does appear in the constraint graph.
       for (Symbol.TypeVariableSymbol typeVar : getCallTypeParameters(callTree)) {
         solution.putIfAbsent(
             new ConstraintSolver.InferenceVariable(typeVar, callTree),
-            ConstraintSolver.InferredNullability.NONNULL);
+            GenericsUtils.upperBoundIsNullable(typeVar, config, handler, state)
+                ? ConstraintSolver.InferredNullability.NONNULL_BY_DEFAULT
+                : ConstraintSolver.InferredNullability.NONNULL);
       }
 
       InferenceSuccess successResult =
@@ -2892,7 +2894,7 @@ public final class GenericsChecks {
     }
     ComparisonContext context =
         new ComparisonContext(
-            ImmutableSet.of(),
+            uninferredTypeVariablesOfTarget(state),
             () ->
                 writtenTypes.isWritten(branch, state)
                     && writtenTypes.isTargetWritten(state.getPath(), state)
@@ -2900,6 +2902,24 @@ public final class GenericsChecks {
     if (!subtypeParameterNullability(conditionalType, branchType, state, context)) {
       reportMismatchedTypeForTernaryOperator(branch, conditionalType, branchType, state);
     }
+  }
+
+  /**
+   * Returns the type variables that can stand uninstantiated in the target type of a conditional
+   * expression: where it is an argument of a constructor call, {@link
+   * #uninferredTypeVariablesOfConstructor} of that call.
+   *
+   * @param state the visitor state, whose path leads to the conditional expression
+   */
+  private ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariablesOfTarget(VisitorState state) {
+    TreePath parentPath = getOutermostConditionalExpressionPath(state.getPath()).getParentPath();
+    while (parentPath.getLeaf() instanceof ParenthesizedTree) {
+      parentPath = parentPath.getParentPath();
+    }
+    return parentPath.getLeaf() instanceof ExpressionTree call
+            && ASTHelpers.getSymbol(call) instanceof Symbol.MethodSymbol method
+        ? uninferredTypeVariablesOfConstructor(call, method, state.withPath(parentPath))
+        : ImmutableSet.of();
   }
 
   /**
@@ -3129,11 +3149,24 @@ public final class GenericsChecks {
     }
     Type.MethodType finalMethodType =
         getInvokedMethodTypeAtCall(methodSymbol, tree, null, state, false);
-    ImmutableSet<Symbol.TypeSymbol> uninferred =
-        tree instanceof NewClassTree
-            ? uninferredTypeVariables(tree, methodSymbol, state)
-            : ImmutableSet.of();
-    compareArgumentsAtCall(tree, finalMethodType, uninferred, state);
+    compareArgumentsAtCall(
+        tree,
+        finalMethodType,
+        uninferredTypeVariablesOfConstructor((ExpressionTree) tree, methodSymbol, state),
+        state);
+  }
+
+  /**
+   * Returns the {@link #uninferredTypeVariables} of the constructor that {@code call} invokes, by
+   * {@code new}, {@code super(...)}, or {@code this(...)}, and none for the call of a method.
+   *
+   * @param state the visitor state, whose path leads to {@code call}
+   */
+  private ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariablesOfConstructor(
+      ExpressionTree call, Symbol.MethodSymbol method, VisitorState state) {
+    return method.isConstructor()
+        ? uninferredTypeVariables(call, method, state)
+        : ImmutableSet.of();
   }
 
   /**
@@ -3157,10 +3190,14 @@ public final class GenericsChecks {
     if (typeParameters.isEmpty()) {
       return ImmutableSet.of();
     }
-    List<? extends Tree> typeArguments =
-        site instanceof NewClassTree newClassTree
-            ? newClassTree.getTypeArguments()
-            : ((MemberReferenceTree) site).getTypeArguments();
+    List<? extends Tree> typeArguments;
+    if (site instanceof NewClassTree newClassTree) {
+      typeArguments = newClassTree.getTypeArguments();
+    } else if (site instanceof MethodInvocationTree invocationTree) {
+      typeArguments = invocationTree.getTypeArguments();
+    } else {
+      typeArguments = ((MemberReferenceTree) site).getTypeArguments();
+    }
     boolean instantiated =
         (typeArguments != null && !typeArguments.isEmpty())
             || (config.isNullableBoundInferenceEnabled()
@@ -5592,25 +5629,40 @@ public final class GenericsChecks {
 
   private static final Context.Key<Type> SYNTHETIC_NULLABLE_ANNOTATION = new Context.Key<>();
   private static final Context.Key<Type> SYNTHETIC_NONNULL_ANNOTATION = new Context.Key<>();
+  private static final Context.Key<Type> DEFAULT_NONNULL_ANNOTATION = new Context.Key<>();
 
   /**
    * The type of a synthetic nullness annotation. {@link #isSyntheticNullnessAnnotation} recognizes
    * the type by this class, whichever compiler context created it.
    */
   private static final class SyntheticNullnessAnnotation extends Type.ErrorType {
-    SyntheticNullnessAnnotation(Context context, String simpleName) {
+    private final boolean byDefault;
+
+    /**
+     * Creates the annotation type.
+     *
+     * @param byDefault whether no constraint requires the nullness, so that inference chose it as
+     *     the default
+     */
+    SyntheticNullnessAnnotation(Context context, String simpleName, boolean byDefault) {
       super(
           Names.instance(context).fromString(simpleName),
           new Symbol.PackageSymbol(
               Names.instance(context).fromString("nullaway.synthetic"),
               Symtab.instance(context).noSymbol),
           Type.noType);
+      this.byDefault = byDefault;
     }
   }
 
   /** Returns whether {@code annotationType} is one of NullAway's synthetic nullness annotations. */
   static boolean isSyntheticNullnessAnnotation(Type annotationType) {
     return annotationType instanceof SyntheticNullnessAnnotation;
+  }
+
+  /** Returns whether {@link #getDefaultNonNullAnnotType} returned {@code annotationType}. */
+  static boolean isDefaultNonNullAnnotation(Type annotationType) {
+    return annotationType instanceof SyntheticNullnessAnnotation synthetic && synthetic.byDefault;
   }
 
   /**
@@ -5627,7 +5679,7 @@ public final class GenericsChecks {
    * @return a fake {@code Type} for a synthetic {@code @Nullable} annotation.
    */
   public static Type getSyntheticNullableAnnotType(VisitorState state) {
-    return getSyntheticAnnotation(state.context, SYNTHETIC_NULLABLE_ANNOTATION, "Nullable");
+    return getSyntheticAnnotation(state.context, SYNTHETIC_NULLABLE_ANNOTATION, "Nullable", false);
   }
 
   /**
@@ -5641,14 +5693,26 @@ public final class GenericsChecks {
    * @return a fake {@code Type} for a synthetic {@code @NonNull} annotation.
    */
   public static Type getSyntheticNonNullAnnotType(VisitorState state) {
-    return getSyntheticAnnotation(state.context, SYNTHETIC_NONNULL_ANNOTATION, "NonNull");
+    return getSyntheticAnnotation(state.context, SYNTHETIC_NONNULL_ANNOTATION, "NonNull", false);
+  }
+
+  /**
+   * Returns the synthetic {@code @NonNull} annotation for a type argument that inference chose to
+   * be non-null though no constraint requires it. It makes a type non-null as {@link
+   * #getSyntheticNonNullAnnotType} does.
+   *
+   * @see ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT
+   */
+  static Type getDefaultNonNullAnnotType(VisitorState state) {
+    return getSyntheticAnnotation(state.context, DEFAULT_NONNULL_ANNOTATION, "NonNull", true);
   }
 
   /** Returns the same annotation type for repeated lookups of its key in a compiler context. */
-  private static Type getSyntheticAnnotation(Context context, Context.Key<Type> key, String name) {
+  private static Type getSyntheticAnnotation(
+      Context context, Context.Key<Type> key, String name, boolean byDefault) {
     Type annotation = context.get(key);
     if (annotation == null) {
-      annotation = new SyntheticNullnessAnnotation(context, name);
+      annotation = new SyntheticNullnessAnnotation(context, name, byDefault);
       context.put(key, annotation);
     }
     return annotation;

@@ -2152,6 +2152,16 @@ public class WildcardTests extends NullAwayTestsBase {
             Arrays.asList("-XepOpt:NullAway:OnlyNullMarked=true")));
   }
 
+  /** Creates a helper with HandleWildcardGenerics on and the rest of JSpecifyExperimental off. */
+  private CompilationTestHelper makeHelperWithoutJSpecifyExperimental() {
+    return makeTestHelperWithArgs(
+        List.of(
+            "-XepOpt:NullAway:OnlyNullMarked=true",
+            JSpecifyJavacConfig.JSPECIFY_MODE_FLAG,
+            JSpecifyJavacConfig.ADD_TYPE_ANNOTATIONS_FLAG,
+            "-XepOpt:NullAway:HandleWildcardGenerics=true"));
+  }
+
   @Test
   public void aTypeVariableIsJudgedByItsBoundAgainstAConcreteWildcardRequirement() {
     makeHelper()
@@ -7062,6 +7072,246 @@ public class WildcardTests extends NullAwayTestsBase {
               static <S extends B & NullableSource> String memberOfAComponent(S s) {
                 // BUG: Diagnostic contains: returning @Nullable expression
                 return s.get();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aTypeArgumentThatInferenceMakesNonNullByDefaultRequiresNoNonNull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.Collection;
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static <U extends @Nullable Object> List<U> concat(List<? extends List<? extends U>> lists) {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object> List<U> copyOf(Collection<? extends U> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <U> List<U> copyOfNonNull(Collection<? extends U> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object> Box<U> nest(Box<? extends Box<? extends U>> b) {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object> Box<U> of(U u) {
+                throw new UnsupportedOperationException();
+              }
+              static <T extends @Nullable Object> void belowAnInferredTypeArgument(List<T> a, List<T> b) {
+                concat(List.of(a, b)).size();
+              }
+              static <T extends @Nullable Object> void throughAnInferredCall(Box<T> b) {
+                nest(of(b));
+              }
+              static <T extends @Nullable Object> void requiredByTheTarget(List<T> in) {
+                // BUG: Diagnostic contains: source has T where target requires Object
+                List<Object> copy = new ArrayList<>(in);
+              }
+              static List<String> nullableTypeArgument(List<@Nullable String> in) {
+                // BUG: Diagnostic contains: source has @Nullable String where target requires String
+                return copyOf(in);
+              }
+              static <T extends @Nullable Object> void requiredByTheBound(List<T> in) {
+                // BUG: Diagnostic contains: inference failure: type variable U of Test.copyOfNonNull is constrained to be @Nullable
+                copyOfNonNull(in);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void
+      aTypeArgumentThatInferenceMakesNonNullByDefaultRequiresNoNonNullWithoutJSpecifyExperimental() {
+    makeHelperWithoutJSpecifyExperimental()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static <U extends @Nullable Object> List<U> copyOf(List<? extends U> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <U> List<U> copyOfNonNull(List<? extends U> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object> void take(Box<? extends U> a, Box<? extends U> b) {}
+              static class Base {
+                <U extends @Nullable Object> Base(List<? extends U> c) {}
+              }
+              static class Derived<T extends @Nullable Object> extends Base {
+                Derived(List<T> l) {
+                  super(l);
+                }
+                Derived(List<T> l, int i) {
+                  <T>super(l);
+                }
+                Derived(List<T> l, String s) {
+                  // BUG: Diagnostic contains: source has T where target requires Object
+                  <Object>super(l);
+                }
+              }
+              static class Same<E extends @Nullable Object> {
+                <U extends @Nullable Object> Same(List<? extends U> c, E e) {}
+                Same(List<E> l, E e, int i) {
+                  this(l, e);
+                }
+              }
+              static <T extends @Nullable Object> List<T> returned(List<T> l) {
+                return copyOf(l);
+              }
+              static <T extends @Nullable Object> void unused(Box<T> a, Box<T> b) {
+                take(a, b);
+                new Same<>(List.of(a), a);
+              }
+              static <T extends @Nullable Object> List<Object> requiredByTheTarget(List<T> l) {
+                // BUG: Diagnostic contains: source has T where target requires Object
+                return copyOf(l);
+              }
+              static <T extends @Nullable Object> void requiredByTheBound(List<T> l) {
+                // BUG: Diagnostic contains: source has T where target requires @NonNull T
+                copyOfNonNull(l);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aConditionalArgumentIsJudgedLikeEachOfItsBranches() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static class Reader {
+                <U extends @Nullable Object> Reader(Box<? extends U> b) {}
+              }
+              static class Writer {
+                <U extends @Nullable Object> Writer(Box<? super U> b, U u) {}
+              }
+              static class NonNullReader {
+                NonNullReader(Box<? extends Object> b) {}
+              }
+              static <T extends @Nullable Object> void typeVariables(Box<T> b, T t, boolean c) {
+                new Reader(c ? b : b);
+                new Reader((c ? b : (c ? b : b)));
+                new Reader(c ? b : b) {};
+                new Writer(c ? b : b, t);
+              }
+              static <T extends @Nullable Object> void requiredByTheParameter(Box<T> b, Box<Object> o, boolean c) {
+                // BUG: Diagnostic contains: Conditional expression must have type Box<? extends Object>
+                new NonNullReader(c ? b : o);
+              }
+              static void annotatedNullable(Box<@Nullable String> n, Box<String> s, boolean c) {
+                // BUG: Diagnostic contains: Conditional expression must have type Box<? extends U>
+                new Reader(c ? n : s);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void everyUninferredTypeVariableInAFormalParameterIsRecognized() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.Consumer;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static class NullableUse {
+                <U> NullableUse(Box<? extends @Nullable U> b) {}
+              }
+              static class ReferenceTaker {
+                <V extends @Nullable Object> ReferenceTaker(Consumer<Box<V>> c, Box<V> b) {}
+              }
+              class Inner<E> {
+                <U extends @Nullable Object> Inner(Box<? extends U> b) {}
+              }
+              static <U extends @Nullable Object> void take(Box<? extends U> b) {}
+              static void annotatedUse(Box<@Nullable String> n) {
+                new NullableUse(n);
+              }
+              static <T extends @Nullable Object> void anonymousInnerClass(Test outer, Box<T> b) {
+                Inner<String> i = outer.new Inner<>(b) {};
+              }
+              static <T extends @Nullable Object> void methodReferenceArgument(Box<T> b) {
+                new ReferenceTaker(Test::take, b);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aDiamondLeavesAConstructorTypeVariableUninferredWithoutJSpecifyExperimental() {
+    makeHelperWithoutJSpecifyExperimental()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static class Self<E extends @Nullable Object> {
+                <U extends @Nullable Object> Self(Box<? super U> b, E e, Box<Object> o) {
+                  Self<String> s = new Self<>(o, "", o);
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aMethodReferenceWhoseInferenceFailedLeavesItsTypeVariableUninferred() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of(
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:WarnOnGenericInferenceFailure=false")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.function.Consumer;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<E extends @Nullable Object> {}
+              static <U> void takeNonNull(Box<? extends U> b) {}
+              static <T extends @Nullable Object> void use(Consumer<Box<T>> c) {}
+              static <T extends @Nullable Object> void typeVariable() {
+                Test.<T>use(Test::takeNonNull);
+              }
+              static void annotatedNullable() {
+                // BUG: Diagnostic contains: parameter type of referenced method is Box<? extends U>
+                Test.<@Nullable String>use(Test::takeNonNull);
               }
             }
             """)

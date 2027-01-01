@@ -901,9 +901,10 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
    *
    * <p>Where either side is a bare type variable that NullAway does not infer at the call or method
    * reference being checked (see {@link ComparisonContext#uninferredTypeVariables}), its bounds are
-   * not read, and only a {@code subtype} annotated {@code @Nullable} fails. The same holds for
-   * every type below a formal {@code ?}, and where {@link ComparisonContext#typesAreWritten} is
-   * false.
+   * not read, and only a {@code subtype} annotated {@code @Nullable} fails. The same holds for a
+   * {@code supertype} that inference made non-null by default ({@link
+   * ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT}), for every type below a formal {@code
+   * ?}, and where {@link ComparisonContext#typesAreWritten} is false.
    */
   private boolean isNullnessSubtype(
       Type subtype,
@@ -911,7 +912,8 @@ public class CheckIdenticalNullabilityVisitor extends Types.DefaultTypeVisitor<B
       Type supertype,
       NullnessOperator supertypeOperator) {
     if (isUninferredTypeVariable(subtype, subtypeOperator)
-        || isUninferredTypeVariable(supertype, supertypeOperator)) {
+        || isUninferredTypeVariable(supertype, supertypeOperator)
+        || GenericsUtils.isNonNullByDefault(supertype)) {
       return subtypeOperator != NullnessOperator.UNION_NULL;
     }
     if (supertypeOperator == NullnessOperator.UNION_NULL
