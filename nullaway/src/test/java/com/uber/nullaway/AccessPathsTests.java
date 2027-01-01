@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway;
 
 import org.junit.Test;
@@ -707,6 +724,46 @@ public class AccessPathsTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void boxedVariableMapKeyMatchesOnlyTheSameWrapper() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.Map;
+            class Test {
+              void intKeyAndLongValueOfIt(Map<Object, Object> m, int i) {
+                if (m.get(i) != null) {
+                  // m.get(i) looks up an Integer and m.get(Long.valueOf(i)) a Long
+                  // BUG: Diagnostic contains: dereferenced expression 'm.get(Long.valueOf(i))' is @Nullable
+                  m.get(Long.valueOf(i)).toString();
+                }
+              }
+              void intKeyAndIntegerValueOfIt(Map<Object, Object> m, int i) {
+                if (m.get(i) != null) {
+                  m.get(Integer.valueOf(i)).toString();
+                }
+              }
+              void longValueOfAnIntKeyAndItself(Map<Object, Object> m, int i) {
+                if (m.get(Long.valueOf(i)) != null) {
+                  m.get(Long.valueOf(i)).toString();
+                }
+              }
+              void longKeyAndLongValueOfIt(Map<Object, Object> m, long l) {
+                if (m.get(l) != null) {
+                  m.get(Long.valueOf(l)).toString();
+                }
+              }
+              void putThenGetWithAnIntKey(Map<Object, Object> m, int i) {
+                m.put(i, new Object());
+                m.get(i).toString();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void mapContainsKeyMakesMapRemoveSafe() {
     defaultCompilationHelper
         .addSourceLines(
@@ -872,6 +929,36 @@ public class AccessPathsTests extends NullAwayTestsBase {
                 if (m.get(l) != null) {
                   // BUG: Diagnostic contains: dereferenced expression 'm.get((int) l)' is @Nullable
                   return m.get((int) l).toString();
+                }
+                return "";
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void nullCheckOfCastMapGetRefinesTheSameGet() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import java.util.Map;
+            class Test {
+              String conditional(Map<String, Object> m) {
+                return (String) m.get("k") == null ? "" : (String) m.get("k");
+              }
+              String ifNotNull(Map<String, Object> m) {
+                if ((String) m.get("k") != null) {
+                  return m.get("k").toString();
+                }
+                return "";
+              }
+              String otherKey(Map<String, Object> m) {
+                if ((String) m.get("k") != null) {
+                  // BUG: Diagnostic contains: dereferenced expression 'm.get("j")' is @Nullable
+                  return m.get("j").toString();
                 }
                 return "";
               }

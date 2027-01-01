@@ -1,3 +1,20 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import com.google.common.collect.ImmutableList;
@@ -12,6 +29,7 @@ import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
 import com.sun.source.tree.NewArrayTree;
+import com.sun.source.tree.NewClassTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.PrimitiveTypeTree;
 import com.sun.source.tree.ReturnTree;
@@ -20,6 +38,8 @@ import com.sun.source.tree.TypeParameterTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WildcardTree;
 import com.sun.source.util.TreeScanner;
+import com.sun.tools.javac.code.Flags;
+import com.sun.tools.javac.tree.JCTree;
 import com.uber.nullaway.oracles.AnnotationMutator.Mutation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -42,9 +62,10 @@ import org.jspecify.annotations.Nullable;
  *   <li>a lambda's explicitly typed parameters lose their types, and implicitly typed ones are
  *       declared with {@code var};
  *   <li>an expression that is returned, initializes a variable, or is passed as an argument is
- *       wrapped in a generic call: {@code Objects.requireNonNull}, {@code Optional.ofNullable(..)
- *       .orElseThrow()}, or {@code Collections.singletonList(..).get(0)}; a returned expression may
- *       instead move into a {@code Supplier} lambda, an anonymous class, or a local class;
+ *       wrapped in a generic call: {@code Objects.requireNonNull}, {@code
+ *       Optional.ofNullable(..).orElseThrow()}, or {@code Collections.singletonList(..).get(0)}; a
+ *       returned expression may instead move into a {@code Supplier} lambda, an anonymous class, or
+ *       a local class;
  *   <li>the last parameter of a method that does not read it becomes varargs.
  * </ul>
  *
@@ -116,7 +137,8 @@ final class TypeMutator {
     public Void visitVariable(VariableTree tree, Void unused) {
       wildcardSites(tree.getType());
       ExpressionTree initializer = tree.getInitializer();
-      if (initializer != null) {
+      // javac gives an enum constant an initializer that starts at the constant's name.
+      if (initializer != null && (((JCTree.JCVariableDecl) tree).mods.flags & Flags.ENUM) == 0) {
         wrap(initializer, null);
       }
       return super.visitVariable(tree, null);
@@ -161,6 +183,12 @@ final class TypeMutator {
     public Void visitMethodInvocation(MethodInvocationTree tree, Void unused) {
       tree.getArguments().forEach(a -> wrap(a, null));
       return super.visitMethodInvocation(tree, null);
+    }
+
+    @Override
+    public Void visitNewClass(NewClassTree tree, Void unused) {
+      tree.getArguments().forEach(a -> wrap(a, null));
+      return super.visitNewClass(tree, null);
     }
 
     /**

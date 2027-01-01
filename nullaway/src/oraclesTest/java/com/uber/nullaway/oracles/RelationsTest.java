@@ -1,8 +1,29 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import com.google.common.collect.ImmutableList;
+import com.uber.nullaway.oracles.Relation.Change;
+import java.util.List;
+import java.util.stream.Stream;
 import org.junit.Test;
 
 /**
@@ -20,7 +41,9 @@ public class RelationsTest {
    * Returns the text of the single unit in the first variant of {@code relation} over {@code text}.
    */
   private static String rewritten(Relation relation, String text) {
-    return variants(relation, new Source("A.java", text)).get(0).get(0).text();
+    ImmutableList<ImmutableList<Source>> variants = variants(relation, new Source("A.java", text));
+    assertWithMessage("variants of %s for:\n%s", relation.name(), text).that(variants).isNotEmpty();
+    return variants.get(0).get(0).text();
   }
 
   @Test
@@ -387,7 +410,7 @@ public class RelationsTest {
 
   @Test
   public void simpleNamesShortenTheSupertypeOfAnAnonymousClass() {
-    // The rewrite threw StringIndexOutOfBoundsException on the trees javac synthesizes for it.
+    // javac synthesizes trees for it whose positions do not span their text.
     assertThat(
             rewritten(
                 ImportRelations.SIMPLE_NAMES,
@@ -552,5 +575,752 @@ public class RelationsTest {
         .containsExactly(
             "import java.util.List; class A { java.lang.Object java = null; java.lang.Object g ="
                 + " List.of(); }");
+  }
+
+  @Test
+  public void castWrapsTheArgumentOfAConstructorUnlessItsTypeIsInferred() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class A {
+                  static class Box<T> { Box(T t) {} }
+                  A(String s) {}
+                  <T> A(T t, int i) {}
+                  void f(String s) {
+                    new A(s);
+                    new Box<String>(s);
+                    new Box<>(s);
+                    new A(s, 1);
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static class Box<T> { Box(T t) {} }
+              A(String s) {}
+              <T> A(T t, int i) {}
+              void f(String s) {
+                new A((java.lang.String) (s));
+                new Box<String>((java.lang.String) (s));
+                new Box<>(s);
+                new A(s, 1);
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void castLeavesAnInnerClassOfAGenericClass() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class A {
+                  static class O<T> { class I { class J {} } static class N {} }
+                  void g(Object o) {}
+                  void f(O<String>.I i, O<String>.I.J j, O.N n) {
+                    g(i);
+                    g(j);
+                    g(n);
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static class O<T> { class I { class J {} } static class N {} }
+              void g(Object o) {}
+              void f(O<String>.I i, O<String>.I.J j, O.N n) {
+                g(i);
+                g(j);
+                g((A.O.N) (n));
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void castLeavesACallOfAMethodWithATypeArgumentOrAnArrayInItsSignature() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                import java.util.*;
+                import java.util.function.Supplier;
+                class A {
+                  Object top(Supplier<String> s) { return s; }
+                  Object array(Object... o) { return 1; }
+                  Object plain(Object o) { return o; }
+                  Object f(Optional<String> o) { return o.orElseGet(() -> null); }
+                  Object f1() { return top(() -> null); }
+                  Object f2() { return array(); }
+                  Object f3(List<String> l) { return l.get(0); }
+                  Object f4(Map<String, String> m) { return m.get(""); }
+                  Object f5() { return plain(""); }
+                }
+                """))
+        .isEqualTo(
+            """
+            import java.util.*;
+            import java.util.function.Supplier;
+            class A {
+              Object top(Supplier<String> s) { return s; }
+              Object array(Object... o) { return (int) (1); }
+              Object plain(Object o) { return (java.lang.Object) (o); }
+              Object f(Optional<String> o) { return o.orElseGet(() -> null); }
+              Object f1() { return top(() -> null); }
+              Object f2() { return array(); }
+              Object f3(List<String> l) { return (java.lang.String) (l.get((int) (0))); }
+              Object f4(Map<String, String> m) { return (java.lang.String) (m.get((java.lang.String) (""))); }
+              Object f5() { return (java.lang.Object) (plain((java.lang.String) (""))); }
+            }
+            """);
+  }
+
+  @Test
+  public void castLeavesAVariableDeclaredWithoutAType() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class A {
+                  interface F { String apply(String s); }
+                  F implicit = x -> { return x; };
+                  F var = (var x) -> { return x; };
+                  F local = x -> { var y = x; return y; };
+                  F explicit = (String x) -> { return x; };
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              interface F { String apply(String s); }
+              F implicit = x -> { return x; };
+              F var = (var x) -> { return x; };
+              F local = x -> { var y = x; return y; };
+              F explicit = (String x) -> { return (java.lang.String) (x); };
+            }
+            """);
+  }
+
+  @Test
+  public void castLeavesAClassThatAnotherTypeOfItsNameHides() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class B {}
+                class C { static B make() { return new B(); } }
+                class Member { interface B {} void g(Object o) {} void f() { g(C.make()); } }
+                class Inherited extends Member { void h() { g(C.make()); } }
+                class Parameter<B> { void g(Object o) {} void f() { g(C.make()); } }
+                class Local { void g(Object o) {} void f() { interface B {} g(C.make()); } }
+                class None { void g(Object o) {} void f() { g(C.make()); } }
+                """))
+        .isEqualTo(
+            """
+            class B {}
+            class C { static B make() { return (B) (new B()); } }
+            class Member { interface B {} void g(Object o) {} void f() { g(C.make()); } }
+            class Inherited extends Member { void h() { g(C.make()); } }
+            class Parameter<B> { void g(Object o) {} void f() { g(C.make()); } }
+            class Local { void g(Object o) {} void f() { interface B {} g(C.make()); } }
+            class None { void g(Object o) {} void f() { g((B) (C.make())); } }
+            """);
+  }
+
+  @Test
+  public void castLeavesAClassWhoseNameAnImportOrTheClassAroundItTakes() {
+    Source other = new Source("p/Conf.java", "package p; public interface Conf {}");
+    Source make =
+        new Source(
+            "W.java",
+            """
+            class Conf { interface N {} }
+            class W { static Conf make() { return null; } static Conf.N nested() { return null; } }
+            """);
+    String test =
+        """
+        class V {
+          static class K { static class Conf { interface N {} } Object n() { return W.nested(); } }
+          Object c() { return W.make(); }
+          Object n() { return W.nested(); }
+        }
+        """;
+    assertThat(variants(AttributedRelations.CAST, other, make, new Source("V.java", test)))
+        .contains(
+            ImmutableList.of(
+                other,
+                make,
+                new Source(
+                    "V.java",
+                    """
+                    class V {
+                      static class K { static class Conf { interface N {} } Object n() { return W.nested(); } }
+                      Object c() { return (Conf) (W.make()); }
+                      Object n() { return (Conf.N) (W.nested()); }
+                    }
+                    """)));
+    assertThat(
+            variants(
+                AttributedRelations.CAST,
+                other,
+                make,
+                new Source("V.java", "import p.Conf;" + test)))
+        .isEmpty();
+  }
+
+  @Test
+  public void castLeavesAnEnumConstantAndCastsItsArgument() {
+    assertThat(rewritten(AttributedRelations.CAST, "enum E { P(\"x\"); E(Object o) {} }"))
+        .isEqualTo("enum E { P((java.lang.String) (\"x\")); E(Object o) {} }");
+  }
+
+  @Test
+  public void aLambdaIsRewrittenOnlyWhenItsInterfaceIsOutsideEveryGenericClass() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                """
+                class A {
+                  interface F { void run(); }
+                  interface G<T> { void run(); }
+                  interface S<T> { G<T> get(); }
+                  static class B<T> { B(G<T> g) {} }
+                  static <T> void two(G<T> g, T t) {}
+                  static <T> void nest(S<T> s, T t) {}
+                  void f(boolean c) {
+                    two((() -> {}), null);
+                    two(c ? () -> {} : () -> {}, null);
+                    nest(() -> () -> {}, null);
+                    new B<String>(() -> {});
+                    G<String> g = () -> {};
+                    F f = () -> {};
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              interface F { void run(); }
+              interface G<T> { void run(); }
+              interface S<T> { G<T> get(); }
+              static class B<T> { B(G<T> g) {} }
+              static <T> void two(G<T> g, T t) {}
+              static <T> void nest(S<T> s, T t) {}
+              void f(boolean c) {
+                two((() -> {}), null);
+                two(c ? () -> {} : () -> {}, null);
+                nest(() -> () -> {}, null);
+                new B<String>(() -> {});
+                G<String> g = () -> {};
+                F f = new A.F() { @Override public void run() {} };
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void aLambdaWhoseMethodMentionsATypeVariableStaysALambda() {
+    assertThat(
+            variants(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                new Source(
+                    "A.java",
+                    """
+                    class A {
+                      static class O<T> { class I {} }
+                      interface Result<T> { default void other() {} O<T>.I get(); }
+                      interface StringResult extends Result<String> {}
+                      interface Parameter<T> { void set(O<T>.I i); }
+                      interface StringParameter extends Parameter<String> {}
+                      interface Bound<T> { void set(Class<? extends T> c); }
+                      interface StringBound extends Bound<String> {}
+                      interface Throws<X extends Exception> { void run() throws X; }
+                      interface Thrown extends Throws<RuntimeException> {}
+                      StringResult r = () -> null;
+                      StringParameter p = i -> {};
+                      StringBound b = c -> {};
+                      Thrown t = () -> {};
+                    }
+                    """)))
+        .isEmpty();
+  }
+
+  @Test
+  public void theDeclarationAnnotationsOfAnInterfaceMethodAreCopiedInFrontOfItsMembers() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                """
+                class A {
+                  static class O<T> { class I {} }
+                  interface F { @javax.annotation.Nullable java.util.List<@org.jspecify.annotations.Nullable String> get(); }
+                  interface G { @javax.annotation.CheckForNull Object get(); }
+                  interface H { void get(@javax.annotation.Nullable O<String>.I i); }
+                  interface J { @org.jspecify.annotations.Nullable Object get(); }
+                  F f = () -> null;
+                  G g = () -> null;
+                  H h = i -> {};
+                  J j = () -> null;
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static class O<T> { class I {} }
+              interface F { @javax.annotation.Nullable java.util.List<@org.jspecify.annotations.Nullable String> get(); }
+              interface G { @javax.annotation.CheckForNull Object get(); }
+              interface H { void get(@javax.annotation.Nullable O<String>.I i); }
+              interface J { @org.jspecify.annotations.Nullable Object get(); }
+              F f = new A.F() { @Override @javax.annotation.Nullable public java.util.List<java.lang.@org.jspecify.annotations.Nullable String> get() { return null; } };
+              G g = new A.G() { @Override @javax.annotation.CheckForNull public java.lang.Object get() { return null; } };
+              H h = new A.H() { @Override public void get(@javax.annotation.Nullable A.O<java.lang.String>.I i) {} };
+              J j = new A.J() { @Override public java.lang.@org.jspecify.annotations.Nullable Object get() { return null; } };
+            }
+            """);
+  }
+
+  @Test
+  public void aLambdaWhoseMethodHasAnAnnotationThatCannotBeCopiedStaysALambda() {
+    assertThat(
+            variants(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                new Source(
+                    "A.java",
+                    """
+                    import java.lang.annotation.*;
+                    class A {
+                      @Target({ElementType.METHOD, ElementType.TYPE_USE}) @interface Both {}
+                      interface F { @SuppressWarnings("x") void get(); }
+                      interface G { @Both Object get(); }
+                      F f = () -> {};
+                      G g = () -> null;
+                    }
+                    """)))
+        .isEmpty();
+  }
+
+  @Test
+  public void aLambdaWhoseMethodHasAWildcardInItsSignatureIsRewritten() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                "class A { interface F { String apply(Class<?> c); } F f = c -> c.getName(); }"))
+        .isEqualTo(
+            "class A { interface F { String apply(Class<?> c); } F f = new A.F() { @Override public"
+                + " java.lang.String apply(java.lang.Class<?> c) { return c.getName(); } }; }");
+  }
+
+  @Test
+  public void aLambdaIsRewrittenOnlyWhenItsExplicitParametersAreOnItsFirstLine() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                """
+                class A {
+                  interface F { void apply(Object o); }
+                  F later = (
+                      Object o) -> {};
+                  F first = (Object o) ->
+                      {};
+                  F implicit = (
+                      o) -> {};
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              interface F { void apply(Object o); }
+              F later = (
+                  Object o) -> {};
+              F first = new A.F() { @Override public void apply(Object o)\s
+            {} };
+              F implicit = new A.F() { @Override public void apply(java.lang.Object o)\s
+            {} };
+            }
+            """);
+  }
+
+  @Test
+  public void splitDeclarationSplitsAtTheEqualsSignOfTheDeclarationAndNotOneInAComment() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.SPLIT_DECLARATION,
+                """
+                class A {
+                  void f(String p, int k) {
+                    Object block /* a=b */ = /* a=b */ null;
+                    Object line =
+                        // a=b
+                        null;
+                    String beforeSemicolon = p /* trailing; */;
+                    String array[] = new String[1];
+                    switch (k) { case 1: String inCase = p; default: }
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              void f(String p, int k) {
+                Object block /* a=b */ ; block = /* a=b */ null;
+                Object line ; line =
+                    // a=b
+                    null;
+                String beforeSemicolon ; beforeSemicolon = p /* trailing; */;
+                String array[] ; array = new String[1];
+                switch (k) { case 1: String inCase ; inCase = p; default: }
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void splitDeclarationLeavesAFinalVariableThatMayBeAConstant() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.SPLIT_DECLARATION,
+                """
+                class A {
+                  void f() {
+                    final boolean primitive = true;
+                    final String string = "";
+                    final java.lang.@Nullable String annotated = "";
+                    final Object object = "";
+                    boolean notFinal = true;
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              void f() {
+                final boolean primitive = true;
+                final String string = "";
+                final java.lang.@Nullable String annotated = "";
+                final Object object ; object = "";
+                boolean notFinal ; notFinal = true;
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void splitDeclarationLeavesADeclarationWhoseEqualsSignIsOnALaterLineThanItsName() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.SPLIT_DECLARATION,
+                """
+                class A {
+                  void f() {
+                    Object later
+                        = null;
+                    Object afterComment // a
+                        = null;
+                    Object
+                        same = null;
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              void f() {
+                Object later
+                    = null;
+                Object afterComment // a
+                    = null;
+                Object
+                    same ; same = null;
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void nullCheckSwapLeavesAComparisonOfNullWithNull() {
+    assertThat(
+            variants(
+                SyntacticRelations.NULL_CHECK_SWAP,
+                new Source("A.java", "class A { boolean f() { return null == null; } }")))
+        .isEmpty();
+  }
+
+  @Test
+  public void qualifiedNamesLeaveOnlyTheFirstNameAfterAnAnnotationInTheModifiers() {
+    assertThat(
+            rewritten(
+                ImportRelations.QUALIFIED_NAMES,
+                """
+                package p;
+                import java.util.*;
+                import javax.annotation.Nullable;
+                class A {
+                  class Inner {}
+                  @Nullable String plain;
+                  @Nullable List<String> generic;
+                  @Nullable String[] array;
+                  @Nullable String @Use [] annotatedArray;
+                  @Nullable A.Inner inner;
+                  void f(@Nullable String @Use ... varargs) {}
+                }
+                @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)
+                @interface Use {}
+                """))
+        .isEqualTo(
+            """
+            package p;
+            import java.util.*;
+            import javax.annotation.Nullable;
+            class A {
+              class Inner {}
+              @javax.annotation.Nullable String plain;
+              @javax.annotation.Nullable List<java.lang.String> generic;
+              @javax.annotation.Nullable String[] array;
+              @javax.annotation.Nullable String @p.Use [] annotatedArray;
+              @javax.annotation.Nullable A.Inner inner;
+              void f(@javax.annotation.Nullable String @p.Use ... varargs) {}
+            }
+            @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)
+            @interface Use {}
+            """);
+  }
+
+  @Test
+  public void qualifiedNamesLeaveTheConstantsOfAnEnum() {
+    assertThat(
+            rewritten(
+                ImportRelations.QUALIFIED_NAMES,
+                """
+                package p;
+                enum E {
+                  A, B(""), C { E e; };
+                  E() {}
+                  E(String s) {}
+                }
+                """))
+        .isEqualTo(
+            """
+            package p;
+            enum E {
+              A, B(""), C { p.E e; };
+              E() {}
+              E(java.lang.String s) {}
+            }
+            """);
+  }
+
+  @Test
+  public void packageNullMarkedLeavesAPackageThatTheOptionsExclude() {
+    assertThat(
+            Stream.of(
+                    "com.uber.lib.unannotated",
+                    "com.uber.a.b.unannotated.sub",
+                    "com.uber.unannotated",
+                    "com.uber.lib.unannotatedToo",
+                    "p.unannotated")
+                .filter(pkg -> packageNullMarkedClassIn(pkg).isEmpty()))
+        .containsExactly("com.uber.lib.unannotated", "com.uber.a.b.unannotated.sub");
+  }
+
+  private static ImmutableList<ImmutableList<Source>> packageNullMarkedClassIn(String pkg) {
+    return variants(
+        SyntacticRelations.PACKAGE_NULL_MARKED,
+        new Source(
+            pkg.replace('.', '/') + "/A.java", "package " + pkg + ";\n@NullMarked class A {}\n"));
+  }
+
+  @Test
+  public void parenthesesWrapEachKindOfExpressionButNoElementValueOrArrayInitializer() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.PARENTHESES,
+                """
+                class A {
+                  int x;
+                  A(int i) {}
+                  @SuppressWarnings(value = "x")
+                  int f(boolean b, int i) {
+                    if (b) x = i;
+                    while (b) x = 1;
+                    do { x = 2; } while (b);
+                    new A(i);
+                    int[] z = {1};
+                    return b ? i : 2;
+                  }
+                  enum E { P(1); E(int i) {} }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              int x;
+              A(int i) {}
+              @SuppressWarnings(value = "x")
+              int f(boolean b, int i) {
+                if ((b)) x = (i);
+                while ((b)) x = (1);
+                do { x = (2); } while ((b));
+                new A((i));
+                int[] z = {1};
+                return (b ? (i) : (2));
+              }
+              enum E { P((1)); E(int i) {} }
+            }
+            """);
+  }
+
+  @Test
+  public void splitDeclarationLeavesAVarDeclarationAndAnArrayInitializer() {
+    assertThat(
+            rewritten(
+                SyntacticRelations.SPLIT_DECLARATION,
+                "class A { void f() { var v = 1; int[] a = {1}; int[] b = new int[] {1}; } }"))
+        .isEqualTo(
+            "class A { void f() { var v = 1; int[] a = {1}; int[] b ; b = new int[] {1}; } }");
+  }
+
+  @Test
+  public void packageNullMarkedLeavesASeedOfTwoPackages() {
+    assertThat(
+            variants(
+                SyntacticRelations.PACKAGE_NULL_MARKED,
+                new Source("p/A.java", "package p;\n@NullMarked class A {}\n"),
+                new Source("q/B.java", "package q;\n@NullMarked class B {}\n")))
+        .isEmpty();
+  }
+
+  @Test
+  public void packageNullMarkedLeavesASeedWithAPackageInfo() {
+    assertThat(
+            variants(
+                SyntacticRelations.PACKAGE_NULL_MARKED,
+                new Source("p/A.java", "package p;\n@NullMarked class A {}\n"),
+                new Source("p/package-info.java", "package p;\n")))
+        .isEmpty();
+  }
+
+  @Test
+  public void fileOrderReversesTheUnitsOfASeed() {
+    Source a = new Source("A.java", "class A {}");
+    Source b = new Source("B.java", "class B {}");
+    Source c = new Source("C.java", "class C {}");
+    assertThat(variants(SyntacticRelations.FILE_ORDER, a, b, c))
+        .containsExactly(ImmutableList.of(c, b, a));
+  }
+
+  @Test
+  public void fileOrderLeavesASeedOfOneUnit() {
+    assertThat(variants(SyntacticRelations.FILE_ORDER, new Source("A.java", "class A {}")))
+        .isEmpty();
+  }
+
+  /** Returns the text of the single unit {@code text} in each variant that makes the changes. */
+  private static List<String> changed(String text, Change... changes) {
+    Seed seed = new Seed("seed", ImmutableList.of(new Source("A.java", text)));
+    return Relation.variants(seed, List.of(changes), 2).stream().map(v -> v.get(0).text()).toList();
+  }
+
+  private static Change replace(int start, int end, String replacement) {
+    return Change.of(0, new TextEdit(start, end, replacement));
+  }
+
+  @Test
+  public void variantsWithOneChangeEachFollowTheOneWithAllUpToTheLimit() {
+    assertThat(changed("abc", replace(2, 3, "C"), replace(0, 1, "A"), replace(1, 2, "B")))
+        .containsExactly("ABC", "Abc", "aBc")
+        .inOrder();
+  }
+
+  @Test
+  public void aChangeInsideTheSpanAnotherReplacesIsDropped() {
+    assertThat(changed("abc", replace(1, 2, "B"), replace(0, 3, "xyz"))).containsExactly("xyz");
+  }
+
+  @Test
+  public void aVariantWithAnotherNumberOfLinesIsDropped() {
+    assertThat(changed("abc", replace(1, 1, "\n"), replace(2, 3, "C"))).containsExactly("abC");
+  }
+
+  @Test
+  public void aChangeWithoutAPositionIsDropped() {
+    assertThat(changed("abc", replace(-1, -1, "x"), replace(2, 3, "C"))).containsExactly("abC");
+  }
+
+  @Test
+  public void aLambdaWhoseMeaningDependsOnWhereItIsStaysALambda() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                """
+                class A {
+                  interface F { Object get(); }
+                  static class B<T> { B(T t, F f) {} }
+                  F usesThis = () -> this;
+                  F usesSuper = () -> super.hashCode();
+                  Object diamond = new B<>("", () -> "");
+                  Object explicit = new B<String>("", () -> "");
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              interface F { Object get(); }
+              static class B<T> { B(T t, F f) {} }
+              F usesThis = () -> this;
+              F usesSuper = () -> super.hashCode();
+              Object diamond = new B<>("", () -> "");
+              Object explicit = new B<String>("", new A.F() { @Override public java.lang.Object get() { return ""; } });
+            }
+            """);
+  }
+
+  @Test
+  public void anAnonymousClassDeclaresTheExceptionsOfTheInterfaceMethod() {
+    assertThat(
+            rewritten(
+                AttributedRelations.LAMBDA_TO_ANONYMOUS_CLASS,
+                "class A { interface F { void run() throws java.io.IOException; }"
+                    + " F f = () -> { throw new java.io.IOException(); }; }"))
+        .isEqualTo(
+            "class A { interface F { void run() throws java.io.IOException; }"
+                + " F f = new A.F() { @Override public void run() throws java.io.IOException"
+                + " { throw new java.io.IOException(); } }; }");
+  }
+
+  @Test
+  public void castWrapsAPrimitiveAndLeavesAGenericTypeAndAnArrayCreation() {
+    assertThat(
+            rewritten(
+                AttributedRelations.CAST,
+                """
+                class A {
+                  int f(int i) { return i; }
+                  java.util.List<String> g(java.util.List<String> l) { return l; }
+                  int[] h() { return new int[1]; }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              int f(int i) { return (int) (i); }
+              java.util.List<String> g(java.util.List<String> l) { return l; }
+              int[] h() { return new int[1]; }
+            }
+            """);
+  }
+
+  @Test
+  public void aUnitWhosePathEndsWithThePathOfAnotherIsToldApart() {
+    Source unnamed = new Source("A.java", "class A { int f(int i) { return i; } }");
+    Source named = new Source("p/A.java", "package p; class A { long g(long l) { return l; } }");
+    assertThat(variants(AttributedRelations.CAST, unnamed, named).get(0))
+        .containsExactly(
+            unnamed.withText("class A { int f(int i) { return (int) (i); } }"),
+            named.withText("package p; class A { long g(long l) { return (long) (l); } }"))
+        .inOrder();
   }
 }

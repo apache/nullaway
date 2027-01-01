@@ -1,16 +1,36 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.collect.ImmutableList;
-import com.google.errorprone.FileObjects;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.LambdaExpressionTree;
+import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
-import com.sun.source.tree.NewArrayTree;
+import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.ReturnTree;
+import com.sun.source.tree.Scope;
 import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.JavacTask;
@@ -18,6 +38,7 @@ import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
 import com.sun.source.util.Trees;
 import com.sun.tools.javac.api.BasicJavacTask;
+import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.Flags;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
@@ -26,7 +47,10 @@ import com.sun.tools.javac.tree.JCTree;
 import com.uber.nullaway.oracles.Relation.Change;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Target;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -38,6 +62,7 @@ import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
@@ -69,13 +94,7 @@ final class AttributedRelations {
 
   /** Receives the attributed units of a seed and adds changes for them. */
   private interface Scanner {
-    void scan(
-        int unit,
-        ParsedUnit parsed,
-        CompilationUnitTree tree,
-        Trees trees,
-        Types types,
-        List<Change> changes);
+    void scan(int unit, ParsedUnit parsed, Trees trees, Types types, List<Change> changes);
   }
 
   /**
@@ -97,7 +116,7 @@ final class AttributedRelations {
         ParsedUnit parsed =
             new ParsedUnit(
                 unit, seed.sources().get(index).text(), attribution.trees().getSourcePositions());
-        scanner.scan(index, parsed, unit, attribution.trees(), attribution.types(), changes);
+        scanner.scan(index, parsed, attribution.trees(), attribution.types(), changes);
       }
       return Relation.variants(seed, changes, SINGLES);
     }
@@ -120,9 +139,7 @@ final class AttributedRelations {
   static @Nullable Attribution attribute(Seed seed) {
     DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
     List<JavaFileObject> files =
-        seed.sources().stream()
-            .map(s -> FileObjects.forSourceLines(s.path(), s.text()))
-            .collect(Collectors.toList());
+        seed.sources().stream().map(Source::toFileObject).collect(Collectors.toList());
     JavacTask task =
         (JavacTask)
             JAVAC.getTask(
@@ -165,16 +182,27 @@ final class AttributedRelations {
 
   /**
    * Casts argument, return, and initializer expressions to their own static type: {@code e} becomes
-   * {@code (T) (e)}. Only a primitive type, or a top-level or member class with no type parameters,
-   * is cast to, and a call of a generic method is left alone, since a cast takes away the target
-   * type its inference uses. An expression that spans several lines stays as it is, since the cast
-   * could move a warning to its first line.
+   * {@code (T) (e)}. An expression is left alone when:
+   *
+   * <ul>
+   *   <li>its type takes part in an inference, or NullAway infers the nullness of its type: a
+   *       lambda, a method reference, {@code null}, a cast, a conditional, a switch, an array
+   *       creation, a variable declared without a type, an argument of a generic constructor or of
+   *       a diamond, and a call of a generic method or of a method whose return type or a parameter
+   *       type is an array or has type arguments;
+   *   <li>its type is neither a primitive type nor a top-level or member class outside every
+   *       generic class, or the name of its type means another type at the expression; or
+   *   <li>it spans several lines, since the cast could move a warning to its first line.
+   * </ul>
    */
   static final Relation CAST =
       new Attributed(
           "cast",
-          (unit, parsed, tree, trees, types, changes) ->
+          (unit, parsed, trees, types, changes) ->
               new TreePathScanner<Void, Void>() {
+                // The variables declared without a type, such as with var.
+                private final Set<Element> untyped = new HashSet<>();
+
                 private void cast(@Nullable ExpressionTree e) {
                   if (e == null
                       || parsed.start(e) < 0
@@ -183,9 +211,7 @@ final class AttributedRelations {
                     return;
                   }
                   // Parentheses leave a poly expression a poly expression, so the checks apply to
-                  // what they enclose. A cast is not a target type for a lambda's or a generic
-                  // call's inference, and the branches of a conditional or a switch take their
-                  // target type from the context the cast would replace.
+                  // what they enclose.
                   TreePath path = new TreePath(getCurrentPath(), e);
                   ExpressionTree inner = e;
                   while (inner instanceof ParenthesizedTree parens) {
@@ -193,25 +219,36 @@ final class AttributedRelations {
                     path = new TreePath(path, inner);
                   }
                   switch (inner.getKind()) {
+                    // A cast would replace the context that gives a lambda, a method reference, a
+                    // conditional, or a generic call its target type.
                     case LAMBDA_EXPRESSION,
                         MEMBER_REFERENCE,
                         NULL_LITERAL,
                         TYPE_CAST,
                         CONDITIONAL_EXPRESSION,
-                        SWITCH_EXPRESSION -> {
+                        SWITCH_EXPRESSION,
+                        NEW_ARRAY -> {
                       return;
+                    }
+                    case METHOD_INVOCATION -> {
+                      // The signatures with an array or a type argument include every one a
+                      // PolyNull library model can be on, and NullAway infers those from the target
+                      // type.
+                      if (!(trees.getElement(path) instanceof ExecutableElement method)
+                          || !method.getTypeParameters().isEmpty()
+                          || method.getParameters().stream()
+                              .anyMatch(p -> hasNestedType(p.asType()))) {
+                        return;
+                      }
+                    }
+                    case IDENTIFIER -> {
+                      if (untyped.contains(trees.getElement(path))) {
+                        return;
+                      }
                     }
                     default -> {}
                   }
-                  if (inner instanceof NewArrayTree) {
-                    return;
-                  }
-                  if (inner instanceof MethodInvocationTree
-                      && trees.getElement(path) instanceof ExecutableElement method
-                      && !method.getTypeParameters().isEmpty()) {
-                    return;
-                  }
-                  String type = castableName(trees.getTypeMirror(path));
+                  String type = castableName(trees.getTypeMirror(path), path, trees, types);
                   if (type != null) {
                     changes.add(
                         Change.of(
@@ -228,6 +265,16 @@ final class AttributedRelations {
                 }
 
                 @Override
+                public Void visitNewClass(NewClassTree t, Void unused) {
+                  if (!isDiamond(t)
+                      && trees.getElement(getCurrentPath()) instanceof ExecutableElement constructor
+                      && constructor.getTypeParameters().isEmpty()) {
+                    t.getArguments().forEach(this::cast);
+                  }
+                  return super.visitNewClass(t, null);
+                }
+
+                @Override
                 public Void visitReturn(ReturnTree t, Void unused) {
                   cast(t.getExpression());
                   return super.visitReturn(t, null);
@@ -235,15 +282,44 @@ final class AttributedRelations {
 
                 @Override
                 public Void visitVariable(VariableTree t, Void unused) {
+                  if (!hasWrittenType(parsed, t)) {
+                    untyped.add(trees.getElement(getCurrentPath()));
+                  }
                   if ((((JCTree.JCVariableDecl) t).mods.flags & Flags.ENUM) == 0) {
                     cast(t.getInitializer());
                   }
                   return super.visitVariable(t, null);
                 }
-              }.scan(tree, null));
+              }.scan(parsed.unit(), null));
 
-  /** Returns the source name of {@code type} if {@link #CAST} may cast to it, else null. */
-  private static @Nullable String castableName(@Nullable TypeMirror type) {
+  /**
+   * Returns whether {@code variable} is declared with a type, as opposed to {@code var} or none.
+   */
+  static boolean hasWrittenType(ParsedUnit parsed, VariableTree variable) {
+    Tree type = variable.getType();
+    // javac 25 gives the type of a var parameter a start position and no end position.
+    return type != null
+        && parsed.start(type) >= 0
+        && parsed.end(type) >= 0
+        && !parsed.textOf(type).equals("var");
+  }
+
+  private static boolean isDiamond(NewClassTree newClass) {
+    return newClass.getIdentifier() instanceof ParameterizedTypeTree type
+        && type.getTypeArguments().isEmpty();
+  }
+
+  /** Returns whether {@code type} is an array type or a type with type arguments. */
+  private static boolean hasNestedType(TypeMirror type) {
+    return type.getKind() == TypeKind.ARRAY || ((Type) type).allparams().nonEmpty();
+  }
+
+  /**
+   * Returns the source name of {@code type} if {@link #CAST} may cast to it at {@code path}, else
+   * null.
+   */
+  private static @Nullable String castableName(
+      @Nullable TypeMirror type, TreePath path, Trees trees, Types types) {
     if (type == null) {
       return null;
     }
@@ -253,37 +329,83 @@ final class AttributedRelations {
     if (type.getKind() != TypeKind.DECLARED) {
       return null;
     }
-    DeclaredType declared = (DeclaredType) type;
-    TypeElement element = (TypeElement) declared.asElement();
+    TypeElement element = (TypeElement) ((DeclaredType) type).asElement();
     NestingKind nesting = element.getNestingKind();
-    if (!declared.getTypeArguments().isEmpty()
-        || !element.getTypeParameters().isEmpty()
-        || (nesting != NestingKind.TOP_LEVEL && nesting != NestingKind.MEMBER)) {
+    if (((Type) element.asType()).allparams().nonEmpty()
+        || (nesting != NestingKind.TOP_LEVEL && nesting != NestingKind.MEMBER)
+        || isHidden(element, path, trees, types)) {
       return null;
     }
     return element.getQualifiedName().toString();
   }
 
+  /**
+   * Returns whether the qualified name of {@code type}, if it is in the unnamed package and so
+   * starts with the simple name of a top-level class, starts with the name of another type at
+   * {@code path}.
+   */
+  private static boolean isHidden(TypeElement type, TreePath path, Trees trees, Types types) {
+    Symbol.ClassSymbol outermost = ((Symbol) type).outermostClass();
+    if (!outermost.getQualifiedName().contentEquals(outermost.getSimpleName())) {
+      return false;
+    }
+    for (ImportTree imported : path.getCompilationUnit().getImports()) {
+      if (imported.getQualifiedIdentifier() instanceof MemberSelectTree name
+          && name.getIdentifier().equals(outermost.getSimpleName())) {
+        return true;
+      }
+    }
+    for (Scope scope = trees.getScope(path);
+        scope != null && scope.getEnclosingClass() != null;
+        scope = scope.getEnclosingScope()) {
+      List<Element> declared = new ArrayList<>();
+      scope.getLocalElements().forEach(declared::add);
+      declared.addAll(scope.getEnclosingClass().getTypeParameters());
+      for (Type supertype : types.closure((Type) scope.getEnclosingClass().asType())) {
+        supertype.tsym.members().getSymbols().forEach(declared::add);
+      }
+      for (Element e : declared) {
+        boolean isType = e instanceof TypeElement || e instanceof TypeParameterElement;
+        if (isType && e.getSimpleName().equals(outermost.getSimpleName()) && !e.equals(outermost)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private static final Pattern THIS_OR_SUPER = Pattern.compile("\\b(this|super)\\b");
 
   /**
-   * Rewrites a lambda as an anonymous class implementing the lambda's functional interface: {@code
-   * x -> f(x)} becomes {@code new Function<A, B>() { @Override public B apply(A x) { return f(x); }
-   * }}, on the same lines. A lambda is left alone when its body uses {@code this} or {@code super},
-   * or any simple name that names a member of the interface or of one of its supertypes, {@code
-   * Object} included, since inside the class those names mean something else; when a type it needs,
-   * a thrown type included, has no source form, such as a captured wildcard; when the interface
-   * method's signature mentions a type variable or declares type parameters; when its interface
-   * comes from a class file rather than from the seed; when the interface is in another package or
-   * under another {@code @NullMarked} or {@code @NullUnmarked} scope than the lambda and the
-   * rewrite would copy a reference type from it, the return type or an inferred parameter type,
-   * whose nullness default would change; when an inferred parameter carries an annotation; and when
-   * it is an argument whose type javac infers.
+   * Rewrites a lambda as an anonymous class implementing the lambda's functional interface. For
+   * {@code interface Mapper { B map(A x); }}, the lambda {@code x -> f(x)} becomes {@code new
+   * Mapper() { @Override public B map(A x) { return f(x); } }}, on the same lines. The anonymous
+   * class declares the interface method as the interface does, with its declaration annotations. A
+   * lambda is left alone when:
+   *
+   * <ul>
+   *   <li>it is a direct argument of a generic method or of a diamond constructor;
+   *   <li>the interface comes from a class file rather than from the seed, or the interface or a
+   *       class around it is generic;
+   *   <li>the interface method is generic, its signature mentions a type variable, or a type in the
+   *       signature has no source form;
+   *   <li>the method or a parameter copied from it has an annotation that takes arguments or that
+   *       is a type-use annotation as well;
+   *   <li>the interface is in another package or under another {@code @NullMarked} or
+   *       {@code @NullUnmarked} scope than the lambda, and the rewrite would copy a reference type
+   *       from it, whose nullness default would change;
+   *   <li>its body uses {@code this}, {@code super}, or a simple name that is also the name of a
+   *       member of the interface or of one of its supertypes, any member of {@code Object}
+   *       included, since inside the class those mean something else;
+   *   <li>a parameter without a type has an annotation; or
+   *   <li>a parameter with a type is not on the first line of the lambda, where the rewrite puts
+   *       it.
+   * </ul>
    */
   static final Relation LAMBDA_TO_ANONYMOUS_CLASS =
       new Attributed(
           "lambda-to-anonymous-class",
-          (unit, parsed, tree, trees, types, changes) ->
+          (unit, parsed, trees, types, changes) ->
               new TreePathScanner<Void, Void>() {
                 @Override
                 public Void visitLambdaExpression(LambdaExpressionTree lambda, Void unused) {
@@ -300,7 +422,7 @@ final class AttributedRelations {
                   }
                   return super.visitLambdaExpression(lambda, null);
                 }
-              }.scan(tree, null));
+              }.scan(parsed.unit(), null));
 
   /** Returns the element of the method, field, or class nearest to {@code path}, or null. */
   private static @Nullable Element enclosingElement(TreePath path, Trees trees) {
@@ -357,17 +479,23 @@ final class AttributedRelations {
       return trees.getElement(path.getParentPath()) instanceof ExecutableElement method
           && !method.getTypeParameters().isEmpty();
     }
-    if (parent instanceof com.sun.source.tree.NewClassTree newClass) {
-      return newClass.getIdentifier() instanceof com.sun.source.tree.ParameterizedTypeTree type
-          && type.getTypeArguments().isEmpty();
-    }
-    return false;
+    return parent instanceof NewClassTree newClass && isDiamond(newClass);
   }
 
+  /**
+   * Returns the source of the anonymous class that replaces {@code lambda}, with every line of the
+   * lambda's body on its line, or null if {@link #LAMBDA_TO_ANONYMOUS_CLASS} leaves the lambda
+   * alone.
+   */
   private static @Nullable String anonymousClass(
       ParsedUnit parsed, LambdaExpressionTree lambda, TreePath path, Trees trees, Types types) {
     Type target = ((JCTree.JCLambda) lambda).type;
-    if (target == null || target.isErroneous() || parsed.start(lambda) < 0) {
+    // The type arguments javac infers or records for the target lack the nullness NullAway gives
+    // them, so a generic interface has no source form here.
+    if (target == null
+        || target.isErroneous()
+        || target.tsym.type.allparams().nonEmpty()
+        || parsed.start(lambda) < 0) {
       return null;
     }
     // Only an interface compiled from the seed's sources: for one from a class file, such as
@@ -390,6 +518,7 @@ final class AttributedRelations {
     // which javac's substitution drops, so such a lambda stays as it is.
     if (mentionsTypeVariable(method.getReturnType())
         || method.getParameterTypes().stream().anyMatch(AttributedRelations::mentionsTypeVariable)
+        || method.getThrownTypes().stream().anyMatch(AttributedRelations::mentionsTypeVariable)
         || !declared.getTypeParameters().isEmpty()) {
       return null;
     }
@@ -412,7 +541,7 @@ final class AttributedRelations {
     // declares or inherits, such as a default method, where in the lambda it binds to the
     // enclosing scope.
     String body = parsed.textOf(lambda.getBody());
-    Set<String> members = new TreeSet<>(List.of("equals", "hashCode", "toString", "getClass"));
+    Set<String> members = new TreeSet<>();
     for (Type supertype : types.closure(target)) {
       for (Symbol member : supertype.tsym.members().getSymbols()) {
         if (!member.isConstructor()) {
@@ -430,19 +559,19 @@ final class AttributedRelations {
       return null;
     }
     String targetName = sourceName(target);
-    String returnType = withDeclarationNullable(declared, sourceName(method.getReturnType()));
-    if (targetName == null || returnType == null) {
+    String returnType = sourceName(method.getReturnType());
+    String methodAnnotations = declarationAnnotations(declared);
+    if (targetName == null || returnType == null || methodAnnotations == null) {
       return null;
     }
     List<String> params = new ArrayList<>();
     List<? extends VariableTree> lambdaParams = lambda.getParameters();
     for (int i = 0; i < lambdaParams.size(); i++) {
       VariableTree p = lambdaParams.get(i);
-      // javac 25 gives the type of a var parameter a start position and no end position.
-      if (p.getType() != null
-          && parsed.start(p.getType()) >= 0
-          && parsed.end(p.getType()) >= 0
-          && !parsed.textOf(p.getType()).equals("var")) {
+      if (hasWrittenType(parsed, p)) {
+        if (parsed.text().substring(parsed.start(lambda), parsed.end(p)).contains("\n")) {
+          return null;
+        }
         params.add(parsed.textOf(p));
       } else if (!p.getModifiers().getAnnotations().isEmpty()) {
         // An annotation on an inferred parameter, such as @Nullable var s, would be lost.
@@ -452,11 +581,12 @@ final class AttributedRelations {
         if (defaultsDiffer && !paramSymbol.type.isPrimitive()) {
           return null;
         }
-        String paramType = withDeclarationNullable(paramSymbol, sourceName(paramSymbol.type));
-        if (paramType == null) {
+        String paramType = sourceName(paramSymbol.type);
+        String paramAnnotations = declarationAnnotations(paramSymbol);
+        if (paramType == null || paramAnnotations == null) {
           return null;
         }
-        params.add(paramType + " " + p.getName());
+        params.add(paramAnnotations + paramType + " " + p.getName());
       }
     }
     List<String> thrown = new ArrayList<>();
@@ -487,7 +617,9 @@ final class AttributedRelations {
                 : "{ return " + breaks + body + "; }";
     return "new "
         + targetName
-        + "() { @Override public "
+        + "() { @Override "
+        + methodAnnotations
+        + "public "
         + returnType
         + " "
         + descriptor.getSimpleName()
@@ -501,23 +633,31 @@ final class AttributedRelations {
   }
 
   /**
-   * Returns {@code type}, the source name of the type {@code symbol} declares, with a JSpecify
-   * {@code @Nullable} added when {@code symbol} carries a declaration annotation named {@code
-   * Nullable}, such as {@code javax.annotation.Nullable}; a type-use annotation is already part of
-   * {@code type}. Returns null if {@code type} is null or cannot take the annotation.
+   * Returns the declaration annotations of {@code symbol} in source form, each followed by a space,
+   * or null if one of them takes arguments or is a type-use annotation as well, which the source
+   * form of the type already contains. The annotations that the anonymous class has anyway, {@code
+   * Override}, or that the scopes of the lambda and the interface are compared by, {@code
+   * NullMarked} and {@code NullUnmarked}, are left out.
    */
-  private static @Nullable String withDeclarationNullable(Symbol symbol, @Nullable String type) {
-    if (type == null) {
-      return null;
+  private static @Nullable String declarationAnnotations(Symbol symbol) {
+    StringBuilder result = new StringBuilder();
+    for (Attribute.Compound annotation : symbol.getDeclarationAttributes()) {
+      Element type = annotation.getAnnotationType().asElement();
+      if (Set.of("Override", "NullMarked", "NullUnmarked")
+          .contains(type.getSimpleName().toString())) {
+        continue;
+      }
+      Target target = type.getAnnotation(Target.class);
+      if (!annotation.getElementValues().isEmpty()
+          || (target != null && List.of(target.value()).contains(ElementType.TYPE_USE))) {
+        return null;
+      }
+      result.append('@').append(type).append(' ');
     }
-    boolean declarationNullable =
-        symbol.getDeclarationAttributes().stream()
-            .anyMatch(
-                a -> a.getAnnotationType().asElement().getSimpleName().contentEquals("Nullable"));
-    return declarationNullable && !type.contains("Nullable") ? annotateNullable(type) : type;
+    return result.toString();
   }
 
-  /** Returns whether {@code type} is or contains a type variable. */
+  /** Returns whether {@code type}, or a type that encloses it, is or contains a type variable. */
   private static boolean mentionsTypeVariable(Type type) {
     if (type.getKind() == TypeKind.TYPEVAR) {
       return true;
@@ -528,29 +668,12 @@ final class AttributedRelations {
     if (type instanceof Type.WildcardType wildcard) {
       return wildcard.type != null && mentionsTypeVariable(wildcard.type);
     }
-    return type.getTypeArguments().stream().anyMatch(AttributedRelations::mentionsTypeVariable);
-  }
-
-  /**
-   * Returns {@code type}, a source name from {@link #sourceName}, with a JSpecify {@code @Nullable}
-   * on its outermost type, or null for an array or primitive type, where the annotation would mean
-   * something else or nothing.
-   */
-  private static @Nullable String annotateNullable(String type) {
-    if (type.endsWith("]") || (!type.contains(".") && Character.isLowerCase(type.charAt(0)))) {
-      return null;
-    }
-    int typeArgs = type.indexOf('<');
-    String base = typeArgs < 0 ? type : type.substring(0, typeArgs);
-    int simple = base.lastIndexOf('.') + 1;
-    return type.substring(0, simple)
-        + "@org.jspecify.annotations.Nullable "
-        + type.substring(simple);
+    return type.allparams().stream().anyMatch(AttributedRelations::mentionsTypeVariable);
   }
 
   /**
    * Returns how {@code type} is written in source, with its type annotations, or null if it has no
-   * source form or cannot be the type of an anonymous class's supertype or member.
+   * source form outside its scope.
    */
   private static @Nullable String sourceName(Type type) {
     // javac prints a type-use annotation in source form, such as
@@ -566,10 +689,6 @@ final class AttributedRelations {
       Element e = type.asElement();
       if (e.getKind() == ElementKind.CLASS
           && ((TypeElement) e).getNestingKind() == NestingKind.LOCAL) {
-        return null;
-      }
-      // A wildcard can parameterize a lambda's target type, but not an anonymous class's supertype.
-      if (type.getTypeArguments().stream().anyMatch(a -> a.getKind() == TypeKind.WILDCARD)) {
         return null;
       }
     }

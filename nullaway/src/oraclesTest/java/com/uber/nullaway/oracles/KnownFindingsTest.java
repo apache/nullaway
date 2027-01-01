@@ -1,13 +1,33 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
 import com.uber.nullaway.oracles.KnownFindings.Verdict;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 /**
  * A finding is known when an entry of the known-findings file has its exact key, or, for a
@@ -15,6 +35,8 @@ import org.junit.Test;
  * {@code *} for any word of the family; every other finding is new.
  */
 public class KnownFindingsTest {
+
+  @Rule public final TemporaryFolder temporaryFolder = new TemporaryFolder();
 
   private static final String NPE =
       "java.lang.NullPointerException at com.uber.nullaway.NullAway.f";
@@ -163,5 +185,22 @@ public class KnownFindingsTest {
   @Test
   public void anUnknownKindIsRejected() {
     assertThrows(IllegalArgumentException.class, () -> of("hang\t" + NPE + "\t#1991"));
+  }
+
+  @Test
+  public void anInvalidLineOfAFileIsRejectedWithThePathAndTheLineNumber() throws Exception {
+    Path file = temporaryFolder.getRoot().toPath().resolve("known.tsv");
+    Files.writeString(file, "# comment\ncrash\t" + NPE + "\tTODO\n");
+    IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () -> KnownFindings.read(file));
+    assertThat(e)
+        .hasMessageThat()
+        .isEqualTo(file + ", line 2: verdict must be #<issue>, pending, or noise, found 'TODO'");
+  }
+
+  @Test
+  public void aPendingVerdictWithANoteIsKnownWithItsNote() {
+    KnownFindings known = of("crash\t" + NPE + "\tpending\tno issue yet");
+    assertThat(known.crash(NPE)).hasValue(new Verdict("pending", "no issue yet"));
   }
 }
