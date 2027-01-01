@@ -918,7 +918,7 @@ public final class GenericsChecks {
    */
   private static boolean isMemberOfGenericClass(Symbol variable) {
     return variable.getKind() == ElementKind.FIELD
-        && !variable.isStatic()
+        && !ASTHelpers.isStatic(variable)
         && variable.owner.type.isParameterized();
   }
 

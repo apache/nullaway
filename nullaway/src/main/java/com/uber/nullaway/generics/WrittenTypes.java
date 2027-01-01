@@ -78,7 +78,8 @@ class WrittenTypes {
    * Answers for expressions, so that the links of a chain, such as the receivers in {@code
    * a.b(x).c(y)} or a {@code var} initialized with another one, are each examined once.
    */
-  private final Map<ExpressionTree, Boolean> writtenExpressions = new IdentityHashMap<>();
+  private final IdentityHashMap<ExpressionTree, Boolean> writtenExpressions =
+      new IdentityHashMap<>();
 
   WrittenTypes(Config config, Handler handler) {
     this.config = config;
