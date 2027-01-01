@@ -1335,12 +1335,13 @@ public class RelationsTest {
                   Object o;
                   int n;
                   static void sink(Object x) {}
-                  int f(A a, Object x, Object y, Object z, Object w) {
+                  Object f(A a, Object x, Object y, Object z, Object w, Object r) {
                     sink(x);
                     Object v = y;
                     o = z;
                     w.hashCode();
-                    return a.n;
+                    sink(a.n);
+                    return r;
                   }
                 }
                 """))
@@ -1350,12 +1351,13 @@ public class RelationsTest {
               Object o;
               int n;
               static void sink(Object x) {}
-              int f(A a, Object x, Object y, Object z, Object w) {
+              Object f(A a, Object x, Object y, Object z, Object w, Object r) {
                 sink(oracles__.Id__.id__(x));
                 Object v = oracles__.Id__.id__(y);
                 o = oracles__.Id__.id__(z);
                 oracles__.Id__.id__(w).hashCode();
-                return oracles__.Id__.id__(a).n;
+                sink(oracles__.Id__.id__(a).n);
+                return oracles__.Id__.id__(r);
               }
             }
             """);
@@ -1372,7 +1374,18 @@ public class RelationsTest {
         .containsExactly(
             new Source(
                 "A.java", "class A { Object f(Object x) { return oracles__.Id__.id__(x); } }"),
-            AttributedRelations.IDENTITY_UNIT)
+            new Source(
+                "oracles__/Id__.java",
+                """
+                package oracles__;
+                @org.jspecify.annotations.NullMarked
+                public final class Id__ {
+                  private Id__() {}
+                  public static <X extends @org.jspecify.annotations.Nullable Object> X id__(X x) {
+                    return x;
+                  }
+                }
+                """))
         .inOrder();
   }
 
@@ -1686,7 +1699,99 @@ public class RelationsTest {
   }
 
   @Test
-  public void genericIdentityLeavesAnExpressionWithoutAStandaloneReferenceType() {
+  public void genericIdentityLooksAtTheExpressionInsideParentheses() {
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                class A {
+                  static void sink(Object x) {}
+                  static void run(Runnable r) {}
+                  void f(Object p, String s, String t, boolean b, int i) {
+                    sink(switch (i) { case 0 -> s; default -> p; });
+                    sink((b ? s : t));
+                    run((() -> {}));
+                    sink((p));
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static void sink(Object x) {}
+              static void run(Runnable r) {}
+              void f(Object p, String s, String t, boolean b, int i) {
+                sink(switch (i) { case 0 -> s; default -> p; });
+                sink((b ? s : t));
+                run((() -> {}));
+                sink(oracles__.Id__.id__((p)));
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void genericIdentityWrapsAGenericCallOnlyWithWrittenTypeArguments() {
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                class A {
+                  static void sink(Object x) {}
+                  static native <T> T make();
+                  void f() {
+                    sink(make());
+                    sink(A.<String>make());
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static void sink(Object x) {}
+              static native <T> T make();
+              void f() {
+                sink(make());
+                sink(oracles__.Id__.id__(A.<String>make()));
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void genericIdentityWrapsConstructorArgumentsAndLeavesEnumConstantsAndStaticFields() {
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                class A {
+                  static int n;
+                  int m;
+                  A(Object x) {}
+                  enum E { P, Q { } }
+                  int f(Object q, A a, A c) {
+                    new A(q);
+                    return c.n + a.m;
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              static int n;
+              int m;
+              A(Object x) {}
+              enum E { P, Q { } }
+              int f(Object q, A a, A c) {
+                new A(oracles__.Id__.id__(q));
+                return c.n + oracles__.Id__.id__(a).m;
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void genericIdentityLeavesConstantsAndExpressionsWithoutAStandaloneReferenceType() {
     assertThat(
             rewritten(
                 AttributedRelations.GENERIC_IDENTITY,
@@ -1743,6 +1848,7 @@ public class RelationsTest {
                 """
                 class A {
                   int n;
+                  class B { Object outer() { return A.this; } }
                   int f(A a, A b, A c, String s) {
                     Object v = this;
                     v = A.class;
@@ -1760,6 +1866,7 @@ public class RelationsTest {
             """
             class A {
               int n;
+              class B { Object outer() { return A.this; } }
               int f(A a, A b, A c, String s) {
                 Object v = this;
                 v = A.class;
