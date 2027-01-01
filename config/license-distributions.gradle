@@ -48,8 +48,8 @@ ext.codeLicenseMaterials = [':nullaway': ['errorProne', 'nima'], ':jmh': ['pig']
 def sourceEvidence = [
     errorProne: ['nullaway/src/main/java/com/uber/nullaway/Nullness.java': 'Copyright 2014 Google'],
     nima: ['nullaway/src/main/java/com/uber/nullaway/fixserialization/scanners/ExpressionToSymbolScanner.java': 'Nima Karimipour',
-           'nullaway/src/main/java/com/uber/nullaway/fixserialization/scanners/OriginLocation.java': 'Nima Karimipour',
-           'nullaway/src/main/java/com/uber/nullaway/fixserialization/scanners/OriginScanner.java': 'Nima Karimipour'],
+        'nullaway/src/main/java/com/uber/nullaway/fixserialization/scanners/OriginLocation.java': 'Nima Karimipour',
+        'nullaway/src/main/java/com/uber/nullaway/fixserialization/scanners/OriginScanner.java': 'Nima Karimipour'],
     pig: ['jmh/src/main/java/com/uber/nullaway/jmh/NullawayJavac.java': 'apache/pig'],
     jabref: ['CONTRIBUTING.md': 'JabRef', '.github/PULL_REQUEST_TEMPLATE.md': 'JabRef'],
     brandon: ['nullaway/src/test/java/com/uber/nullaway/Java8Tests.java': 'Copyright (c) 2017 Brandon Mintern'],
@@ -97,9 +97,13 @@ ext.registerLicenseBundle = { Project owner, String kind, runtime, Closure mater
             canBeConsumed = false
             canBeResolved = false
         }
-        def materialKeys = owner.providers.provider { materials.call().unique() }
+        def materialKeys = owner.providers.provider {
+            materials.call().unique()
+        }
         includedSources.dependencies.addAllLater(materialKeys.map { keys ->
-            keys.collect { key -> owner.dependencies.create(rootProject.sourceLicenseMaterials[key].id) }
+            keys.collect { key ->
+                owner.dependencies.create(rootProject.sourceLicenseMaterials[key].id)
+            }
         })
         // Register overrides without resolving the runtime graph during task creation.
         def possibleKeys = runtime == null ? materialKeys.get() : rootProject.codeLicenseMaterials.values().flatten().unique()
@@ -114,7 +118,11 @@ ext.registerLicenseBundle = { Project owner, String kind, runtime, Closure mater
         }
         configuration(includedSources)
         inputs.files(materialKeys.map { keys ->
-            keys.collectMany { sourceEvidence[it].keySet() }.collect { rootProject.file(it) }
+            keys.collectMany {
+                sourceEvidence[it].keySet()
+            }.collect {
+                rootProject.file(it)
+            }
         }).withPathSensitivity(PathSensitivity.RELATIVE)
         doFirst {
             materialKeys.get().each { key ->
@@ -122,7 +130,7 @@ ext.registerLicenseBundle = { Project owner, String kind, runtime, Closure mater
                     def source = rootProject.file(path)
                     if (!source.isFile() || (marker != null && !source.getText('UTF-8').contains(marker))) {
                         throw new GradleException("Stale incorporated-source license " + key + ": " + path +
-                                "; review sourceLicenseMaterials in config/license-distributions.gradle")
+                        "; review sourceLicenseMaterials in config/license-distributions.gradle")
                     }
                 }
             }
@@ -145,11 +153,13 @@ ext.registerLicenseBundle = { Project owner, String kind, runtime, Closure mater
             doFirst {
                 selected.get().each { id ->
                     def module = id.substring(0, id.lastIndexOf(':'))
-                    def reviewed = binaryExceptions.keySet().findAll { it.startsWith(module + ':') }
+                    def reviewed = binaryExceptions.keySet().findAll {
+                        it.startsWith(module + ':')
+                    }
                     if (!reviewed.empty && !binaryExceptions.containsKey(id)) {
                         throw new GradleException("Unreviewed license exception version " + id +
-                                "; reviewed coordinates: " + reviewed.join(', ') +
-                                ". Update config/license-distributions.gradle and licenses/exceptions/ after reviewing upstream terms.")
+                        "; reviewed coordinates: " + reviewed.join(', ') +
+                        ". Update config/license-distributions.gradle and licenses/exceptions/ after reviewing upstream terms.")
                     }
                 }
             }
@@ -189,7 +199,7 @@ ext.registerLicenseBundle = { Project owner, String kind, runtime, Closure mater
             if (previous != null) {
                 if (!Arrays.equals(previous.bytes, details.file.bytes)) {
                     throw new GradleException("Conflicting legal resources for " + details.path +
-                            ": " + previous + " and " + details.file)
+                    ": " + previous + " and " + details.file)
                 }
                 details.exclude()
             } else {

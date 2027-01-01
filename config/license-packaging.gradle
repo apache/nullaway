@@ -62,7 +62,10 @@ tasks.withType(Zip).matching {
     (it instanceof Jar || it.name == 'plainJavadocJar') && it.name != 'jmhJar'
 }.configureEach { archive ->
     def kind = archive.name == 'shadowJar' ? 'binary' : 'project'
-    if (archive.name in ['plainJavadocJar', 'javadocJar']) {
+    if (archive.name in [
+                'plainJavadocJar',
+                'javadocJar'
+            ]) {
         kind = 'javadoc'
     }
     from(tasks.named("${kind}LicenseDir")) {
@@ -116,24 +119,33 @@ plugins.withId('com.gradleup.shadow') {
                 def retained = component instanceof ProjectComponentIdentifier ?
                         generated : new File(generated, "licenses/${id.group}/${id.name}-${id.version}")
                 def texts = component instanceof ProjectComponentIdentifier ? [] :
-                        fileTree(retained).files.findAll { it.isFile() }.collect { it.bytes }
+                fileTree(retained).files.findAll {
+                    it.isFile()
+                }.collect {
+                    it.bytes
+                }
                 new ZipFile(artifact.file).withCloseable { zip ->
                     zip.entries().each { entry ->
                         if (!entry.directory && entry.name ==~ /(?i)META-INF\/(?:LICENSE[^\/]*|NOTICE[^\/]*|THIRD_PARTY\.md|licenses\/.*|dependency-licenses\/.*)/) {
-                            def bytes = zip.getInputStream(entry).withCloseable { it.bytes }
+                            def bytes = zip.getInputStream(entry).withCloseable {
+                                it.bytes
+                            }
                             // Project JAR root documents are generated aggregates,
                             // replaced by the binary aggregate, not upstream texts.
                             def projectText = null
                             if (component instanceof ProjectComponentIdentifier) {
                                 def relative = entry.name.substring('META-INF/'.length())
-                                projectText = entry.name in ['META-INF/LICENSE.txt', 'META-INF/NOTICE'] ?
-                                        rootProject.project(component.projectPath).layout.buildDirectory.file(
-                                                "licenses/project/${relative}").get().asFile : new File(generated, relative)
+                                projectText = entry.name in [
+                                    'META-INF/LICENSE.txt',
+                                    'META-INF/NOTICE'
+                                ] ?
+                                rootProject.project(component.projectPath).layout.buildDirectory.file(
+                                "licenses/project/${relative}").get().asFile : new File(generated, relative)
                             }
                             if (!(projectText?.isFile() && Arrays.equals(bytes, projectText.bytes)) &&
                                     !texts.any { Arrays.equals(bytes, it) }) {
                                 throw new GradleException("Unretained legal resource ${id}: ${entry.name}; " +
-                                        "gather its original bytes into ${retained} before excluding it from ${archive.path}")
+                                "gather its original bytes into ${retained} before excluding it from ${archive.path}")
                             }
                         }
                     }
