@@ -241,40 +241,65 @@ public class GenericInferencePerformanceTests {
         return NO_MATCH;
       }
       Config config = new NullAway(state.errorProneOptions().getFlags()).getConfig();
+      Config otherConfig = new NullAway(state.errorProneOptions().getFlags()).getConfig();
       List<Element> typeVariables =
           tree.getParameters().stream()
               .map(parameter -> (Element) ASTHelpers.getType(parameter).asElement())
               .toList();
-      Element declaresNullableBound = typeVariables.get(0);
-      for (int handlerNumber = 1; handlerNumber <= 2; handlerNumber++) {
-        AtomicInteger visitedLinks = new AtomicInteger();
-        Handler handler =
-            new Handler() {
-              @Override
-              public boolean onOverrideClassTypeVariableUpperBound(String className, int index) {
-                visitedLinks.incrementAndGet();
-                return false;
-              }
-            };
-        for (int query = 1; query <= 3; query++) {
-          for (Element typeVariable : typeVariables) {
-            assertWithMessage("bound of %s admits null, query %s", typeVariable, query)
-                .that(GenericsUtils.upperBoundIsNullable(typeVariable, config, handler, state))
-                .isTrue();
-            assertWithMessage("nullable bound reached from %s, query %s", typeVariable, query)
-                .that(
-                    GenericsUtils.typeVariableWithNullableBound(
-                        typeVariable, config, handler, state))
-                .isEqualTo(declaresNullableBound);
-          }
-        }
-        // the nullness of a bound takes one visit per type variable, and so does the search for
-        // the declaration, which reads the @Nullable of A before it asks the handler
-        assertWithMessage("links visited with handler %s", handlerNumber)
-            .that(visitedLinks.get())
-            .isEqualTo(typeVariables.size() + (typeVariables.size() - 1));
-      }
+      AtomicInteger visitedLinks = new AtomicInteger();
+      Handler handler = countingHandler(visitedLinks);
+      checkVisitsPerLink("the first query", typeVariables, config, handler, visitedLinks, state);
+      checkVisitsPerLink(
+          "another configuration", typeVariables, otherConfig, handler, visitedLinks, state);
+      checkVisitsPerLink(
+          "another handler",
+          typeVariables,
+          otherConfig,
+          countingHandler(visitedLinks),
+          visitedLinks,
+          state);
       return NO_MATCH;
+    }
+
+    /** Returns a handler that increments {@code visitedLinks} for each bound it is asked about. */
+    private static Handler countingHandler(AtomicInteger visitedLinks) {
+      return new Handler() {
+        @Override
+        public boolean onOverrideClassTypeVariableUpperBound(String className, int index) {
+          visitedLinks.incrementAndGet();
+          return false;
+        }
+      };
+    }
+
+    /**
+     * Queries the bounds of {@code typeVariables} three times and checks that the queries visit
+     * each link once. The first type variable declares the nullable bound.
+     */
+    private static void checkVisitsPerLink(
+        String queriedWith,
+        List<Element> typeVariables,
+        Config config,
+        Handler handler,
+        AtomicInteger visitedLinks,
+        VisitorState state) {
+      visitedLinks.set(0);
+      for (int query = 1; query <= 3; query++) {
+        for (Element typeVariable : typeVariables) {
+          assertWithMessage("bound of %s admits null, query %s", typeVariable, query)
+              .that(GenericsUtils.upperBoundIsNullable(typeVariable, config, handler, state))
+              .isTrue();
+          assertWithMessage("nullable bound reached from %s, query %s", typeVariable, query)
+              .that(
+                  GenericsUtils.typeVariableWithNullableBound(typeVariable, config, handler, state))
+              .isEqualTo(typeVariables.get(0));
+        }
+      }
+      // the nullness of a bound takes one visit per type variable, and so does the search for
+      // the declaration, which reads the @Nullable of A before it asks the handler
+      assertWithMessage("links visited with %s", queriedWith)
+          .that(visitedLinks.get())
+          .isEqualTo(typeVariables.size() + (typeVariables.size() - 1));
     }
   }
 

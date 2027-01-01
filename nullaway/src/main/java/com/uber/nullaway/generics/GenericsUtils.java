@@ -511,7 +511,7 @@ public class GenericsUtils {
    */
   static boolean upperBoundIsNullable(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
-    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, handler, state);
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, config, handler, state);
     Boolean cached = cache == null ? null : cache.nullable.get(typeVarElement);
     if (cached != null) {
       return cached;
@@ -581,7 +581,7 @@ public class GenericsUtils {
    */
   static @Nullable Element typeVariableWithNullableBound(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
-    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, handler, state);
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, config, handler, state);
     Optional<Element> cached = cache == null ? null : cache.withNullableBound.get(typeVarElement);
     if (cached != null) {
       return cached.orElse(null);
@@ -616,6 +616,9 @@ public class GenericsUtils {
   private static final class BoundNullness {
     private static final Context.Key<BoundNullness> KEY = new Context.Key<>();
 
+    /** The configuration that the results depend on. */
+    private Config config;
+
     /** The handler whose models the results depend on. */
     private Handler handler;
 
@@ -626,17 +629,18 @@ public class GenericsUtils {
     private final IdentityHashMap<Element, Optional<Element>> withNullableBound =
         new IdentityHashMap<>();
 
-    private BoundNullness(Handler handler) {
+    private BoundNullness(Config config, Handler handler) {
+      this.config = config;
       this.handler = handler;
     }
 
     /**
-     * Returns the results computed with {@code handler}, or {@code null} where {@code
-     * typeVarElement} is a capture or an inference variable of one call, which no later lookup
-     * would find.
+     * Returns the results computed with {@code config} and {@code handler}, or {@code null} where
+     * {@code typeVarElement} is a capture or an inference variable of one call, which no later
+     * lookup would find.
      */
     static @Nullable BoundNullness forDeclaration(
-        Element typeVarElement, Handler handler, VisitorState state) {
+        Element typeVarElement, Config config, Handler handler, VisitorState state) {
       // javac makes a new symbol for each capture and each fresh variable. Caching one only grows
       // the map; the answer is the same either way.
       if (typeVarElement // mutant: equivalent RemoveConditionalMutator_EQUAL_IF -- see above
@@ -648,9 +652,10 @@ public class GenericsUtils {
       }
       BoundNullness cache = state.context.get(KEY);
       if (cache == null) {
-        cache = new BoundNullness(handler);
+        cache = new BoundNullness(config, handler);
         state.context.put(KEY, cache);
-      } else if (!cache.handler.equals(handler)) {
+      } else if (!cache.config.equals(config) || !cache.handler.equals(handler)) {
+        cache.config = config;
         cache.handler = handler;
         cache.nullable.clear();
         cache.withNullableBound.clear();
