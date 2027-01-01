@@ -20,11 +20,15 @@ package com.uber.nullaway.oracles;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 
+import com.google.common.collect.ImmutableList;
 import com.google.errorprone.BugPattern;
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.bugpatterns.BugChecker;
 import com.google.errorprone.matchers.Description;
 import com.sun.source.tree.MethodTree;
+import com.sun.tools.javac.code.DeferredCompletionFailureHandler;
+import com.sun.tools.javac.code.Symbol;
+import com.sun.tools.javac.util.JCDiagnostic;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -52,6 +56,55 @@ public class CompilerTest {
     }
   }
 
+  /** Recurses in every method it visits until the stack overflows. */
+  @BugPattern(summary = "Recurses on every method", severity = BugPattern.SeverityLevel.WARNING)
+  public static class RecursingChecker extends BugChecker implements BugChecker.MethodTreeMatcher {
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      // The condition always holds, and keeps Error Prone from rejecting the recursion.
+      return tree != null ? matchMethod(tree, state) : Description.NO_MATCH;
+    }
+  }
+
+  /** Throws an error javac catches on its own in every method it visits. */
+  @BugPattern(summary = "Throws an error", severity = BugPattern.SeverityLevel.WARNING)
+  public static class InternalErrorChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      throw new InternalError("thrown by InternalErrorChecker");
+    }
+  }
+
+  /** Throws from its constructor. */
+  @BugPattern(summary = "Cannot be created", severity = BugPattern.SeverityLevel.WARNING)
+  public static class UninstantiableChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    public UninstantiableChecker() {
+      throw new IllegalStateException("thrown by UninstantiableChecker");
+    }
+
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      return Description.NO_MATCH;
+    }
+  }
+
+  /** Fails to complete a class in every method it visits, which javac reports as an error. */
+  @BugPattern(summary = "Misses a class", severity = BugPattern.SeverityLevel.WARNING)
+  public static class MissingClassChecker extends BugChecker
+      implements BugChecker.MethodTreeMatcher {
+    @Override
+    public Description matchMethod(MethodTree tree, VisitorState state) {
+      throw new Symbol.CompletionFailure(
+          state.getSymtab().objectType.tsym,
+          () ->
+              JCDiagnostic.Factory.instance(state.context)
+                  .fragment("class.file.not.found", "missing"),
+          DeferredCompletionFailureHandler.instance(state.context));
+    }
+  }
+
   private static Source dereference(String parameter) {
     return new Source(
         "com/uber/A.java",
@@ -76,6 +129,70 @@ public class CompilerTest {
         .isEqualTo(Compiler.Status.CRASH);
     assertThat(outcome.detail()).contains("thrown by ThrowingChecker");
     assertThat(outcome.detail()).contains("CompilerTest$ThrowingChecker.matchMethod(");
+  }
+
+  private static void assertCrash(Class<? extends BugChecker> checker, String inDetail) {
+    Compiler.Outcome outcome =
+        new Compiler(checker).runNullAway(List.of(dereference("")), List.of(), null);
+    assertWithMessage("detail: %s", outcome.detail())
+        .that(outcome.status())
+        .isEqualTo(Compiler.Status.CRASH);
+    assertThat(outcome.detail()).contains(inDetail);
+  }
+
+  @Test
+  public void aCheckerThatOverflowsTheStackIsACrash() {
+    assertCrash(RecursingChecker.class, "CompilerTest$RecursingChecker.matchMethod(");
+  }
+
+  @Test
+  public void aCheckerErrorThatJavacCatchesIsACrash() {
+    assertCrash(InternalErrorChecker.class, "CompilerTest$InternalErrorChecker.matchMethod(");
+  }
+
+  @Test
+  public void aCheckerThatCannotBeCreatedIsACrash() {
+    assertCrash(UninstantiableChecker.class, "CompilerTest$UninstantiableChecker.<init>(");
+  }
+
+  @Test
+  public void aCheckerFailureThatJavacReportsAsAnErrorIsACrash() {
+    assertCrash(MissingClassChecker.class, "cant.access");
+  }
+
+  /** Two units of which javac rejects the second, while {@link ThrowingChecker} throws on both. */
+  private static final ImmutableList<Source> SECOND_UNIT_INVALID =
+      ImmutableList.of(
+          dereference(""),
+          new Source("com/uber/B.java", "package com.uber; class B { int f() { } }"));
+
+  @Test
+  public void aCheckerExceptionOnSourcesJavacRejectsIsInvalidInEitherUnitOrder() {
+    Compiler compiler = new Compiler(ThrowingChecker.class);
+    Compiler.Outcome outcome = compiler.runNullAway(SECOND_UNIT_INVALID, List.of(), null);
+    Compiler.Outcome reversed =
+        compiler.runNullAway(SECOND_UNIT_INVALID.reverse(), List.of(), null);
+    assertThat(List.of(outcome.status(), reversed.status()))
+        .containsExactly(Compiler.Status.INVALID, Compiler.Status.INVALID);
+    assertThat(outcome.detail()).isEqualTo("missing return statement");
+  }
+
+  @Test
+  public void aSourceThatMakesJavacItselfFailIsInvalid() {
+    Source source =
+        new Source(
+            "com/uber/E.java",
+            """
+            package com.uber;
+            import org.jspecify.annotations.Nullable;
+            class E {
+              java.util.function.IntFunction<Object> f = @Nullable String @Nullable []::new;
+            }
+            """);
+    Compiler.Outcome outcome = new Compiler().runNullAway(List.of(source), LEGACY, null);
+    assertWithMessage("detail: %s", outcome.detail())
+        .that(outcome.status())
+        .isEqualTo(Compiler.Status.INVALID);
   }
 
   @Test

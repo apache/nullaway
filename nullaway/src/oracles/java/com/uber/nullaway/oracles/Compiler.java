@@ -29,6 +29,7 @@ import com.google.errorprone.scanner.ScannerSupplier;
 import com.uber.nullaway.NullAway;
 import java.io.File;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,6 +37,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
@@ -59,9 +63,9 @@ final class Compiler {
   enum Status {
     /** The sources compiled and NullAway finished; its warnings are in {@link Outcome}. */
     OK,
-    /** javac rejected the sources before NullAway ran, so the run says nothing about NullAway. */
+    /** Plain javac does not compile the sources, so the run says nothing about NullAway. */
     INVALID,
-    /** NullAway threw an exception on sources javac accepted. */
+    /** The compilation failed with NullAway on sources plain javac compiles. */
     CRASH,
   }
 
@@ -81,10 +85,15 @@ final class Compiler {
    * @param status how the run ended
    * @param warnings NullAway's warnings, in the order javac reported them; empty unless {@code
    *     status} is {@link Status#OK}
-   * @param detail the first javac error for {@link Status#INVALID}, the stack trace for {@link
-   *     Status#CRASH}, and empty for {@link Status#OK}
+   * @param detail for {@link Status#INVALID}, the first error of plain javac; for {@link
+   *     Status#CRASH}, the stack trace, or the code and message of the error javac made of the
+   *     failure; empty for {@link Status#OK}
    */
   record Outcome(Status status, ImmutableList<Warning> warnings, String detail) {}
+
+  /** The start of a stack trace in what javac prints: the exception's line and its first frame. */
+  private static final Pattern PRINTED_TRACE =
+      Pattern.compile("^[\\w.$]+(?::.*)?\\R(?:.*\\R)*?\\s+at ", Pattern.MULTILINE);
 
   private static final String CLASSPATH = System.getProperty("java.class.path");
 
@@ -108,10 +117,12 @@ final class Compiler {
   /**
    * Runs NullAway over {@code sources} with {@code nullAwayOptions} added to the javac arguments.
    *
-   * <p>NullAway runs at warning severity, so its reports never make javac fail, and an error javac
-   * reports means the sources are invalid. Error Prone reports a checker's exception as an error
-   * with the code {@code error.prone.crash} and then rethrows it; either sign alone is enough to
-   * classify the run as a crash.
+   * <p>NullAway runs at warning severity, so its reports never make javac fail. When the
+   * compilation does fail, plain javac compiles the same sources: if it succeeds, NullAway caused
+   * the failure, and the run is a {@link Status#CRASH}; otherwise it is {@link Status#INVALID}. How
+   * a failure of NullAway shows does not matter, since javac and Error Prone rethrow some
+   * exceptions, print others, such as a {@link StackOverflowError}, and turn others into an error
+   * about the source.
    *
    * @param extraClasspath a directory of class files to compile against, or null for none
    */
@@ -119,27 +130,66 @@ final class Compiler {
       List<Source> sources, List<String> nullAwayOptions, @Nullable Path extraClasspath) {
     Path out = createTempDirectory();
     try {
-      List<String> args = new ArrayList<>(commonArgs(out, extraClasspath));
-      args.addAll(
-          List.of(
-              "-XDcompilePolicy=simple",
-              "--should-stop=ifError=FLOW",
-              "-XDaddTypeAnnotationsToSymbol=true",
-              "-Xep:" + checkerName + ":WARN"));
+      List<String> args = new ArrayList<>(javacArgs(out, extraClasspath));
+      args.add("-Xep:" + checkerName + ":WARN");
       args.addAll(nullAwayOptions);
       DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
+      StringWriter output = new StringWriter();
       // Only call() runs the checker: an exception from getTask, such as a rejected option, is
       // a defect of this harness and propagates.
       JavaCompiler.CompilationTask task =
           new ErrorProneJavaCompiler(ScannerSupplier.fromBugCheckerClasses(checker))
-              .getTask(null, fileManager, collector, args, null, fileObjects(sources));
+              .getTask(output, fileManager, collector, args, null, fileObjects(sources));
       Throwable thrown = null;
+      boolean compiled = false;
       try {
-        task.call();
-      } catch (RuntimeException | LinkageError | StackOverflowError e) {
+        compiled = task.call();
+      } catch (RuntimeException | Error e) {
         thrown = e;
       }
-      return classify(sources, collector.getDiagnostics(), thrown, "[" + checkerName + "]");
+      if (compiled) {
+        return new Outcome(Status.OK, warnings(sources, collector.getDiagnostics()), "");
+      }
+      String error = errorWithoutNullAway(sources, extraClasspath);
+      return error != null
+          ? new Outcome(Status.INVALID, ImmutableList.of(), error)
+          : new Outcome(
+              Status.CRASH,
+              ImmutableList.of(),
+              crashDetail(collector.getDiagnostics(), thrown, output.toString()));
+    } finally {
+      deleteRecursively(out);
+    }
+  }
+
+  /**
+   * Compiles {@code sources} with plain javac, under the javac arguments NullAway runs with.
+   *
+   * @param extraClasspath a directory of class files to compile against, or null for none
+   * @return null if javac compiles them, else the message of its first error, or what it printed if
+   *     it failed without one
+   */
+  @Nullable String errorWithoutNullAway(List<Source> sources, @Nullable Path extraClasspath) {
+    Path out = createTempDirectory();
+    try {
+      DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
+      StringWriter output = new StringWriter();
+      boolean compiled =
+          javac
+              .getTask(
+                  output,
+                  fileManager,
+                  collector,
+                  javacArgs(out, extraClasspath),
+                  null,
+                  fileObjects(sources))
+              .call();
+      return compiled
+          ? null
+          : errors(collector.getDiagnostics())
+              .map(d -> d.getMessage(Locale.ROOT))
+              .findFirst()
+              .orElse("javac failed without an error:\n" + output);
     } finally {
       deleteRecursively(out);
     }
@@ -161,6 +211,17 @@ final class Compiler {
             null,
             fileObjects(sources))
         .call();
+  }
+
+  /** Returns the arguments of a NullAway run that are javac's own. */
+  private static ImmutableList<String> javacArgs(Path out, @Nullable Path extraClasspath) {
+    return ImmutableList.<String>builder()
+        .addAll(commonArgs(out, extraClasspath))
+        .add(
+            "-XDcompilePolicy=simple",
+            "--should-stop=ifError=FLOW",
+            "-XDaddTypeAnnotationsToSymbol=true")
+        .build();
   }
 
   private static ImmutableList<String> commonArgs(Path out, @Nullable Path extraClasspath) {
@@ -186,27 +247,13 @@ final class Compiler {
         .collect(ImmutableList.toImmutableList());
   }
 
-  private static Outcome classify(
-      List<Source> sources,
-      List<Diagnostic<? extends JavaFileObject>> diagnostics,
-      @Nullable Throwable thrown,
-      String warningPrefix) {
-    for (Diagnostic<? extends JavaFileObject> d : diagnostics) {
-      if (d.getCode() != null && d.getCode().contains("error.prone.crash")) {
-        return new Outcome(Status.CRASH, ImmutableList.of(), d.getMessage(Locale.ROOT));
-      }
-    }
-    if (thrown != null) {
-      return new Outcome(
-          Status.CRASH, ImmutableList.of(), Throwables.getStackTraceAsString(thrown));
-    }
+  /** Returns the checker's warnings among {@code diagnostics}. */
+  private ImmutableList<Warning> warnings(
+      List<Source> sources, List<Diagnostic<? extends JavaFileObject>> diagnostics) {
     ImmutableList.Builder<Warning> warnings = ImmutableList.builder();
     for (Diagnostic<? extends JavaFileObject> d : diagnostics) {
       String message = d.getMessage(Locale.ROOT);
-      if (d.getKind() == Diagnostic.Kind.ERROR) {
-        return new Outcome(Status.INVALID, ImmutableList.of(), message);
-      }
-      if (message.startsWith(warningPrefix) && d.getSource() != null) {
+      if (message.startsWith("[" + checkerName + "]") && d.getSource() != null) {
         warnings.add(
             new Warning(
                 pathOf(sources, d.getSource()),
@@ -214,7 +261,43 @@ final class Compiler {
                 message.lines().findFirst().get()));
       }
     }
-    return new Outcome(Status.OK, warnings.build(), "");
+    return warnings.build();
+  }
+
+  /**
+   * Returns what is known about the failure of a compilation, in a form {@link CrashSignature}
+   * reads: the message of Error Prone's crash diagnostic, which holds the stack trace; the trace of
+   * {@code thrown}; the trace javac printed to {@code output}; or the code and message of the first
+   * error.
+   */
+  private static String crashDetail(
+      List<Diagnostic<? extends JavaFileObject>> diagnostics,
+      @Nullable Throwable thrown,
+      String output) {
+    Optional<String> crash =
+        errors(diagnostics)
+            .filter(d -> d.getCode() != null && d.getCode().contains("error.prone.crash"))
+            .map(d -> d.getMessage(Locale.ROOT))
+            .findFirst();
+    if (crash.isPresent()) {
+      return crash.get();
+    }
+    if (thrown != null) {
+      return Throwables.getStackTraceAsString(thrown);
+    }
+    Matcher trace = PRINTED_TRACE.matcher(output);
+    if (trace.find()) {
+      return output.substring(trace.start());
+    }
+    return errors(diagnostics)
+        .map(d -> d.getCode() + ": " + d.getMessage(Locale.ROOT))
+        .findFirst()
+        .orElse(output);
+  }
+
+  private static Stream<Diagnostic<? extends JavaFileObject>> errors(
+      List<Diagnostic<? extends JavaFileObject>> diagnostics) {
+    return diagnostics.stream().filter(d -> d.getKind() == Diagnostic.Kind.ERROR);
   }
 
   /** Returns the path of the unit in {@code sources} that {@code file} was created from. */

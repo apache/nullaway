@@ -36,8 +36,12 @@ public class BlockingChecker extends BugChecker implements BugChecker.MethodTree
   /** The latch the next run waits on; a test replaces it before the run and opens it after. */
   public static volatile CountDownLatch release = new CountDownLatch(1);
 
+  /** Opens when a run blocks; a test replaces it before the run. */
+  public static volatile CountDownLatch blocked = new CountDownLatch(1);
+
   @Override
   public Description matchMethod(MethodTree tree, VisitorState state) {
+    blocked.countDown();
     try {
       release.await(1, TimeUnit.MINUTES);
     } catch (InterruptedException e) {

@@ -19,6 +19,7 @@ package com.uber.nullaway.oracles;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.google.common.collect.ImmutableList;
 import org.junit.Test;
 
 /**
@@ -161,5 +162,35 @@ public class CrashSignatureTest {
     assertThat(CrashSignature.of(detail))
         .isEqualTo(
             "java.lang.NullPointerException at com.uber.nullaway.NullAway.lambda$matchClass$_");
+  }
+
+  @Test
+  public void aStackOverflowIsSignedByTheRecursionWhereverTheStackRanOut() {
+    String recursion =
+        """
+        \tat com.uber.nullaway.generics.GenericsChecks.inferCall(GenericsChecks.java:10)
+        \tat com.uber.nullaway.NullAway.mayBeNullExpr(NullAway.java:20)
+        \tat com.uber.nullaway.generics.GenericsChecks.inferCall(GenericsChecks.java:25)
+        \tat com.sun.tools.javac.code.Types.isSubtype(Types.java:30)
+        """
+            .repeat(300);
+    String inALeaf =
+        "java.lang.StackOverflowError\n"
+            + "\tat com.uber.nullaway.Config.isAnnotated(Config.java:40)\n"
+            + recursion;
+    String inTheRecursion =
+        "java.lang.StackOverflowError\n" + recursion.substring(recursion.indexOf('\n') + 1);
+    assertThat(ImmutableList.of(CrashSignature.of(inALeaf), CrashSignature.of(inTheRecursion)))
+        .containsExactly(
+            "java.lang.StackOverflowError at com.uber.nullaway.NullAway.mayBeNullExpr",
+            "java.lang.StackOverflowError at com.uber.nullaway.NullAway.mayBeNullExpr");
+  }
+
+  @Test
+  public void aFailureJavacReportedAsAnErrorIsSignedByTheCodeOfTheError() {
+    assertThat(
+            CrashSignature.of(
+                "compiler.err.cant.access: cannot access p.Missing\n  class file not found"))
+        .isEqualTo("compiler.err.cant.access at " + CrashSignature.NO_NULLAWAY_FRAME);
   }
 }

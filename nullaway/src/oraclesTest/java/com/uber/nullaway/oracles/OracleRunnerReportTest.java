@@ -27,6 +27,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -36,8 +38,8 @@ import org.junit.rules.TemporaryFolder;
 /**
  * A crash signature the known findings do not list fails the run, appears under the new crashes of
  * the summary, and is written to {@code new-findings.tsv} as a line that parses once its verdict is
- * filled in; a listed signature does none of these. A NullAway run that outlives the timeout is
- * reported as a new crash and stops the run.
+ * filled in; a listed signature does none of these. A NullAway run that outlives the timeout stops
+ * and fails the run, and is recorded as a crash where javac alone is fast enough.
  */
 public class OracleRunnerReportTest {
 
@@ -72,6 +74,7 @@ public class OracleRunnerReportTest {
   @Before
   public void closeTheRelease() {
     BlockingChecker.release = new CountDownLatch(1);
+    BlockingChecker.blocked = new CountDownLatch(1);
   }
 
   @After
@@ -134,12 +137,32 @@ public class OracleRunnerReportTest {
       "java.util.concurrent.TimeoutException at com.uber.nullaway.hang.BlockingChecker.matchMethod";
 
   /**
-   * Returns a runner that has checked {@link #SEED} with a checker that blocks until the test ends,
-   * under a timeout of five seconds, after asserting that {@link OracleRunner#check} threw.
+   * Returns a wait under which the first {@code count} compilations time out, once {@link
+   * BlockingChecker} blocks the first of them, and the others finish.
    */
-  private static OracleRunner afterATimeout(KnownFindings known) {
+  private static OracleRunner.Wait timeOutFirst(int count) {
+    AtomicInteger remaining = new AtomicInteger(count);
+    return compilation -> {
+      if (remaining.getAndDecrement() > 0) {
+        BlockingChecker.blocked.await();
+        throw new TimeoutException();
+      }
+      compilation.get();
+    };
+  }
+
+  /**
+   * Returns a runner that has checked {@link #SEED} with a checker that blocks until the test ends,
+   * after asserting that {@link OracleRunner#check} threw.
+   */
+  private static OracleRunner afterATimeout(KnownFindings known, OracleRunner.Wait wait) {
     OracleRunner runner =
-        new OracleRunner(known, new Compiler(BlockingChecker.class), Duration.ofSeconds(5));
+        new OracleRunner(
+            known,
+            new Compiler(BlockingChecker.class),
+            Duration.ofSeconds(5),
+            List.of("annotation"),
+            wait);
     List<String> configs = List.of("legacy");
     ImmutableList<Relation> relations = ImmutableList.of();
     assertThrows(
@@ -151,7 +174,7 @@ public class OracleRunnerReportTest {
   @Test
   public void aRunLongerThanTheTimeoutIsANewCrashSignedByTheMethodItHungIn() throws Exception {
     Path out = temporaryFolder.getRoot().toPath();
-    OracleRunner runner = afterATimeout(KnownFindings.parse(List.of()));
+    OracleRunner runner = afterATimeout(KnownFindings.parse(List.of()), timeOutFirst(1));
     String summary = runner.writeReport(out, 0, 1, Duration.ZERO);
     assertThat(runner.foundNewCrash()).isTrue();
     assertThat(summary).contains("### New crashes\n\n- `" + TIMEOUT_SIGNATURE + "`, 1 inputs");
@@ -163,8 +186,28 @@ public class OracleRunnerReportTest {
   @Test
   public void aRunLongerThanTheTimeoutFailsTheRunEvenWhenItsSignatureIsKnown() {
     OracleRunner runner =
-        afterATimeout(KnownFindings.parse(List.of("crash\t" + TIMEOUT_SIGNATURE + "\t#1")));
+        afterATimeout(
+            KnownFindings.parse(List.of("crash\t" + TIMEOUT_SIGNATURE + "\t#1")), timeOutFirst(1));
     assertThat(runner.foundNewCrash()).isFalse();
+    assertThat(runner.failed()).isTrue();
+  }
+
+  @Test
+  public void aTimeoutThatJavacAloneReachesTooFailsTheRunWithoutACrash() throws Exception {
+    OracleRunner runner = afterATimeout(KnownFindings.parse(List.of()), timeOutFirst(2));
+    String summary = runner.writeReport(temporaryFolder.getRoot().toPath(), 0, 1, Duration.ZERO);
+    assertThat(runner.foundNewCrash()).isFalse();
+    assertThat(runner.failed()).isTrue();
+    assertThat(summary)
+        .contains("0 of 1 seeds (stopped after javac alone took longer than 5 s on A.java#a)");
+  }
+
+  @Test
+  public void aStackOverflowIsANewCrashAndFailsTheRun() {
+    OracleRunner runner =
+        new OracleRunner(
+            KnownFindings.parse(List.of()), new Compiler(CompilerTest.RecursingChecker.class));
+    runner.check(SEED, List.of("legacy"), ImmutableList.of(), false, 1, 0);
     assertThat(runner.failed()).isTrue();
   }
 

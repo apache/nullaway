@@ -52,6 +52,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
@@ -83,10 +84,11 @@ import org.jspecify.annotations.Nullable;
  * a new crash signature. A new divergence never fails the run, since telling a NullAway defect from
  * an artifact of the rewrite takes a person.
  *
- * <p>A NullAway run that takes longer than {@link #RUN_TIMEOUT} is recorded as a crash whose stack
- * trace is that of the compiling thread, and ends the run: the report is written, and the run exits
- * with status 1 whether or not the signature is known. The compiling thread cannot be stopped and
- * still holds the compiler, so no other seed is checked after it.
+ * <p>A NullAway run that takes longer than {@link #RUN_TIMEOUT} ends the run: the report is
+ * written, and the run exits with status 1. The compiling thread cannot be stopped and still holds
+ * the compiler, so no other seed is checked after it. If plain javac compiles the same sources
+ * within that time, the timeout is recorded as a crash whose stack trace is that of the compiling
+ * thread.
  *
  * <p>The working directory is the {@code nullaway} module. Arguments, all optional: {@code
  * --configs <comma-separated names from CONFIGS>} (default all), {@code --relations
@@ -219,8 +221,22 @@ public final class OracleRunner {
 
   private @Nullable Thread runThread;
 
-  /** The origin of the input of the NullAway run that took longer than the timeout, or null. */
+  private final Wait wait;
+
+  /** Which compilation took longer than the timeout and ended the run, or null. */
   private @Nullable String timedOut;
+
+  /** Waits for a compilation that runs on another thread. */
+  @FunctionalInterface
+  interface Wait {
+    /**
+     * Returns once {@code compilation} is done.
+     *
+     * @throws TimeoutException if it takes too long
+     */
+    void await(Future<?> compilation)
+        throws InterruptedException, ExecutionException, TimeoutException;
+  }
 
   /** Thrown by {@link #check} once a NullAway run took longer than the timeout. */
   static final class RunTimedOutException extends RuntimeException {
@@ -320,6 +336,25 @@ public final class OracleRunner {
    * #MUTATORS}.
    */
   OracleRunner(KnownFindings known, Compiler compiler, Duration runTimeout, List<String> mutators) {
+    this(
+        known,
+        compiler,
+        runTimeout,
+        mutators,
+        compilation -> compilation.get(runTimeout.toMillis(), TimeUnit.MILLISECONDS));
+  }
+
+  /**
+   * Creates a runner that waits for each compilation with {@code wait}.
+   *
+   * @param runTimeout the time {@code wait} allows, for the messages about a timeout
+   */
+  OracleRunner(
+      KnownFindings known,
+      Compiler compiler,
+      Duration runTimeout,
+      List<String> mutators,
+      Wait wait) {
     for (String mutator : mutators) {
       if (!MUTATORS.contains(mutator)) {
         throw new IllegalArgumentException("Unknown mutator '" + mutator + "'; known: " + MUTATORS);
@@ -329,6 +364,7 @@ public final class OracleRunner {
     this.compiler = compiler;
     this.runTimeout = runTimeout;
     this.mutators = ImmutableList.copyOf(mutators);
+    this.wait = wait;
     this.runs =
         Executors.newSingleThreadExecutor(r -> {
           Thread thread = new Thread(r, "nullaway-oracles-run");
@@ -724,7 +760,7 @@ public final class OracleRunner {
    * @param reproduction the sources a crash report keeps: {@code sources}, plus the sources of the
    *     class files in {@code classes}, which the run deletes afterwards
    * @throws RunTimedOutException if the run took longer than the timeout, after recording it as a
-   *     crash
+   *     crash if plain javac compiles {@code sources} in that time
    */
   private Outcome run(
       String kind,
@@ -738,14 +774,22 @@ public final class OracleRunner {
     Future<Outcome> run = runs.submit(() -> compiler.runNullAway(sources, options, classes));
     Outcome outcome;
     try {
-      outcome = run.get(runTimeout.toMillis(), TimeUnit.MILLISECONDS);
+      wait.await(run);
+      outcome = run.get();
     } catch (TimeoutException e) {
       millis.merge(kind, (System.nanoTime() - started) / 1_000_000, Long::sum);
       count(kind + ": TIMEOUT");
-      timedOut = origin;
-      recordCrash(config, origin, reproduction, timeoutTrace());
-      throw new RunTimedOutException(
-          "NullAway ran longer than " + runTimeout.toSeconds() + " s on " + origin, e);
+      String trace = timeoutTrace();
+      String slow = "a NullAway run";
+      try {
+        if (compilesWithoutNullAway(sources, classes)) {
+          recordCrash(config, origin, reproduction, trace);
+        }
+      } catch (TimeoutException javacTimeout) {
+        slow = "javac alone";
+      }
+      timedOut = slow + " took longer than " + runTimeout.toSeconds() + " s on " + origin;
+      throw new RunTimedOutException("Stopped after " + timedOut, e);
     } catch (ExecutionException e) {
       // Compiler reports a checker's exception as a CRASH outcome, so this one is the harness's.
       Throwables.throwIfUnchecked(e.getCause());
@@ -760,6 +804,32 @@ public final class OracleRunner {
       recordCrash(config, origin, reproduction, outcome.detail());
     }
     return outcome;
+  }
+
+  /**
+   * Returns whether plain javac compiles {@code sources}. It runs on a thread and with a file
+   * manager of its own, since a NullAway run that timed out still uses {@link #runs} and {@link
+   * #compiler}.
+   *
+   * @throws TimeoutException if javac takes longer than the timeout of a NullAway run
+   */
+  private boolean compilesWithoutNullAway(ImmutableList<Source> sources, @Nullable Path classes)
+      throws TimeoutException {
+    FutureTask<Boolean> run =
+        new FutureTask<>(() -> new Compiler().errorWithoutNullAway(sources, classes) == null);
+    Thread thread = new Thread(run, "nullaway-oracles-javac");
+    thread.setDaemon(true);
+    thread.start();
+    try {
+      wait.await(run);
+      return run.get();
+    } catch (ExecutionException e) {
+      Throwables.throwIfUnchecked(e.getCause());
+      throw new IllegalStateException(e.getCause());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
   }
 
   /**
@@ -1112,11 +1182,7 @@ public final class OracleRunner {
         + selected
         + " seeds"
         + (timedOut != null
-            ? " (stopped after a NullAway run took longer than "
-                + runTimeout.toSeconds()
-                + " s on "
-                + timedOut
-                + ")"
+            ? " (stopped after " + timedOut + ")"
             : done < selected ? " (stopped at the time budget)" : "")
         + ", "
         + elapsed.toMinutes()

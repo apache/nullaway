@@ -18,6 +18,7 @@
 package com.uber.nullaway.oracles;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,7 +33,8 @@ import java.util.regex.Pattern;
  * com.uber.nullaway.dataflow.NullnessStoreInitializer.getEnvNullnessStoreForClass}. Methods of this
  * package are skipped, since every crash passes through them. The signature holds no line number,
  * and the number javac gives an anonymous class or a lambda body becomes {@code $_}, so an edit
- * elsewhere in the same NullAway file leaves it unchanged.
+ * elsewhere in the same NullAway file leaves it unchanged. For a {@link StackOverflowError}, whose
+ * first frame is wherever the stack ran out, the method is one that recurs on the stack.
  *
  * <p>The outermost exception does not identify a defect: the Checker Framework's dataflow analysis
  * wraps whatever a transfer function throws, so unrelated defects share its frame in {@code
@@ -87,14 +89,29 @@ final class CrashSignature {
     Segment root = chain.get(chain.size() - 1);
     Matcher exception = EXCEPTION_CLASS.matcher(root.header());
     String exceptionClass = exception.find() ? exception.group(1) : "unknown exception";
-    String method =
+    List<String> methods =
         stack(chain, chain.size() - 1).stream()
             .filter(f ->
                 f.startsWith("com.uber.nullaway.") && !f.startsWith("com.uber.nullaway.oracles."))
-            .findFirst()
             .map(m -> ORDINAL.matcher(m).replaceAll("\\$_"))
-            .orElse(NO_NULLAWAY_FRAME);
+            .toList();
+    String method =
+        exceptionClass.equals(StackOverflowError.class.getName())
+            ? recurring(methods)
+            : methods.stream().findFirst().orElse(NO_NULLAWAY_FRAME);
     return exceptionClass + " at " + method;
+  }
+
+  /**
+   * Returns a method of the recursion that overflowed the stack, the same one wherever the stack
+   * ran out, or {@link #NO_NULLAWAY_FRAME} if there are no frames. Only the calls at the start of
+   * {@code frames} can be outside the recursion, since the JVM cuts a trace off long before it
+   * reaches the call that started it, so the alphabetically first method of the second half is one.
+   */
+  private static String recurring(List<String> frames) {
+    return frames.subList(frames.size() / 2, frames.size()).stream()
+        .min(Comparator.naturalOrder())
+        .orElse(NO_NULLAWAY_FRAME);
   }
 
   /**
