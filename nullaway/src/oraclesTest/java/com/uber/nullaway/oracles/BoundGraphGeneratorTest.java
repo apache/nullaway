@@ -20,20 +20,25 @@ package com.uber.nullaway.oracles;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
+import com.google.common.truth.Expect;
 import com.uber.nullaway.oracles.BoundGraphGenerator.Family;
 import com.uber.nullaway.oracles.BoundGraphGenerator.Nullness;
 import com.uber.nullaway.oracles.BoundGraphGenerator.Shape;
 import com.uber.nullaway.oracles.BoundGraphGenerator.Use;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.Rule;
 import org.junit.Test;
 
 /**
- * Each shape declares two interfaces per level, bounded by the two of the level before it, and
- * closes the graph at level 0; every family is a program javac accepts and NullAway checks without
- * crashing, so that the growth oracle measures NullAway and not an invalid source.
+ * Each graph declares two interfaces per level, bounded by the two of the level before it, and is
+ * closed at level 0; a {@code SUBTYPE} program has a second graph that extends the first. Every
+ * family is a program javac accepts and NullAway checks without crashing, so that the growth oracle
+ * measures NullAway and not an invalid source.
  */
 public class BoundGraphGeneratorTest {
+
+  @Rule public final Expect expect = Expect.create();
 
   @Test
   public void aBackEdgeGraphBoundsLevelZeroByTheDeepestLevel() {
@@ -102,6 +107,16 @@ public class BoundGraphGeneratorTest {
   }
 
   @Test
+  public void everyUseOfASubtypeProgramNamesTheSubtypeAndTheSupertype() {
+    for (Use use : Use.values()) {
+      String text = new Family(Shape.SUBTYPE, Nullness.NONE, use).source(1).text();
+      String members = text.substring(text.indexOf("class Test"));
+      expect.withMessage("%s", use).that(members).contains("A1<?>");
+      expect.withMessage("%s", use).that(members).contains("C1<?>");
+    }
+  }
+
+  @Test
   public void aDepthBelowOneIsRejected() {
     Family family = new Family(Shape.BACK_EDGE, Nullness.NONE, Use.ASSIGNMENT);
     assertThrows(IllegalArgumentException.class, () -> family.source(0));
@@ -114,6 +129,12 @@ public class BoundGraphGeneratorTest {
   public void everyFamilyHasADistinctName() {
     assertThat(BoundGraphGenerator.families().stream().map(Family::name).toList())
         .containsNoDuplicates();
+  }
+
+  @Test
+  public void everyShapeNullnessAndUseIsCombined() {
+    assertThat(BoundGraphGenerator.families())
+        .hasSize(Shape.values().length * Nullness.values().length * Use.values().length);
   }
 
   @Test

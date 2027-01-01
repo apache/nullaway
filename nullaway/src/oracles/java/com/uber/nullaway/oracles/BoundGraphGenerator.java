@@ -25,12 +25,14 @@ import java.util.Locale;
  * a number of levels, the depth, so that {@link GrowthOracle} can check one family of programs at
  * increasing depths.
  *
- * <p>Level {@code k} of a graph declares interfaces {@code Ak} and {@code Bk}, whose type parameter
- * is bounded by {@code A(k-1)<?> & B(k-1)<?>}. The interfaces of level 0 close the graph, and the
- * {@link Shape} decides how. A program declares the graph at the top level, outside any null-marked
- * code, and uses the type of its deepest level in a {@code @NullMarked} class, the way issue #2093
- * reported it. NullAway's checks of nested nullability compare the bounds level by level, so the
- * time of one check can grow exponentially with the depth even though the program grows linearly.
+ * <p>Each level {@code k} of a graph from 1 to the depth declares interfaces {@code Ak} and {@code
+ * Bk}, whose type parameter is bounded by {@code A(k-1)<?> & B(k-1)<?>}. Level 0 closes the graph,
+ * with two components in the bound of {@code A0} and one in that of {@code B0}, and the {@link
+ * Shape} decides which level they name. A program declares the graph at the top level, outside any
+ * null-marked code, and uses the type of its deepest level in a {@code @NullMarked} class, the way
+ * issue #2093 reported it. NullAway's checks of nested nullability compare the bounds level by
+ * level, so the time of one check can grow exponentially with the depth even though the program
+ * grows linearly.
  */
 final class BoundGraphGenerator {
 
@@ -40,7 +42,10 @@ final class BoundGraphGenerator {
   enum Shape {
     /** Level 0 is bounded by the deepest level, so every path through the bounds is a cycle. */
     BACK_EDGE,
-    /** Each interface of level 0 bounds itself, so the cycles are at the leaves only. */
+    /**
+     * Level 0 is bounded by itself ({@code A0} by {@code A0<?> & B0<?>}, {@code B0} by {@code
+     * B0<?>}), so the only cycles are at level 0.
+     */
     CYCLIC_LEAF,
     /**
      * A second graph of interfaces {@code Ck} and {@code Dk} extends the {@link #BACK_EDGE} graph
@@ -53,9 +58,15 @@ final class BoundGraphGenerator {
   /** Which components of each intersection bound are {@code @Nullable}. */
   enum Nullness {
     NONE,
-    /** Every component; a {@link Shape#SUBTYPE} graph also passes {@code @Nullable T} upwards. */
+    /**
+     * Every component; in a {@link Shape#SUBTYPE} graph, the type argument of each supertype is
+     * nullable as well, as in {@code C1 extends A1<@Nullable T>}.
+     */
     ALL,
-    /** The first component of an {@code A} bound and the second of a {@code B} bound. */
+    /**
+     * The first component of an {@code A} or {@code C} bound and the second of a {@code B} or
+     * {@code D} bound; {@code B0} and {@code D0} have one component, which is not nullable.
+     */
     MIXED,
   }
 
@@ -120,36 +131,38 @@ final class BoundGraphGenerator {
               import org.jspecify.annotations.NullMarked;
               import org.jspecify.annotations.Nullable;
               """);
-      String leafA = shape == Shape.CYCLIC_LEAF ? "A0<?>" : "A" + depth + "<?>";
-      String leafB = shape == Shape.CYCLIC_LEAF ? "B0<?>" : "B" + depth + "<?>";
-      declare(text, "A0", aBound(leafA, leafB), "");
-      declare(text, "B0", (nullness == Nullness.ALL ? "@Nullable " : "") + leafB, "");
-      for (int k = 1; k <= depth; k++) {
-        declare(text, "A" + k, aBound("A" + (k - 1) + "<?>", "B" + (k - 1) + "<?>"), "");
-        declare(text, "B" + k, bBound("A" + (k - 1) + "<?>", "B" + (k - 1) + "<?>"), "");
-      }
-      String rhs = "A" + depth + "<?>";
+      // The level that bounds level 0; the deepest one closes the graph with an edge back to it.
+      int closing = shape == Shape.CYCLIC_LEAF ? 0 : depth;
+      declareGraph(text, "A", "B", closing, depth, false);
       if (shape == Shape.SUBTYPE) {
-        String argument = nullness == Nullness.ALL ? "@Nullable T" : "T";
-        declare(
-            text, "C0", aBound("C" + depth + "<?>", "D" + depth + "<?>"), "A0<" + argument + ">");
-        declare(
-            text,
-            "D0",
-            (nullness == Nullness.ALL ? "@Nullable " : "") + "D" + depth + "<?>",
-            "B0<" + argument + ">");
-        for (int k = 1; k <= depth; k++) {
-          String bound = "C" + (k - 1) + "<?>";
-          String other = "D" + (k - 1) + "<?>";
-          declare(text, "C" + k, aBound(bound, other), "A" + k + "<" + argument + ">");
-          declare(text, "D" + k, bBound(bound, other), "B" + k + "<" + argument + ">");
-        }
-        rhs = "C" + depth + "<?>";
+        declareGraph(text, "C", "D", closing, depth, true);
       }
+      String rhs = (shape == Shape.SUBTYPE ? "C" : "A") + depth + "<?>";
       text.append("@NullMarked\nabstract class Test {\n")
           .append(use.members.replace("{L}", "A" + depth + "<?>").replace("{R}", rhs))
           .append("\n}\n");
       return new Source("com/uber/gen/Test.java", text.toString());
+    }
+
+    /**
+     * Declares the interfaces {@code first} and {@code second} of levels 0 to {@code depth}.
+     *
+     * @param closing the level that bounds level 0
+     * @param subtype whether each interface extends the one of its level in the {@code A} and
+     *     {@code B} graph
+     */
+    private void declareGraph(
+        StringBuilder text, String first, String second, int closing, int depth, boolean subtype) {
+      String argument = nullness == Nullness.ALL ? "<@Nullable T>" : "<T>";
+      for (int k = 0; k <= depth; k++) {
+        int bounding = k == 0 ? closing : k - 1;
+        String one = first + bounding + "<?>";
+        String two = second + bounding + "<?>";
+        String secondBound =
+            k > 0 ? bBound(one, two) : (nullness == Nullness.ALL ? "@Nullable " : "") + two;
+        declare(text, first + k, aBound(one, two), subtype ? "A" + k + argument : "");
+        declare(text, second + k, secondBound, subtype ? "B" + k + argument : "");
+      }
     }
 
     /** Returns the bound of an {@code A} or {@code C} interface over two components. */
