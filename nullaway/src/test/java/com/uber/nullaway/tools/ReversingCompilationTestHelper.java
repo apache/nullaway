@@ -117,12 +117,26 @@ public final class ReversingCompilationTestHelper {
    *     compilation says so in its message and carries the upstream failure as its cause
    */
   public void doTest() {
+    doTest(() -> {});
+  }
+
+  /**
+   * Does what {@link #doTest()} does, and runs {@code check} after each compilation. A test that
+   * reads a file the compilation writes does so in {@code check}, because the reversed compilation
+   * overwrites the output of the first one.
+   *
+   * @param check asserts on the output of the compilation that has just finished; its failure is
+   *     reported as a failure of that compilation
+   */
+  public void doTest(Runnable check) {
     checkState(!run, "doTest should only be called once");
     run = true;
     compile(sources);
+    check.run();
     if (isEnabled() && sources.size() > 1) {
       try {
         compile(Lists.reverse(sources));
+        check.run();
       } catch (AssertionError e) {
         throw new AssertionError(
             "The test passes with its sources in the given order and fails with them reversed;"

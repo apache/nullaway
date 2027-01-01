@@ -95,9 +95,7 @@ public class SerializationTestHelper<T extends Display> {
     } catch (IOException e) {
       throw new RuntimeException("Failed to delete older file at: " + outputPath, e);
     }
-    compilationTestHelper.doTest();
-    List<T> actualOutputs = readActualOutputs(outputPath);
-    compare(actualOutputs);
+    compilationTestHelper.doTest(() -> compare(readActualOutputs(outputPath)));
   }
 
   private void compare(List<T> actualOutput) {

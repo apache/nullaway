@@ -23,6 +23,7 @@ import static org.junit.Assert.assertThrows;
 
 import com.google.errorprone.scanner.ScannerSupplier;
 import com.uber.nullaway.NullAway;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.jspecify.annotations.Nullable;
 import org.junit.After;
 import org.junit.Assume;
@@ -94,6 +95,17 @@ public class ReversingCompilationTestHelperTest {
   }
 
   @Test
+  public void aCheckThatFailsOnlyAfterTheReversedRunIsReportedAsSuch() {
+    AtomicInteger runs = new AtomicInteger();
+    ReversingCompilationTestHelper helper = twoSourcesWithoutDiagnostics();
+    AssertionError error =
+        assertThrows(
+            AssertionError.class,
+            () -> helper.doTest(() -> assertThat(runs.incrementAndGet()).isEqualTo(1)));
+    assertThat(error).hasMessageThat().contains("fails with them reversed");
+  }
+
+  @Test
   public void aSecondDoTestIsRefused() {
     ReversingCompilationTestHelper helper =
         newHelper()
@@ -126,6 +138,22 @@ public class ReversingCompilationTestHelperTest {
             package test;
             // BUG: Diagnostic contains: duplicate class
             class Dup {}
+            """);
+  }
+
+  private ReversingCompilationTestHelper twoSourcesWithoutDiagnostics() {
+    return newHelper()
+        .addSourceLines(
+            "A.java",
+            """
+            package test;
+            class A {}
+            """)
+        .addSourceLines(
+            "B.java",
+            """
+            package test;
+            class B {}
             """);
   }
 
