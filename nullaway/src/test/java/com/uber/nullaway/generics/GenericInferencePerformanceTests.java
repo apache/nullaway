@@ -125,6 +125,38 @@ public class GenericInferencePerformanceTests {
         .doTest();
   }
 
+  @Test(timeout = 30_000)
+  public void aLoopOverNestedCallsWithTwoTypeVariablesVisitsEachCallOnce() {
+    CompilationTestHelper.newInstance(NullAway.class, getClass())
+        .setArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of(
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:JSpecifyExperimental=true")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Map;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <K, V> Map<K, V> copy(Map<? extends K, ? extends V> map) {
+                throw new UnsupportedOperationException();
+              }
+              void nestedCopies(T t) {
+                if (t != null) {
+                  for (var x : %s.values()) {
+                    x.hashCode();
+                  }
+                }
+              }
+            }
+            """
+                .formatted("copy(".repeat(30) + "Map.of(t, t)" + ")".repeat(30)))
+        .doTest();
+  }
+
   /**
    * Checks the bound on executable-type lookups for an expression with 63 calls to {@code join}.
    */

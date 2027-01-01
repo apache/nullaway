@@ -26,52 +26,22 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.file.JavacFileManager;
 import com.sun.tools.javac.util.Context;
-import java.util.function.Predicate;
 import org.junit.Test;
 
 public class SyntheticAnnotationTests {
 
   @Test
   public void syntheticNullableIsScopedToItsCompilation() {
-    checkAnnotation(
-        GenericsChecks::getSyntheticNullableAnnotType,
-        GenericsChecks::isSyntheticNullnessAnnotation,
-        "nullaway.synthetic.Nullable");
+    checkAnnotation(GenericsChecks::getSyntheticNullableAnnotType, "nullaway.synthetic.Nullable");
   }
 
   @Test
   public void syntheticNonNullIsScopedToItsCompilation() {
-    checkAnnotation(
-        GenericsChecks::getSyntheticNonNullAnnotType,
-        GenericsChecks::isSyntheticNullnessAnnotation,
-        "nullaway.synthetic.NonNull");
-  }
-
-  @Test
-  public void inferredWithoutNullIsScopedToItsCompilation() {
-    checkAnnotation(
-        GenericsChecks::getInferredWithoutNullAnnotType,
-        GenericsChecks::isInferredWithoutNullAnnotation,
-        "nullaway.synthetic.InferredWithoutNull");
-  }
-
-  @Test
-  public void inferredWithoutNullIsNoNullnessAnnotation() {
-    VisitorState state = newState();
-
-    assertThat(
-            GenericsChecks.isSyntheticNullnessAnnotation(
-                GenericsChecks.getInferredWithoutNullAnnotType(state)))
-        .isFalse();
-    assertThat(
-            GenericsChecks.isInferredWithoutNullAnnotation(
-                GenericsChecks.getSyntheticNonNullAnnotType(state)))
-        .isFalse();
+    checkAnnotation(GenericsChecks::getSyntheticNonNullAnnotType, "nullaway.synthetic.NonNull");
   }
 
   /** Checks that interleaved lookups preserve the annotation created for each compiler context. */
-  private static void checkAnnotation(
-      Supplier<Type> annotation, Predicate<Type> recognizes, String qualifiedName) {
+  private static void checkAnnotation(Supplier<Type> annotation, String qualifiedName) {
     VisitorState first = newState();
     VisitorState second = newState();
     Type firstType = annotation.get(first);
@@ -83,17 +53,17 @@ public class SyntheticAnnotationTests {
     assertThat(firstType.tsym.getQualifiedName().toString()).isEqualTo(qualifiedName);
     assertThat(secondType.tsym.getQualifiedName().toString()).isEqualTo(qualifiedName);
     assertWithMessage("Synthetic %s from the first context", qualifiedName)
-        .that(recognizes.test(firstType))
+        .that(GenericsChecks.isSyntheticNullnessAnnotation(firstType))
         .isTrue();
     assertWithMessage("Synthetic %s from the second context", qualifiedName)
-        .that(recognizes.test(secondType))
+        .that(GenericsChecks.isSyntheticNullnessAnnotation(secondType))
         .isTrue();
 
     Type sameName =
         new Type.ErrorType(
             firstType.tsym.name, (Symbol.TypeSymbol) firstType.tsym.owner, Type.noType);
     assertWithMessage("Unrelated annotation named %s", qualifiedName)
-        .that(recognizes.test(sameName))
+        .that(GenericsChecks.isSyntheticNullnessAnnotation(sameName))
         .isFalse();
   }
 

@@ -54,7 +54,6 @@ import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WildcardTree;
 import com.sun.source.util.TreePath;
 import com.sun.source.util.TreePathScanner;
-import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Symtab;
@@ -190,6 +189,8 @@ public final class GenericsChecks {
   /** Maps each {@code var}-declared local to its declaration path. */
   private final Map<Symbol, TreePath> varLocalDeclarations = new LinkedHashMap<>();
 
+  private final NonNullElements nonNullElements;
+
   /**
    * PolyNull results inferred separately from generic call inference, cached by invocation
    * identity. Results from joint generic inference remain in {@link InferenceSuccess}.
@@ -297,6 +298,7 @@ public final class GenericsChecks {
     this.analysis = analysis;
     this.config = config;
     this.handler = handler;
+    this.nonNullElements = new NonNullElements(config, handler, varLocalDeclarations);
   }
 
   /**
@@ -1156,35 +1158,33 @@ public final class GenericsChecks {
    * @return the element nullness, or {@link Nullness#NONNULL} if the element type cannot be
    *     resolved; when {@code HandleWildcardGenerics} is on, {@link Nullness#NO_CHANGE} for an
    *     element whose type is a type variable with a nullable upper bound or is bounded by one,
-   *     unless {@link #isInferredWithoutNull} holds for it, and when it is off, {@link
-   *     Nullness#NONNULL} for such an element, like any other value whose type is a type variable
+   *     unless {@link NonNullElements} finds that {@code expression} holds no null, and when it is
+   *     off, {@link Nullness#NONNULL} for such an element, like any other value whose type is a
+   *     type variable
    */
   public Nullness getEnhancedForLoopElementNullness(
       ExpressionTree expression, VisitorState state, boolean calledFromDataflow) {
-    Type declaredElementType =
-        getDeclaredEnhancedForLoopElementType(expression, state, calledFromDataflow);
-    if (declaredElementType == null) {
+    Type elementType = getEnhancedForLoopElementType(expression, state, calledFromDataflow);
+    if (!config.handleWildcardGenerics()
+        && elementType != null
+        && GenericsUtils.asWildcard(elementType) != null) {
+      // if we're not handling wildcards, always treat as non-null
       return Nullness.NONNULL;
     }
-    if (!config.handleWildcardGenerics()) {
-      // if we're not handling wildcards, always treat as non-null
-      return GenericsUtils.asWildcard(declaredElementType) != null
-          ? Nullness.NONNULL
-          : getTypeNullnessForRead(
-              declaredElementType, state, config, handler, /* typeVarIsNoChange= */ true);
+    if (elementType == null) {
+      return Nullness.NONNULL;
     }
-    Type elementType =
-        GenericsUtils.effectiveWildcardUpperBound(declaredElementType, state, config, handler);
-    return isInferredWithoutNull(elementType)
+    Nullness nullness =
+        getTypeNullnessForRead(elementType, state, config, handler, /* typeVarIsNoChange= */ true);
+    return nullness == Nullness.NO_CHANGE
+            && config.isNullableBoundInferenceEnabled()
+            && nonNullElements.excludeNull(expression, state)
         ? Nullness.NONNULL
-        : getTypeNullnessForRead(
-            elementType, state, config, handler, /* typeVarIsNoChange= */ true);
+        : nullness;
   }
 
   /**
    * Gets the element type of an enhanced-for expression, preserving nested nullability annotations.
-   * For an iterable, that is the effective upper bound of its {@code Iterable} type argument (JLS
-   * 14.14.2).
    *
    * @param expression the expression being iterated over
    * @param state the visitor state
@@ -1194,20 +1194,6 @@ public final class GenericsChecks {
    */
   public @Nullable Type getEnhancedForLoopElementType(
       ExpressionTree expression, VisitorState state, boolean calledFromDataflow) {
-    Type declaredElementType =
-        getDeclaredEnhancedForLoopElementType(expression, state, calledFromDataflow);
-    return declaredElementType != null && config.handleWildcardGenerics()
-        ? GenericsUtils.effectiveWildcardUpperBound(declaredElementType, state, config, handler)
-        : declaredElementType;
-  }
-
-  /**
-   * Returns the component type of an array expression of an enhanced-for loop, or the {@code
-   * Iterable} type argument of any other expression, which can be a wildcard or a capture. Returns
-   * {@code null} where the expression has no usable type.
-   */
-  private @Nullable Type getDeclaredEnhancedForLoopElementType(
-      ExpressionTree expression, VisitorState state, boolean calledFromDataflow) {
     Type expressionType = getTreeType(expression, state, calledFromDataflow);
     if (expressionType instanceof Type.ArrayType arrayType) {
       return arrayType.getComponentType();
@@ -1215,6 +1201,8 @@ public final class GenericsChecks {
     if (expressionType == null || expressionType.isRaw()) {
       return null;
     }
+    // We have an enhanced for over an Iterable.  So, we want the effective upper bound of the
+    // type argument (JLS 14.14.2)
     Type iterableType =
         TypeSubstitutionUtils.asSuper(
             state.getTypes(),
@@ -1224,7 +1212,10 @@ public final class GenericsChecks {
     if (iterableType == null || iterableType.isRaw()) {
       return null;
     }
-    return iterableType.getTypeArguments().head;
+    com.sun.tools.javac.util.List<Type> typeArguments = iterableType.getTypeArguments();
+    return config.handleWildcardGenerics()
+        ? GenericsUtils.effectiveWildcardUpperBound(typeArguments.head, state, config, handler)
+        : typeArguments.head;
   }
 
   private @Nullable Type getInferredTypeForVarLocalDeclaration(
@@ -1517,7 +1508,7 @@ public final class GenericsChecks {
               : passed + " extends " + withNullableBound + ", which has a @Nullable upper bound";
       return String.format(
           "inference failure: type variable %s is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument %s for ? extends %s admits null, since %s",
-          constrained, prettyTypeForError(nullableBoundTypeVariable, state), typeVariable, reason);
+          constrained, nullableBoundTypeVariable, typeVariable, reason);
     }
     if (e.isCausedByNonNullUpperBound()) {
       return String.format(
@@ -2530,7 +2521,7 @@ public final class GenericsChecks {
    * <p>This includes generic method invocations without explicit type arguments and constructor
    * calls using the diamond operator, including anonymous-class constructor calls.
    */
-  private static boolean isCallNeedingInference(ExpressionTree argument) {
+  static boolean isCallNeedingInference(ExpressionTree argument) {
     if (argument instanceof MethodInvocationTree methodInvocation) {
       Symbol.MethodSymbol methodSymbol = ASTHelpers.getSymbol(methodInvocation);
       // true for generic method calls with no explicit type arguments
@@ -4936,6 +4927,7 @@ public final class GenericsChecks {
     inferredPolyExpressionTypes.clear();
     inferredVarLocalTypes.clear();
     varLocalDeclarations.clear();
+    nonNullElements.clear(); // mutant: equivalent VoidMethodCallMutator -- frees memory only
     nestedNullabilityRepairInProgress.clear();
   }
 
@@ -5305,34 +5297,19 @@ public final class GenericsChecks {
 
   private static final Context.Key<Type> SYNTHETIC_NULLABLE_ANNOTATION = new Context.Key<>();
   private static final Context.Key<Type> SYNTHETIC_NONNULL_ANNOTATION = new Context.Key<>();
-  private static final Context.Key<Type> INFERRED_WITHOUT_NULL_ANNOTATION = new Context.Key<>();
 
-  /** The type of an annotation that NullAway adds to types and that no source or class declares. */
-  private abstract static class SyntheticAnnotation extends Type.ErrorType {
-    SyntheticAnnotation(Context context, String simpleName) {
+  /**
+   * The type of a synthetic nullness annotation. {@link #isSyntheticNullnessAnnotation} recognizes
+   * the type by this class, whichever compiler context created it.
+   */
+  private static final class SyntheticNullnessAnnotation extends Type.ErrorType {
+    SyntheticNullnessAnnotation(Context context, String simpleName) {
       super(
           Names.instance(context).fromString(simpleName),
           new Symbol.PackageSymbol(
               Names.instance(context).fromString("nullaway.synthetic"),
               Symtab.instance(context).noSymbol),
           Type.noType);
-    }
-  }
-
-  /**
-   * The type of a synthetic nullness annotation. {@link #isSyntheticNullnessAnnotation} recognizes
-   * the type by this class, whichever compiler context created it.
-   */
-  private static final class SyntheticNullnessAnnotation extends SyntheticAnnotation {
-    SyntheticNullnessAnnotation(Context context, String simpleName) {
-      super(context, simpleName);
-    }
-  }
-
-  /** The type that {@link #getInferredWithoutNullAnnotType} returns. */
-  private static final class InferredWithoutNullAnnotation extends SyntheticAnnotation {
-    InferredWithoutNullAnnotation(Context context) {
-      super(context, "InferredWithoutNull");
     }
   }
 
@@ -5370,49 +5347,6 @@ public final class GenericsChecks {
    */
   public static Type getSyntheticNonNullAnnotType(VisitorState state) {
     return getSyntheticAnnotation(state.context, SYNTHETIC_NONNULL_ANNOTATION, "NonNull");
-  }
-
-  /**
-   * Returns a "fake" annotation {@link Type} for a type variable {@code T} that inference keeps
-   * unannotated as the type argument of a variable whose bound excludes null, such as {@code E} in
-   * {@code List.of(t)}.
-   *
-   * <p>The annotation is not a nullness annotation: type comparisons and {@link
-   * #prettyTypeForError} ignore it. It distinguishes the element type of {@code List.of(t)}, whose
-   * elements are read as non-null, from that of a {@code List<T>} declared by the user. {@link
-   * #isInferredWithoutNull} decides whether a type carries it.
-   *
-   * @param state the visitor state, used to access javac internals like {@link Names} and {@link
-   *     Symtab}.
-   */
-  static Type getInferredWithoutNullAnnotType(VisitorState state) {
-    Type annotation = state.context.get(INFERRED_WITHOUT_NULL_ANNOTATION);
-    if (annotation == null) {
-      annotation = new InferredWithoutNullAnnotation(state.context);
-      state.context.put(INFERRED_WITHOUT_NULL_ANNOTATION, annotation);
-    }
-    return annotation;
-  }
-
-  /**
-   * Returns whether {@code annotationType} is {@link #getInferredWithoutNullAnnotType}, whichever
-   * compiler context created it.
-   */
-  static boolean isInferredWithoutNullAnnotation(Type annotationType) {
-    return annotationType instanceof InferredWithoutNullAnnotation;
-  }
-
-  /**
-   * Returns whether {@code type} carries {@link #getInferredWithoutNullAnnotType}, so that its
-   * values are not null although the declared bound of the type variable admits null.
-   */
-  static boolean isInferredWithoutNull(Type type) {
-    for (Attribute.TypeCompound annotation : type.getAnnotationMirrors()) {
-      if (isInferredWithoutNullAnnotation(annotation.type)) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /** Returns the same annotation type for repeated lookups of its key in a compiler context. */

@@ -113,8 +113,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
     /**
      * Whether one of the type variables that set {@link #parametric} has a bound that is explicitly
-     * nullable, rather than nullable by default in unannotated code, and is not {@link
-     * GenericsChecks#isInferredWithoutNull inferred without null}.
+     * nullable, rather than nullable by default in unannotated code.
      */
     boolean parametricNullable;
 
@@ -573,8 +572,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
         && GenericsUtils.hasParametricNullness(s, config, handler, state)) {
       VarState st = getState(tVar);
       st.parametric = true;
-      if (!GenericsChecks.isInferredWithoutNull(s)
-          && GenericsUtils.boundIsExplicitlyNullable(s.asElement(), config, handler, state)) {
+      if (GenericsUtils.boundIsExplicitlyNullable(s.asElement(), config, handler, state)) {
         st.parametricNullable = true;
       }
     }
@@ -668,8 +666,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   }
 
   /**
-   * Where {@code t} is a type variable not under inference, not a capture, not {@link
-   * GenericsChecks#isInferredWithoutNull inferred without null}, and carrying no nullness
+   * Where {@code t} is a type variable not under inference, not a capture, and carrying no nullness
    * annotation at this use, returns the type variable whose declared bound makes the bound of
    * {@code t} explicitly nullable, as {@link GenericsUtils#typeVariableWithNullableBound} finds it;
    * returns {@code null} otherwise.
@@ -678,7 +675,6 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     return t instanceof TypeVar tv
             && !(t instanceof CapturedType)
             && !isUnderInference(t)
-            && !GenericsChecks.isInferredWithoutNull(t)
             && !GenericsUtils.hasNullnessAnnotation(t, config)
         ? GenericsUtils.typeVariableWithNullableBound(tv.asElement(), config, handler, state)
         : null;

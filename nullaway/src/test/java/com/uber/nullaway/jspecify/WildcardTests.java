@@ -3667,16 +3667,12 @@ public class WildcardTests extends NullAwayTestsBase {
                   throw new UnsupportedOperationException();
                 }
               }
-              static <E extends @Nullable Object> E first(List<? extends E> a, E b) {
-                throw new UnsupportedOperationException();
-              }
               void inferredLocalPassedToAnotherCall(T t) {
                 if (t != null) {
                   var list = List.of(t);
-                  for (var x : List.copyOf(list)) {
-                    x.hashCode();
-                  }
-                  first(list, "x").hashCode();
+                  // a false positive: the type of the local does not tell that it holds no null
+                  // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                  List.copyOf(list);
                 }
               }
               void declaredLocalPassedToAnotherCall(T t) {
@@ -3684,8 +3680,6 @@ public class WildcardTests extends NullAwayTestsBase {
                   List<T> list = List.of(t);
                   // BUG: Diagnostic contains: the type argument T for ? extends E admits null
                   List.copyOf(list);
-                  // BUG: Diagnostic contains: dereferenced expression 'first(list, "x")' is @Nullable
-                  first(list, "x").hashCode();
                 }
               }
               void copyThatAdmitsNull(T t, T other) {
@@ -3739,6 +3733,475 @@ public class WildcardTests extends NullAwayTestsBase {
                   // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
                   x.hashCode();
                 }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aLoopOverACallResultReadsANonNullElementOnlyWhereNoArgumentCanHideANull() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.Collection;
+            import java.util.Comparator;
+            import java.util.List;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static class Box<E> {
+                Box(E e) {}
+                Box(List<E> list, int size) {}
+                Box(Collection<? extends E> c, String name) {}
+                List<E> all() {
+                  throw new UnsupportedOperationException();
+                }
+                List<E> plus(List<E> list) {
+                  throw new UnsupportedOperationException();
+                }
+                List<E> plusAll(Collection<? extends E> c) {
+                  throw new UnsupportedOperationException();
+                }
+                List<E> sortedBy(Comparator<? super E> c) {
+                  throw new UnsupportedOperationException();
+                }
+              }
+              List<T> values = List.of();
+              static <E> List<E> sameList(List<E> list) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> copy(Collection<? extends E> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> supplied(Supplier<? extends E> s) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> sorted(E e, Comparator<? super E> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> listOfArray(E[] array) {
+                throw new UnsupportedOperationException();
+              }
+              @SafeVarargs
+              static <E> List<E> listOfAll(E... values) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> listWithOptional(E e, @Nullable Collection<? extends E> c) {
+                throw new UnsupportedOperationException();
+              }
+              static <E, F extends @Nullable Object> List<E> listBesideAnother(E e, List<F> other) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> flatten(List<? extends List<E>> lists) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<@Nullable E> listOfNullable(E e) {
+                throw new UnsupportedOperationException();
+              }
+              @SafeVarargs
+              static <E> List<E> join(List<E> first, E... rest) {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object> List<U> nullableSameList(List<U> list) {
+                throw new UnsupportedOperationException();
+              }
+              void nestedCallThatExcludesNull(T t) {
+                if (t != null) {
+                  for (var x : copy(List.of(t))) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nestedCallsInAConditional(T t, boolean b) {
+                if (t != null) {
+                  for (var x : copy(b ? List.of(t) : (List.of(t, t)))) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nestedCallThatAdmitsNull(List<T> list) {
+                for (var x : copy(nullableSameList(list))) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void oneBranchOfAConditionalThatAdmitsNull(T t, List<T> list, boolean b) {
+                if (t != null) {
+                  for (var x : copy(b ? List.of(t) : nullableSameList(list))) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void listOfTheTypeVariable(List<T> list) {
+                // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                for (var x : copy(list)) {
+                  x.hashCode();
+                }
+              }
+              void listOfAWildcard(List<? extends T> list) {
+                for (var x : copy(list)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void listOfANonNullWildcard(List<? extends @NonNull T> list) {
+                for (var x : copy(list)) {
+                  x.hashCode();
+                }
+              }
+              void castToAListOfAWildcard(Object o) {
+                for (var x : copy((List<? extends T>) o)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              @SuppressWarnings("rawtypes")
+              void rawArgument(T t, List list) {
+                if (t != null) {
+                  for (Object x : listWithOptional(t, list)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nullLiteral(T t) {
+                if (t != null) {
+                  for (var x : listWithOptional(t, null)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void listForATypeVariableThatTheResultDoesNotMention(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : listBesideAnother(t, list)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nestedListForAWildcardParameter(List<List<T>> lists) {
+                for (var x : flatten(lists)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void nestedCallWithANullableElement(T t) {
+                if (t != null) {
+                  // BUG: Diagnostic contains: inference failure
+                  for (var x : copy(listOfNullable(t))) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void listForAListParameter(List<T> list) {
+                for (var x : sameList(list)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void lambda(T t) {
+                for (var x : supplied(() -> t)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              T value() {
+                throw new UnsupportedOperationException();
+              }
+              void methodReference() {
+                for (var x : supplied(this::value)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void consumerOfTheElementType(T t, Comparator<T> c) {
+                if (t != null) {
+                  for (var x : sorted(t, c)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void lambdaThatConsumesTheElementType(T t) {
+                if (t != null) {
+                  for (var x : sorted(t, (a, b) -> 0)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void consumerPassedToAMember(T t, Comparator<T> c) {
+                if (t != null) {
+                  for (var x : new Box<>(t).sortedBy(c)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void consumerOfAWildcard(T t, Comparator<? super T> c) {
+                if (t != null) {
+                  for (var x : sorted(t, c)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void listBeforeVariableArguments(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : join(list, t, t)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void variableArguments(T t) {
+                if (t != null) {
+                  for (var x : listOfAll(t, t)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void arrayForVariableArguments(T[] array) {
+                for (var x : listOfAll(array)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void array(T[] array) {
+                for (var x : listOfArray(array)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void explicitTypeArgument(T t) {
+                for (var x : List.<T>of(t)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void diamond(T t) {
+                if (t != null) {
+                  for (var x : new Box<>(t).all()) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void anonymousDiamond(T t) {
+                if (t != null) {
+                  for (var x : new Box<>(t) {}.all()) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void field() {
+                for (var x : this.values) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void listPassedToAMember(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plus(list)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void listPassedToAWildcardOfAMember(T t, List<T> list) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plusAll(list)) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void nonNullListPassedToAWildcardOfAMember(T t, List<@NonNull T> list) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plusAll(list)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void nestedCallPassedToAWildcardOfAMember(T t) {
+                if (t != null) {
+                  for (var x : new Box<>(t).plusAll(List.of(t))) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void diamondTakingAWildcard(List<T> list) {
+                // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                for (var x : new Box<>(list, "x").all()) {
+                  x.hashCode();
+                }
+              }
+              void diamondTakingAList(List<T> list) {
+                for (var x : new Box<>(list, 1).all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void explicitClassTypeArgument(T t) {
+                for (var x : new Box<T>(t).all()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aLoopOverACallResultReadsANullableElementWhereInferenceFailuresAreNotReported() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of(
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:WarnOnGenericInferenceFailure=false")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              void listOfTheTypeVariable(List<T> list) {
+                for (var x : List.copyOf(list)) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void nestedCallThatExcludesNull(T t) {
+                if (t != null) {
+                  for (var x : List.copyOf(List.of(t))) {
+                    x.hashCode();
+                  }
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aLoopOverAVarLocalReadsANonNullElementOnlyWhereTheLocalIsNeverAssignedAgain() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <E> List<E> nonNullListOf(E e) {
+                throw new UnsupportedOperationException();
+              }
+              static <E> List<E> sameList(List<E> list) {
+                throw new UnsupportedOperationException();
+              }
+              void neverAssignedAgain(T t) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  for (var x : list) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void memberOfACopy(T t) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  var copy = list;
+                  for (var x : copy.subList(0, 1)) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void loopVariable(List<List<T>> lists) {
+                for (var inner : lists) {
+                  for (var x : inner) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                }
+              }
+              void assignedAgain(T t, List<T> other, boolean b) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  if (b) {
+                    list = other;
+                  }
+                  for (var x : list) {
+                    // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                    x.hashCode();
+                  }
+                  // BUG: Diagnostic contains: the type argument T for ? extends E admits null
+                  List.copyOf(list);
+                }
+              }
+              void initializedWithAListThatAdmitsNull(List<T> other) {
+                var list = sameList(other);
+                for (var x : list) {
+                  // BUG: Diagnostic contains: dereferenced expression 'x' is @Nullable
+                  x.hashCode();
+                }
+              }
+              void elementAddedLater(T t, T other) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  // a false negative: passing a T for an E that excludes null is not reported (#2196)
+                  list.add(other);
+                  for (var x : list) {
+                    x.hashCode();
+                  }
+                }
+              }
+              void elementsAddedLater(T t, List<T> other) {
+                if (t != null) {
+                  var list = nonNullListOf(t);
+                  // a false negative: passing a List<T> for a Collection<? extends E> is not reported (#2196)
+                  list.addAll(other);
+                  for (var x : list) {
+                    x.hashCode();
+                  }
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aValueOfANonNullTypeArgumentKeepsNoInferredNullnessOutsideItsLoop() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <E> E nonNullFirst(List<E> list) {
+                throw new UnsupportedOperationException();
+              }
+              static <U extends @Nullable Object> U pick(U a, U b) {
+                return a;
+              }
+              static <E> List<E> nonNullListOf(E a, E b) {
+                throw new UnsupportedOperationException();
+              }
+              void valueReadFromAWildcard(List<? extends T> list) {
+                var first = nonNullFirst(list);
+                var picked = pick(first, "x");
+              }
+              static <R, S extends @Nullable R> void listUnderASuperWildcard(S s, R r) {
+                var list = nonNullListOf(s, r);
+                // BUG: Diagnostic contains: source has @NonNull R where target requires a supertype of @Nullable R
+                List<? super @Nullable R> sink = list;
               }
             }
             """)

@@ -960,10 +960,7 @@ public class TypeSubstitutionUtils {
      * intersection's. If no such component exists, returns {@code t} unchanged. Where {@code other}
      * is an unannotated type variable that inference resolved to {@code TYPE_VARIABLE_OR_NULLABLE}
      * or {@code TYPE_VARIABLE_OR_NONNULL}, adds to {@code t} the annotation that {@link
-     * GenericsUtils#inferredNullnessAnnotation} gives it, if any. A type variable {@code t} that
-     * gets none is marked with {@link GenericsChecks#getInferredWithoutNullAnnotType} where the
-     * bound of {@code other} excludes null, and that mark on {@code other} is copied to a type
-     * variable {@code t} that carries no nullness annotation.
+     * GenericsUtils#inferredNullnessAnnotation} gives it, if any.
      *
      * @param t the type to update
      * @param other the type to update from
@@ -986,10 +983,7 @@ public class TypeSubstitutionUtils {
         }
         String qualifiedName = annot.type.tsym.getQualifiedName().toString();
         if (Nullness.isNullableAnnotation(qualifiedName, config)
-            || Nullness.isNonNullAnnotation(qualifiedName, config)
-            || (GenericsChecks.isInferredWithoutNullAnnotation(annot.type)
-                && t instanceof Type.TypeVar
-                && !GenericsUtils.hasNullnessAnnotation(t, config))) {
+            || Nullness.isNonNullAnnotation(qualifiedName, config)) {
           return typeWithAnnot(t, annot);
         }
       }
@@ -1005,14 +999,6 @@ public class TypeSubstitutionUtils {
       Type annotationType =
           GenericsUtils.inferredNullnessAnnotation(
               t, inferred, config, inferredNullness.handler(), inferredNullness.state());
-      // A class type or an intersection type is read as non-null with the mark or without it.
-      if (annotationType // mutant: equivalent RemoveConditionalMutator_EQUAL_IF -- see above
-              == null
-          && !t.isCompound() // mutant: equivalent RemoveConditionalMutator_EQUAL_IF -- see above
-          && !GenericsUtils.upperBoundIsNullable(
-              other.tsym, config, inferredNullness.handler(), inferredNullness.state())) {
-        annotationType = GenericsChecks.getInferredWithoutNullAnnotType(inferredNullness.state());
-      }
       return annotationType == null ? t : TypeSubstitutionUtils.typeWithAnnot(t, annotationType);
     }
 
