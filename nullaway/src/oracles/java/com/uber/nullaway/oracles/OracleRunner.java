@@ -486,7 +486,9 @@ public final class OracleRunner {
       }
       ImmutableList<Seed> seeds;
       if (source.equals("tests")) {
-        seeds = SeedExtractor.extract(Path.of(TESTS));
+        SeedExtractor.Extraction extraction = SeedExtractor.extract(Path.of(TESTS));
+        System.out.println("Chains whose units cannot be read: " + extraction.skipped());
+        seeds = extraction.seeds();
       } else if (source.startsWith("samples:")) {
         seeds = DirectorySeeds.samples(Path.of(source.substring("samples:".length())));
       } else if (source.startsWith("files:")) {
