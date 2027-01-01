@@ -174,7 +174,7 @@ public final class OracleRunner {
   /** The seed source that selects the families of the growth oracle. */
   private static final String BOUND_GRAPHS = "bound-graphs";
 
-  /** The kind of the one run before the first family, whose time the growth oracle ignores. */
+  /** The kind of the run that warms up the JVM, whose time the growth oracle ignores. */
   private static final String WARM_UP = "bound-graphs warm-up";
 
   /** The test sources seeds come from, relative to the working directory. */
@@ -1203,14 +1203,15 @@ public final class OracleRunner {
           // The first run of a JVM also loads and compiles javac, Error Prone, and NullAway, and
           // can take seconds on a busy machine, so its time is not judged.
           int depth = GrowthOracle.DEPTHS.get(0);
-          GrowthOracle.Run unused =
+          GrowthOracle.Run warmUp =
               growthRun(
                   WARM_UP,
                   family,
                   depth,
                   selection.configs().get(0),
                   programs.source(family, depth));
-          warm = true;
+          // A program that javac rejects does not reach Error Prone and NullAway.
+          warm = warmUp.outcome().status() != Status.INVALID;
         }
         for (String config : selection.configs()) {
           GrowthOracle.Result result = checkGrowth(family, config, programs);

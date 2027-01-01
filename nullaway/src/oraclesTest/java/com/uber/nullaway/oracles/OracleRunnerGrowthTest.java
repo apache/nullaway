@@ -313,6 +313,31 @@ public class OracleRunnerGrowthTest {
   }
 
   @Test
+  public void theTimeOfTheFirstRunAfterARejectedFamilyIsNotJudged() throws Exception {
+    int[] runs = {0};
+    long[] nanos = {0};
+    OracleRunner runner =
+        newRunner(
+            SilentChecker.class,
+            compilation -> {
+              compilation.get();
+              runs[0]++;
+              // Runs 1 and 2 are the warm-up and the check of the rejected program.
+              nanos[0] += Duration.ofMillis(runs[0] == 3 ? 10_000 : 100).toNanos();
+            },
+            ticker(nanos));
+    String summary =
+        checkTwoFamilies(
+            runner,
+            (family, depth) ->
+                family.equals(FAMILY)
+                    ? new Source("com/uber/gen/Test.java", "class Test { NoSuch f; }")
+                    : family.source(depth));
+    assertThat(summary)
+        .contains("### New growth findings\n\nNone; 1 of 2 growth families were checked.\n");
+  }
+
+  @Test
   public void aFamilyThatIsSlowAtTheFirstDepthIsNotSaidToGrow() throws Exception {
     long[] nanos = {0};
     OracleRunner runner =
