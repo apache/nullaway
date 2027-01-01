@@ -78,7 +78,7 @@ ext.useErrorProneVersion = { Configuration classpath, String version ->
  */
 ext.errorProneTestRuntimeClasspath = { String name, Object errorProneCore ->
     def core = errorProneCore instanceof Provider ? errorProneCore.get() : dependencies.create(errorProneCore)
-    def errorProne = configurations.dependencyScope("${name}Dependencies")
+    def errorProne = configurations.dependencyScope("dependenciesOf${name.capitalize()}")
     dependencies.add(errorProne.name, core)
     def classpath = configurations.resolvable(name) {
         extendsFrom(configurations.testImplementation, configurations.testRuntimeOnly, errorProne.get())
