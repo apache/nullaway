@@ -253,15 +253,13 @@ jobs:
           export NULLAWAY_VERSION
           cd "/tmp/$PROJECT"
           eval "$BUILD"
-  # The master-required-checks ruleset in .asf.yaml can require this one check instead of each job and matrix entry, so a
-  # project added to the compile-other-projects matrix gates merges without a ruleset change.
+  # The master-required-checks ruleset in .asf.yaml requires this one check for all build matrix entries.
+  # External project builds and the Error Prone snapshot test are advisory and we do not gate merges based on them.
   # always() runs the gate when a needed job fails or is cancelled; a skipped gate would pass.
-  # test-with-error-prone-snapshot is left out: a break in the Error Prone snapshot would block every PR.
   ci-gate:
     name: CI gate
     needs:
       - build
-      - compile-other-projects
     if: always()
     permissions: {}
     runs-on: ubuntu-latest
