@@ -364,9 +364,9 @@ final class AttributedRelations {
    * <p>In every position it leaves out:
    *
    * <ul>
-   *   <li>an expression of a primitive type, whose boxing would add a nullness of its own, and the
-   *       value of a variable of a primitive type, since unboxing {@code e} teaches NullAway that
-   *       {@code e} is non-null;
+   *   <li>an expression of a primitive type, whose boxing would add a nullness of its own, and an
+   *       initializer or assigned value of a variable or array element of a primitive type, since
+   *       unboxing {@code e} teaches NullAway that {@code e} is non-null;
    *   <li>a lambda, a method reference, a conditional or switch expression, an array initializer, a
    *       call that infers its own type arguments, and a diamond, which take their type from the
    *       target that {@code id__} replaces;
@@ -544,7 +544,7 @@ final class AttributedRelations {
     private boolean isReadAgain(TreePath path) {
       Tree use = path.getLeaf();
       TreePath read = path;
-      for (Tree next = use; next != null; next = operand(next)) {
+      for (Tree next = operand(use); next != null; next = operand(next)) {
         read = new TreePath(read, next);
       }
       Element element = trees.getElement(read);
@@ -628,8 +628,8 @@ final class AttributedRelations {
 
     /**
      * Wraps {@code e}, the value that the current tree returns or assigns, unless the tree assigns
-     * it to a variable of a primitive type, or {@code e} starts on a later line than the position
-     * javac gives a diagnostic about the current tree.
+     * it to a variable or array element of a primitive type, or {@code e} starts on a later line
+     * than the position javac gives a diagnostic about the current tree.
      */
     private void wrapValue(@Nullable ExpressionTree e) {
       JCTree current = (JCTree) getCurrentPath().getLeaf();
@@ -708,9 +708,7 @@ final class AttributedRelations {
     }
 
     private static boolean isKeyword(Name name) {
-      return name.contentEquals("this")
-          || name.contentEquals("super")
-          || name.contentEquals("class");
+      return name.contentEquals("this") || name.contentEquals("class");
     }
 
     /**
