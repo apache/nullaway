@@ -50,6 +50,7 @@ import com.uber.nullaway.NullabilityUtil;
 import com.uber.nullaway.Nullness;
 import com.uber.nullaway.annotations.JacocoIgnoreGenerated;
 import com.uber.nullaway.generics.GenericsChecks;
+import com.uber.nullaway.generics.GenericsUtils;
 import com.uber.nullaway.handlers.Handler;
 import com.uber.nullaway.handlers.Handler.NullnessHint;
 import java.util.HashMap;
@@ -1210,10 +1211,8 @@ public class AccessPathNullnessPropagation
         }
         Type functionReturnType = classType.getTypeArguments().get(1);
         // Unfortunately, functionReturnType.tsym seems to elide annotation info, so we can't call
-        // the Nullness.* methods that deal with Symbol. We might have better APIs for this kind of
-        // check once we have real generics support.
-        if (!Nullness.hasNullableAnnotation(
-            functionReturnType.getAnnotationMirrors().stream(), config)) {
+        // the Nullness.* methods that deal with Symbol.
+        if (!GenericsUtils.isAnnotatedAsNullable(functionReturnType, config)) {
           bothUpdates.set(getAccessPath, NONNULL);
         }
       }

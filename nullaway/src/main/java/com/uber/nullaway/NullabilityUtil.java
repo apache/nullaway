@@ -48,6 +48,7 @@ import com.sun.tools.javac.code.TypeTag;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
 import com.sun.tools.javac.util.JCDiagnostic;
+import com.uber.nullaway.generics.GenericsUtils;
 import com.uber.nullaway.handlers.Handler;
 import java.util.List;
 import java.util.Map;
@@ -614,9 +615,8 @@ public class NullabilityUtil {
   public static boolean isArrayElementNullable(@Nullable Type arrayType, Config config) {
     return arrayType != null
         && arrayType.getKind() == TypeKind.ARRAY
-        && Nullness.hasNullableAnnotation(
-            ((Type.ArrayType) arrayType).getComponentType().getAnnotationMirrors().stream(),
-            config);
+        && GenericsUtils.isAnnotatedAsNullable(
+            ((Type.ArrayType) arrayType).getComponentType(), config);
   }
 
   /**

@@ -1181,6 +1181,25 @@ public class NoteTests extends MismatchMessageTestBase {
                     note: the bound is @Nullable because GenericInnerLegacy is unannotated
                 """),
             Map.entry(
+                "UNANNOTATED_CLASS_WITH_AN_INTERSECTION_BOUND",
+                """
+                incompatible nullability in wildcard upper bound for T of IntersectionLegacy: source has @Nullable First & @Nullable Second where target requires First
+                    source: IntersectionLegacy<?>
+                                               ^ implicit upper bound: @Nullable First & @Nullable Second (from T of IntersectionLegacy)
+                    target: IntersectionLegacy<? extends First>
+                                                         ^^^^^
+                    note: the bound is @Nullable because IntersectionLegacy is unannotated
+                """),
+            Map.entry(
+                "UNANNOTATED_CLASS_WITH_AN_EXPLICITLY_NULLABLE_INTERSECTION_BOUND",
+                """
+                incompatible nullability in wildcard upper bound for T of ExplicitIntersectionLegacy: source has @Nullable First & @Nullable Second where target requires First
+                    source: ExplicitIntersectionLegacy<?>
+                                                       ^ implicit upper bound: @Nullable First & @Nullable Second (from T of ExplicitIntersectionLegacy)
+                    target: ExplicitIntersectionLegacy<? extends First>
+                                                                 ^^^^^
+                """),
+            Map.entry(
                 "UNANNOTATED_CLASS_WITH_A_NON_NULL_BOUND",
                 """
                 incompatible nullability in nested type argument for E of List: source has @Nullable String where target requires String
@@ -1366,6 +1385,23 @@ public class NoteTests extends MismatchMessageTestBase {
         void unannotatedClassWithABoundInAGenericEnclosingType(GenericInnerLegacy<?> l) {
           // BUG: Diagnostic matches: UNANNOTATED_CLASS_WITH_A_BOUND_IN_A_GENERIC_ENCLOSING_TYPE
           takeGenericInnerLegacy(l);
+        }
+        interface First {}
+        interface Second {}
+        @NullUnmarked
+        static class IntersectionLegacy<T extends First & Second> {}
+        static void takeIntersectionLegacy(IntersectionLegacy<? extends First> l) {}
+        void unannotatedClassWithAnIntersectionBound(IntersectionLegacy<?> l) {
+          // BUG: Diagnostic matches: UNANNOTATED_CLASS_WITH_AN_INTERSECTION_BOUND
+          takeIntersectionLegacy(l);
+        }
+        @NullUnmarked
+        static class ExplicitIntersectionLegacy<T extends @Nullable First & @Nullable Second> {}
+        static void takeExplicitIntersectionLegacy(ExplicitIntersectionLegacy<? extends First> l) {}
+        void unannotatedClassWithAnExplicitlyNullableIntersectionBound(
+            ExplicitIntersectionLegacy<?> l) {
+          // BUG: Diagnostic matches: UNANNOTATED_CLASS_WITH_AN_EXPLICITLY_NULLABLE_INTERSECTION_BOUND
+          takeExplicitIntersectionLegacy(l);
         }
         void unannotatedClassWithANonNullBound(NonNullLegacy<?> l) {
           // BUG: Diagnostic matches: UNANNOTATED_CLASS_WITH_A_NON_NULL_BOUND

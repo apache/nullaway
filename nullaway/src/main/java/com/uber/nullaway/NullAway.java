@@ -97,6 +97,7 @@ import com.uber.nullaway.ErrorMessage.MessageTypes;
 import com.uber.nullaway.dataflow.AccessPathNullnessAnalysis;
 import com.uber.nullaway.dataflow.EnclosingEnvironmentNullness;
 import com.uber.nullaway.generics.GenericsChecks;
+import com.uber.nullaway.generics.GenericsUtils;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
 import com.uber.nullaway.handlers.Handler;
 import com.uber.nullaway.handlers.Handlers;
@@ -1279,7 +1280,7 @@ public class NullAway extends BugChecker
             paramType);
         paramType = ((Type.ArrayType) paramType).getComponentType();
       }
-      result = !Nullness.hasNullableAnnotation(paramType.getAnnotationMirrors().stream(), config);
+      result = !GenericsUtils.isAnnotatedAsNullable(paramType, config);
     }
     return result;
   }

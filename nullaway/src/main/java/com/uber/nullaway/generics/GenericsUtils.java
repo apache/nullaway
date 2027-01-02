@@ -427,9 +427,14 @@ public class GenericsUtils {
    * Whether {@code type} is {@code @Nullable} at its top level by an annotation NullAway added
    * rather than one written in the source, as {@link
    * #applyDeclarationUpperBoundNullabilityIfApplicable} adds to the upper bound of a type variable
-   * of unannotated code that carries no nullness annotation of its own.
+   * of unannotated code that carries no nullness annotation of its own. For an intersection, every
+   * explicit component must carry the added annotation.
    */
   static boolean hasSyntheticNullable(Type type, VisitorState state) {
+    if (type instanceof Type.IntersectionClassType intersection) {
+      return intersection.getExplicitComponents().stream()
+          .allMatch(component -> hasSyntheticNullable(component, state));
+    }
     Symbol.TypeSymbol synthetic = GenericsChecks.getSyntheticNullableAnnotType(state).tsym;
     for (Attribute.TypeCompound annotation : type.getAnnotationMirrors()) {
       if (annotation.type.tsym.equals(synthetic)) {
