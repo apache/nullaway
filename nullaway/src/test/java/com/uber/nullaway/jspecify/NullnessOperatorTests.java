@@ -782,9 +782,9 @@ public class NullnessOperatorTests extends NullAwayTestsBase {
                 String apply(F f);
               }
               static <T extends @Nullable Object> void modeledNonNull(
-                  Box<? extends T> box, com.google.common.base.Function<T, String> f) {
+                  Box<? extends T> box, java.util.Deque<T> deque) {
                 // BUG: Diagnostic contains: passing @Nullable parameter 'box.get()'
-                f.apply(box.get());
+                deque.addLast(box.get());
               }
               static <T extends @Nullable Object> void unmodeled(Box<? extends T> box, Fn<T> f) {
                 f.apply(box.get());

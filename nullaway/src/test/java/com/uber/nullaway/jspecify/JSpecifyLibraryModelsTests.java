@@ -436,6 +436,75 @@ public class JSpecifyLibraryModelsTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  /**
+   * Guava before 33.4.1 is unannotated code by default. The option makes Guava unannotated
+   * whichever version a test task resolves.
+   */
+  @Test
+  public void guavaFunctionalInterfaceModelsDoNotApplyToUnannotatedGuava() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                Arrays.asList(
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:UnannotatedSubPackages=com.google.common")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.google.common.base.Function;
+            import com.google.common.base.Predicate;
+            import com.google.common.util.concurrent.AsyncFunction;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              interface AnnotatedFunction<F extends @Nullable Object, T extends @Nullable Object> {
+                T apply(F f);
+              }
+              @NullUnmarked
+              static class DeclaresNullableReturn implements Function<String, String> {
+                @Override
+                public @Nullable String apply(String s) {
+                  return null;
+                }
+              }
+              static void functionPassesNullToNullableParameter(Function<@Nullable String, String> f) {
+                f.apply(null);
+              }
+              static void functionPassesNullToNonNullParameter(Function<String, String> f) {
+                f.apply(null);
+              }
+              static void annotatedFunctionPassesNullToNonNullParameter(
+                  AnnotatedFunction<String, String> f) {
+                // BUG: Diagnostic contains: passing @Nullable parameter 'null'
+                f.apply(null);
+              }
+              static void predicatePassesNullToNonNullParameter(Predicate<String> p) {
+                p.apply(null);
+              }
+              static void asyncFunctionPassesNullToNonNullParameter(AsyncFunction<String, String> f)
+                  throws Exception {
+                f.apply(null);
+              }
+              static Function<String, Integer> functionLambdaReturnsNull() {
+                return s -> { return null; };
+              }
+              static AnnotatedFunction<String, Integer> annotatedFunctionLambdaReturnsNull() {
+                // BUG: Diagnostic contains: returning @Nullable expression
+                return s -> { return null; };
+              }
+              static int functionDereferencesResult(Function<String, String> f) {
+                return f.apply("a").length();
+              }
+              static int functionDereferencesResultDeclaredNullable(DeclaresNullableReturn f) {
+                // BUG: Diagnostic contains: dereferenced expression 'f.apply("a")' is @Nullable
+                return f.apply("a").length();
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(

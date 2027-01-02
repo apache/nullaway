@@ -397,4 +397,201 @@ public class NullAwayGuavaParametricNullnessTests {
             """)
         .doTest();
   }
+
+  /**
+   * A library model makes {@code AsyncFunction.apply} take a non-null argument, as for Guava's
+   * {@code Function}. Guava marks the parameter {@code @ParametricNullness}, which NullAway reads
+   * as {@code @Nullable} outside JSpecify mode.
+   */
+  @Test
+  public void guavaAsyncFunctionTakesNonNullArgument() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.google.common.util.concurrent.AsyncFunction;
+            import com.google.common.util.concurrent.Futures;
+            class Test {
+              static AsyncFunction<String, Integer> dereferencesParameter() {
+                return s -> Futures.immediateFuture(s.length());
+              }
+              static void passesNull(AsyncFunction<String, Integer> f) throws Exception {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                f.apply(null);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * The declared {@code ListenableFuture} return of an annotated {@code AsyncFunction} rejects null
+   * without the library model, so the test treats the interface as unannotated.
+   */
+  @Test
+  public void guavaAsyncFunctionReturnsNonNullFuture() {
+    CompilationTestHelper.newInstance(NullAway.class, getClass())
+        .setArgs(
+            List.of(
+                "-d",
+                temporaryFolder.getRoot().getAbsolutePath(),
+                "-XepOpt:NullAway:AnnotatedPackages=com.uber",
+                "-XepOpt:NullAway:UnannotatedClasses=com.google.common.util.concurrent.AsyncFunction"))
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.google.common.util.concurrent.AsyncFunction;
+            import com.google.common.util.concurrent.Futures;
+            import com.google.common.util.concurrent.ListenableFuture;
+            import javax.annotation.Nullable;
+            class Test {
+              @Nullable
+              static ListenableFuture<Integer> nullableFuture(String s) {
+                return null;
+              }
+              static ListenableFuture<Integer> nonNullFuture(String s) {
+                return Futures.immediateFuture(1);
+              }
+              static AsyncFunction<String, Integer> returnsNullableFuture() {
+                // BUG: Diagnostic contains: referenced method returns @Nullable
+                return Test::nullableFuture;
+              }
+              static AsyncFunction<String, Integer> returnsNonNullFuture() {
+                return Test::nonNullFuture;
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void guavaPredicateTakesNonNullArgument() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.google.common.base.Predicate;
+            class Test {
+              static Predicate<String> dereferencesParameter() {
+                return s -> s.isEmpty();
+              }
+              static boolean passesNull(Predicate<String> p) {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                return p.apply(null);
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * A library model makes {@code Maps.EntryTransformer.transformEntry} take and return non-null, as
+   * for Guava's {@code Function}. Guava marks both parameters (since 31) and the return (since 32)
+   * {@code @ParametricNullness}, which NullAway reads as {@code @Nullable} outside JSpecify mode.
+   */
+  @Test
+  public void guavaEntryTransformerTakesAndReturnsNonNull() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.google.common.collect.Maps;
+            class Test {
+              static Maps.EntryTransformer<String, String, Integer> dereferencesParameters() {
+                return (k, v) -> k.length() + v.length();
+              }
+              static int dereferencesResult(Maps.EntryTransformer<String, String, Integer> t) {
+                return t.transformEntry("a", "b").intValue();
+              }
+              static void passesNullKey(Maps.EntryTransformer<String, String, Integer> t) {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                t.transformEntry(null, "b");
+              }
+              static void passesNullValue(Maps.EntryTransformer<String, String, Integer> t) {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                t.transformEntry("a", null);
+              }
+              static Maps.EntryTransformer<String, String, Integer> returnsNull() {
+                // BUG: Diagnostic contains: returning @Nullable expression
+                return (k, v) -> { return null; };
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  /**
+   * In JSpecify mode, the non-null models of standard mode do not apply. A type argument decides
+   * the nullness of each parameter and return that Guava declares as a type variable.
+   */
+  @Test
+  public void jspecifyGuavaFunctionalInterfacesFollowTypeArguments() {
+    jspecifyCompilationHelper
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import com.google.common.base.Function;
+            import com.google.common.base.Predicate;
+            import com.google.common.collect.Maps;
+            import com.google.common.util.concurrent.AsyncFunction;
+            import org.jspecify.annotations.*;
+            @NullMarked
+            class Test {
+              static void functionPassesNullToNullableParameter(Function<@Nullable String, String> f) {
+                f.apply(null);
+              }
+              static void functionPassesNullToNonNullParameter(Function<String, String> f) {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                f.apply(null);
+              }
+              static Function<@Nullable String, Integer> functionDereferencesNullableParameter() {
+                // BUG: Diagnostic contains: dereferenced expression 's' is @Nullable
+                return s -> s.length();
+              }
+              static Function<String, Integer> functionDereferencesNonNullParameter() {
+                return s -> s.length();
+              }
+              static int functionDereferencesNullableResult(Function<String, @Nullable Integer> f) {
+                // BUG: Diagnostic contains: dereferenced expression 'f.apply("a")' is @Nullable
+                return f.apply("a").intValue();
+              }
+              static boolean predicatePassesNullToNullableParameter(Predicate<@Nullable String> p) {
+                return p.apply(null);
+              }
+              static boolean predicatePassesNullToNonNullParameter(Predicate<String> p) {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                return p.apply(null);
+              }
+              static void asyncFunctionPassesNullToNullableParameter(
+                  AsyncFunction<@Nullable String, String> f) throws Exception {
+                f.apply(null);
+              }
+              static void asyncFunctionPassesNullToNonNullParameter(AsyncFunction<String, String> f)
+                  throws Exception {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                f.apply(null);
+              }
+              static void entryTransformerPassesNullToNullableParameters(
+                  Maps.EntryTransformer<@Nullable String, @Nullable String, String> t) {
+                t.transformEntry(null, null);
+              }
+              static void entryTransformerPassesNullToNonNullParameter(
+                  Maps.EntryTransformer<String, String, String> t) {
+                // BUG: Diagnostic contains: passing @Nullable parameter
+                t.transformEntry(null, "b");
+              }
+              static int entryTransformerDereferencesNullableResult(
+                  Maps.EntryTransformer<String, String, @Nullable Integer> t) {
+                // BUG: Diagnostic contains: dereferenced expression 't.transformEntry("a", "b")'
+                return t.transformEntry("a", "b").intValue();
+              }
+            }
+            """)
+        .doTest();
+  }
 }
