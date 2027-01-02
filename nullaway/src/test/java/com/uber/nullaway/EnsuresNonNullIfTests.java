@@ -1516,6 +1516,61 @@ public class EnsuresNonNullIfTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void customAnnotationDefaultResultFalse() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "EnsuresNonNullIf.java",
+            """
+            package com.uber;
+            import java.lang.annotation.ElementType;
+            import java.lang.annotation.Retention;
+            import java.lang.annotation.RetentionPolicy;
+            import java.lang.annotation.Target;
+            @Retention(RetentionPolicy.CLASS)
+            @Target(ElementType.METHOD)
+            public @interface EnsuresNonNullIf {
+              String[] value();
+              boolean result() default false;
+            }
+            """)
+        .addSourceLines(
+            "Foo.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Foo {
+              @Nullable Item nullableItem;
+              @EnsuresNonNullIf("nullableItem")
+              public boolean isNullableItemNull() {
+                return nullableItem == null;
+              }
+              public int runOk() {
+                if (isNullableItemNull()) {
+                  return 1;
+                }
+                nullableItem.call();
+                return 0;
+              }
+              public void runNotOk() {
+                if (isNullableItemNull()) {
+                  // BUG: Diagnostic contains: dereferenced expression 'nullableItem' is @Nullable
+                  nullableItem.call();
+                }
+              }
+            }
+            """)
+        .addSourceLines(
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void castOfReturnedConditionKeepsItsBranchFacts() {
     defaultCompilationHelper
         .addSourceLines(

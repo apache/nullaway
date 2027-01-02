@@ -43,6 +43,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
+import javax.lang.model.element.Element;
 import javax.lang.model.element.ExecutableElement;
 import org.checkerframework.nullaway.dataflow.cfg.node.MethodInvocationNode;
 import org.jspecify.annotations.Nullable;
@@ -245,6 +246,12 @@ public class EnsuresNonNullIfHandler extends AbstractFieldContractHandler {
                 null));
   }
 
+  /**
+   * Returns the value of the {@code result} element of this handler's annotation on {@code
+   * methodSymbol}. An explicitly set value wins. Otherwise, the default declared on the annotation
+   * type is used, falling back to {@code true} only if the annotation declares no default for
+   * {@code result} or has no {@code result} element at all.
+   */
   private boolean getResultValueFromAnnotation(Symbol.MethodSymbol methodSymbol) {
     AnnotationMirror annot = NullabilityUtil.findAnnotation(methodSymbol, annotName, false);
     if (annot == null) {
@@ -261,7 +268,17 @@ public class EnsuresNonNullIfHandler extends AbstractFieldContractHandler {
       }
     }
 
-    // Default value of the 'result' field is true
+    for (Element element : annot.getAnnotationType().asElement().getEnclosedElements()) {
+      if (element instanceof ExecutableElement elem
+          && elem.getSimpleName().contentEquals("result")) {
+        AnnotationValue defaultValue = elem.getDefaultValue();
+        if (defaultValue != null && defaultValue.getValue() instanceof Boolean value) {
+          return value;
+        }
+      }
+    }
+
+    // Annotation has no declared default for 'result' (or no 'result' element); default to true.
     return true;
   }
 
