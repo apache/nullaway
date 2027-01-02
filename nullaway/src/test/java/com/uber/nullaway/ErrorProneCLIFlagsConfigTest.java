@@ -22,22 +22,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.google.errorprone.CompilationTestHelper;
 import com.google.errorprone.ErrorProneFlags;
 import com.uber.nullaway.generics.JSpecifyJavacConfig.JavacConfigValidityResult;
+import com.uber.nullaway.tools.DualModeCompilationTestHelper;
+import com.uber.nullaway.tools.SkipBytecodeTestMode;
 import java.util.List;
 import java.util.Map;
 import org.junit.Assume;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.JUnit4;
 
-@RunWith(JUnit4.class)
+@SkipBytecodeTestMode(
+    "every snippet here is a single file, so a test that expects an AssertionError would get the"
+        + " AssumptionViolatedException of the bytecode mode skip instead")
 public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
 
   @Test
   public void noFlagsFails() {
-    CompilationTestHelper compilationTestHelper =
+    DualModeCompilationTestHelper compilationTestHelper =
         makeTestHelperWithArgs(List.of())
             .addSourceLines("Stub.java", "package com.uber; class Stub {}");
     AssertionError e = assertThrows(AssertionError.class, () -> compilationTestHelper.doTest());
@@ -63,7 +64,7 @@ public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
 
   @Test
   public void onlyNullMarkedFalseFails() {
-    CompilationTestHelper compilationTestHelper =
+    DualModeCompilationTestHelper compilationTestHelper =
         makeTestHelperWithArgs(List.of("-XepOpt:NullAway:OnlyNullMarked=false"))
             .addSourceLines("Stub.java", "package com.uber; class Stub {}");
     AssertionError e = assertThrows(AssertionError.class, () -> compilationTestHelper.doTest());
@@ -72,7 +73,7 @@ public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
 
   @Test
   public void bothAnnotatedPackagesAndOnlyNullMarkedFails() {
-    CompilationTestHelper compilationTestHelper =
+    DualModeCompilationTestHelper compilationTestHelper =
         makeTestHelperWithArgs(
                 List.of(
                     "-XepOpt:NullAway:OnlyNullMarked",
@@ -85,7 +86,7 @@ public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
   @Test
   public void missingTypeAnnotationSymbolFlagForJSpecifyModeOnOlderJDK() {
     Assume.assumeTrue(Runtime.version().feature() < 22);
-    CompilationTestHelper compilationTestHelper =
+    DualModeCompilationTestHelper compilationTestHelper =
         makeTestHelperWithArgs(
                 List.of("-XepOpt:NullAway:OnlyNullMarked", "-XepOpt:NullAway:JSpecifyMode=true"))
             .addSourceLines("Stub.java", "package com.uber; class Stub {}");
@@ -118,7 +119,7 @@ public class ErrorProneCLIFlagsConfigTest extends NullAwayTestsBase {
 
   @Test
   public void jspecifyJDKOutsideJSpecifyMode() {
-    CompilationTestHelper compilationTestHelper =
+    DualModeCompilationTestHelper compilationTestHelper =
         makeTestHelperWithArgs(
                 List.of(
                     "-XepOpt:NullAway:OnlyNullMarked", "-XepOpt:NullAway:JSpecifyJDKModels=true"))

@@ -17,6 +17,7 @@
 
 package com.uber.nullaway;
 
+import com.uber.nullaway.tools.SkipBytecodeTestMode;
 import java.util.Arrays;
 import org.junit.Test;
 
@@ -238,6 +239,9 @@ public class UnannotatedTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @SkipBytecodeTestMode(
+      "@javax.annotation.processing.Generated has SOURCE retention, so it is absent from class files and"
+          + " TreatGeneratedAsUnannotated cannot see it")
   @Test
   public void generatedAsUnannotated() {
     makeTestHelperWithArgs(
@@ -284,8 +288,8 @@ public class UnannotatedTests extends NullAwayTestsBase {
             import static java.lang.annotation.ElementType.TYPE;
             import static java.lang.annotation.ElementType.METHOD;
             import static java.lang.annotation.ElementType.PACKAGE;
-            import static java.lang.annotation.RetentionPolicy.SOURCE;
-            @Retention(SOURCE)
+            import static java.lang.annotation.RetentionPolicy.CLASS;
+            @Retention(CLASS)
             @Target({PACKAGE, TYPE, METHOD, CONSTRUCTOR, FIELD})
             public @interface MyGeneratedMarkerAnnotation {}
             """)

@@ -22,11 +22,8 @@ import static com.uber.nullaway.generics.JSpecifyJavacConfig.withJSpecifyModeArg
 
 import java.util.Arrays;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.JUnit4;
 
 /** Unit tests for {@link com.uber.nullaway.NullAway}. */
-@RunWith(JUnit4.class)
 public class CoreTests extends NullAwayTestsBase {
 
   @Test

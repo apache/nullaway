@@ -19,6 +19,7 @@ package com.uber.nullaway.jspecify;
 
 import com.uber.nullaway.NullAwayTestsBase;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import com.uber.nullaway.tools.TestMode;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
@@ -29,16 +30,18 @@ import org.junit.runners.Parameterized;
 @RunWith(Parameterized.class)
 public class GenericVoidReturnTests extends NullAwayTestsBase {
 
-  @Parameterized.Parameters(name = "experimental={0}")
-  public static Object[] experimentalModes() {
-    return new Object[] {false, true};
+  @Parameterized.Parameters(name = "{0}, experimental={1}")
+  public static List<Object[]> modesWithAndWithoutExperimental() {
+    List<Object[]> result = new ArrayList<>();
+    for (TestMode mode : TestMode.values()) {
+      result.add(new Object[] {mode, false});
+      result.add(new Object[] {mode, true});
+    }
+    return result;
   }
 
-  private final boolean experimental;
-
-  public GenericVoidReturnTests(boolean experimental) {
-    this.experimental = experimental;
-  }
+  @Parameterized.Parameter(1)
+  public boolean experimental;
 
   @Test
   public void voidReturnContextsAllowNullableResults() {

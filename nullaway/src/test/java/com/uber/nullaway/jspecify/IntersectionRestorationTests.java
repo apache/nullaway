@@ -17,9 +17,9 @@
 
 package com.uber.nullaway.jspecify;
 
-import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.NullAwayTestsBase;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import com.uber.nullaway.tools.DualModeCompilationTestHelper;
 import java.util.Collections;
 import org.junit.Test;
 
@@ -80,7 +80,7 @@ public class IntersectionRestorationTests extends NullAwayTestsBase {
   }
 
   /** Creates a NullAway compilation helper with wildcard-aware JSpecify checking. */
-  private CompilationTestHelper makeHelper() {
+  private DualModeCompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
             Collections.singletonList("-XepOpt:NullAway:OnlyNullMarked=true")));

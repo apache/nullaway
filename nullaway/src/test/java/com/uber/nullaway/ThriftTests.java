@@ -19,6 +19,7 @@ package com.uber.nullaway;
 
 import static com.uber.nullaway.NullAwayTestDataConstants.UTIL_SOURCE;
 
+import com.uber.nullaway.tools.SkipBytecodeTestMode;
 import java.util.Arrays;
 import org.junit.Test;
 
@@ -193,6 +194,9 @@ public class ThriftTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @SkipBytecodeTestMode(
+      "@javax.annotation.Generated has SOURCE retention, so it is absent from class files and"
+          + " TreatGeneratedAsUnannotated cannot see it")
   @Test
   public void testThriftAndCastToNonNull() {
     makeTestHelperWithArgs(
