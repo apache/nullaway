@@ -349,21 +349,25 @@ public class NullAway extends BugChecker
   }
 
   /**
-   * Checks if the given expression is a direct call to a method from an unmarked (@NullUnmarked)
-   * context. This is used to suppress CastToNonNull warnings when the parameter comes from unmarked
-   * code.
+   * Checks if the given expression is a direct call to a method from an unmarked
+   * ({@code @NullUnmarked}) context whose return value is not known to be non-null via an
+   * acknowledged {@code @NonNull} annotation. This is used to suppress CastToNonNull warnings when
+   * the parameter comes from unmarked code with unknown return nullness.
    *
    * @param expr the expression to check
-   * @return true if the expression is a call to an unmarked method, false otherwise
+   * @return true if the expression is a call to an unmarked method without an acknowledged
+   *     {@code @NonNull} return annotation, false otherwise
    */
-  private boolean isCallToUnmarkedMethod(ExpressionTree expr) {
+  private boolean isCallToUnmarkedMethodWithoutNonNullReturn(ExpressionTree expr) {
     ExpressionTree exprTree = NullabilityUtil.stripParensAndCasts(expr);
     if (!(exprTree instanceof MethodInvocationTree methodInvoke)) {
       return false;
     }
 
     Symbol.MethodSymbol methodSymbol = ASTHelpers.getSymbol(methodInvoke);
-    return codeAnnotationInfo.isSymbolUnannotated(methodSymbol, config, handler);
+    return codeAnnotationInfo.isSymbolUnannotated(methodSymbol, config, handler)
+        && !(config.acknowledgeRestrictiveAnnotations()
+            && Nullness.hasNonNullAnnotation(methodSymbol, config));
   }
 
   private boolean withinAnnotatedCode(VisitorState state) {
@@ -2688,7 +2692,9 @@ public class NullAway extends BugChecker
         // Initializer block
         isInitializer = true;
       }
-      if (!isInitializer && !isCallToUnmarkedMethod(actual) && !mayBeNullExpr(state, actual)) {
+      if (!isInitializer
+          && !isCallToUnmarkedMethodWithoutNonNullReturn(actual)
+          && !mayBeNullExpr(state, actual)) {
         String message =
             "passing known @NonNull parameter '"
                 + state.getSourceForNode(actual)

@@ -1990,4 +1990,248 @@ public class NullMarkednessTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void castToNonNullWithNonNullOnUnmarkedMethodJSpecifyMode() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                Arrays.asList(
+                    "-d",
+                    temporaryFolder.getRoot().getAbsolutePath(),
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:CastToNonNullMethod=Test.castNonNull")))
+        .addSourceLines(
+            "Legacy.java",
+            """
+            import java.util.Collections;
+            import java.util.List;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+            class Legacy {
+              static @NonNull String id() { return ""; }
+              static String unannotated() { return ""; }
+              static @Nullable String nullable() { return null; }
+              static @NonNull String[] arrayWithNonNullElements() { return new String[0]; }
+              static String @NonNull [] nonNullArray() { return new String[0]; }
+              static List<@NonNull String> listWithNonNullElements() { return Collections.emptyList(); }
+              static @NonNull List<String> nonNullList() { return Collections.emptyList(); }
+              static <T> @NonNull T nonNullTypeVar(T value) { return value; }
+              static <T> T unmarkedTypeVar(T value) { return value; }
+              static <T extends @NonNull Object> T unmarkedTypeVarWithNonNullBound(T value) { return value; }
+              @javax.annotation.Nonnull static String jsr305Nonnull() { return ""; }
+              @javax.annotation.Nonnull static String[] jsr305NonnullArray() { return new String[0]; }
+              @javax.annotation.Nullable static @NonNull String conflictingAnnotations() { return ""; }
+            }
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.RestrictivelyAnnotatedClass;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              @SuppressWarnings("NullAway")
+              static <U extends @Nullable Object> U castNonNull(@Nullable U u) { return u; }
+              static String marked() { return ""; }
+              @NullUnmarked static @NonNull String unmarkedMethodNonNull() { return ""; }
+              @NullUnmarked static String unmarkedMethodUnannotated() { return ""; }
+              @NullUnmarked
+              static class UnmarkedNested {
+                static @NonNull String nonNullReturn() { return ""; }
+                static String unannotatedReturn() { return ""; }
+              }
+              Object unmarkedNonNull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'Legacy.id()' to CastToNonNullMethod
+                return castNonNull(Legacy.id());
+              }
+              Object unmarkedNonNullParenthesizedAndCast() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter '(Object) (Legacy.id())' to CastToNonNullMethod
+                return castNonNull((Object) (Legacy.id()));
+              }
+              Object markedNonNull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'marked()' to CastToNonNullMethod
+                return castNonNull(marked());
+              }
+              Object unmarkedUnknown() {
+                return castNonNull(Legacy.unannotated());
+              }
+              Object unmarkedNullable() {
+                return castNonNull(Legacy.nullable());
+              }
+              Object unmarkedArrayWithNonNullElements() {
+                return castNonNull(Legacy.arrayWithNonNullElements());
+              }
+              Object unmarkedNonNullArray() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'Legacy.nonNullArray()' to CastToNonNullMethod
+                return castNonNull(Legacy.nonNullArray());
+              }
+              Object unmarkedListWithNonNullElements() {
+                return castNonNull(Legacy.listWithNonNullElements());
+              }
+              Object unmarkedNonNullList() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'Legacy.nonNullList()' to CastToNonNullMethod
+                return castNonNull(Legacy.nonNullList());
+              }
+              Object unmarkedNonNullTypeVar(@Nullable String s) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'Legacy.nonNullTypeVar(s)' to CastToNonNullMethod
+                return castNonNull(Legacy.nonNullTypeVar(s));
+              }
+              Object unmarkedTypeVar(String s) {
+                return castNonNull(Legacy.unmarkedTypeVar(s));
+              }
+              Object unmarkedTypeVarWithNonNullBound(String s) {
+                return castNonNull(Legacy.unmarkedTypeVarWithNonNullBound(s));
+              }
+              Object unmarkedJsr305Nonnull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'Legacy.jsr305Nonnull()' to CastToNonNullMethod
+                return castNonNull(Legacy.jsr305Nonnull());
+              }
+              Object unmarkedJsr305NonnullArray() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'Legacy.jsr305NonnullArray()' to CastToNonNullMethod
+                return castNonNull(Legacy.jsr305NonnullArray());
+              }
+              Object unmarkedConflictingAnnotations() {
+                return castNonNull(Legacy.conflictingAnnotations());
+              }
+              Object nullUnmarkedMethodNonNull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'unmarkedMethodNonNull()' to CastToNonNullMethod
+                return castNonNull(unmarkedMethodNonNull());
+              }
+              Object nullUnmarkedMethodUnannotated() {
+                return castNonNull(unmarkedMethodUnannotated());
+              }
+              Object nullUnmarkedNestedClassNonNull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'UnmarkedNested.nonNullReturn()' to CastToNonNullMethod
+                return castNonNull(UnmarkedNested.nonNullReturn());
+              }
+              Object nullUnmarkedNestedClassUnannotated() {
+                return castNonNull(UnmarkedNested.unannotatedReturn());
+              }
+              Object bytecodeNonNull(RestrictivelyAnnotatedClass rc) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'rc.returnsNonNull()' to CastToNonNullMethod
+                return castNonNull(rc.returnsNonNull());
+              }
+              Object bytecodeNullable(RestrictivelyAnnotatedClass rc) {
+                return castNonNull(rc.returnsNullable());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void castToNonNullWithNonNullOnUnmarkedMethodAcknowledgeRestrictive() {
+    makeTestHelperWithArgs(
+            Arrays.asList(
+                "-d",
+                temporaryFolder.getRoot().getAbsolutePath(),
+                "-XepOpt:NullAway:AnnotatedPackages=com.uber",
+                "-XepOpt:NullAway:AcknowledgeRestrictiveAnnotations=true",
+                "-XepOpt:NullAway:CastToNonNullMethod=com.uber.nullaway.testdata.Util.castToNonNull"))
+        .addSourceLines("Util.java", UTIL_SOURCE)
+        .addSourceLines(
+            "ThirdPartyUtils.java",
+            """
+            package com.example.thirdparty;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.Nullable;
+            public class ThirdPartyUtils {
+              public static @NonNull String nonNullReturn() { return ""; }
+              @javax.annotation.Nonnull public static String jsr305NonnullReturn() { return ""; }
+              public static String unannotatedReturn() { return ""; }
+              public static @Nullable String nullableReturn() { return null; }
+            }
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import static com.uber.nullaway.testdata.Util.castToNonNull;
+            import com.example.thirdparty.ThirdPartyUtils;
+            import com.uber.lib.unannotated.RestrictivelyAnnotatedClass;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullUnmarked;
+            public class Test {
+              @NullUnmarked static @NonNull String unmarkedMethodNonNull() { return ""; }
+              @NullUnmarked static String unmarkedMethodUnannotated() { return ""; }
+              Object unmarkedPackageNonNull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'ThirdPartyUtils.nonNullReturn()' to CastToNonNullMethod
+                return castToNonNull(ThirdPartyUtils.nonNullReturn());
+              }
+              Object unmarkedPackageJsr305Nonnull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'ThirdPartyUtils.jsr305NonnullReturn()' to CastToNonNullMethod
+                return castToNonNull(ThirdPartyUtils.jsr305NonnullReturn());
+              }
+              Object unmarkedPackageUnknown() {
+                return castToNonNull(ThirdPartyUtils.unannotatedReturn());
+              }
+              Object unmarkedPackageNullable() {
+                return castToNonNull(ThirdPartyUtils.nullableReturn());
+              }
+              Object nullUnmarkedMethodNonNull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'unmarkedMethodNonNull()' to CastToNonNullMethod
+                return castToNonNull(unmarkedMethodNonNull());
+              }
+              Object nullUnmarkedMethodUnannotated() {
+                return castToNonNull(unmarkedMethodUnannotated());
+              }
+              Object bytecodeNonNull(RestrictivelyAnnotatedClass rc) {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'rc.returnsNonNull()' to CastToNonNullMethod
+                return castToNonNull(rc.returnsNonNull());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void castToNonNullWithNonNullOnUnmarkedMethodWithoutAcknowledgeRestrictive() {
+    makeTestHelperWithArgs(
+            Arrays.asList(
+                "-d",
+                temporaryFolder.getRoot().getAbsolutePath(),
+                "-XepOpt:NullAway:AnnotatedPackages=com.uber",
+                "-XepOpt:NullAway:CastToNonNullMethod=com.uber.nullaway.testdata.Util.castToNonNull"))
+        .addSourceLines("Util.java", UTIL_SOURCE)
+        .addSourceLines(
+            "ThirdPartyUtils.java",
+            """
+            package com.example.thirdparty;
+            import org.jspecify.annotations.NonNull;
+            public class ThirdPartyUtils {
+              public static @NonNull String nonNullReturn() { return ""; }
+              @javax.annotation.Nonnull public static String jsr305NonnullReturn() { return ""; }
+            }
+            """)
+        .addSourceLines(
+            "Test.java",
+            """
+            package com.uber;
+            import static com.uber.nullaway.testdata.Util.castToNonNull;
+            import com.example.thirdparty.ThirdPartyUtils;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullUnmarked;
+            public class Test {
+              static String markedReturn() { return ""; }
+              @NullUnmarked static @NonNull String unmarkedMethodNonNull() { return ""; }
+              Object unmarkedPackageNonNull() {
+                return castToNonNull(ThirdPartyUtils.nonNullReturn());
+              }
+              Object unmarkedPackageJsr305Nonnull() {
+                return castToNonNull(ThirdPartyUtils.jsr305NonnullReturn());
+              }
+              Object nullUnmarkedMethodNonNull() {
+                return castToNonNull(unmarkedMethodNonNull());
+              }
+              Object markedNonNull() {
+                // BUG: Diagnostic contains: passing known @NonNull parameter 'markedReturn()' to CastToNonNullMethod
+                return castToNonNull(markedReturn());
+              }
+            }
+            """)
+        .doTest();
+  }
 }
