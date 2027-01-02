@@ -1638,6 +1638,7 @@ public class RelationsTest {
                   }
                   void filter(Stream<String> u, Stream<String> w) {
                     sink(u.filter(x -> x.isBlank()));
+                    sink(u.takeWhile(x -> x.isBlank()));
                     sink(w.map(x -> x.isBlank()));
                   }
                   void insideKey(Map<Object, Object> m, String s) {
@@ -1673,6 +1674,7 @@ public class RelationsTest {
               }
               void filter(Stream<String> u, Stream<String> w) {
                 sink(u.filter(x -> x.isBlank()));
+                sink(u.takeWhile(x -> x.isBlank()));
                 sink(w.map(x -> oracles__.Id__.id__(x).isBlank()));
               }
               void insideKey(Map<Object, Object> m, String s) {
@@ -1967,6 +1969,66 @@ public class RelationsTest {
                 sink(s
                     .trim());
                 sink(oracles__.Id__.id__(t));
+              }
+            }
+            """);
+  }
+
+  @Test
+  public void genericIdentityWrapsAValueOnlyOnTheLineOfItsStatementOrVariable() {
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                class A {
+                  @Deprecated
+                  Object sameLine = new Object();
+                  Object nextLine =
+                      new Object();
+                  Object assign(Object p, Object q, Object r, Object[] a) {
+                    sameLine = p;
+                    nextLine =
+                        q;
+                    a[0] =
+                        q;
+                    a
+                        [1] = r;
+                    return p;
+                  }
+                  Object returned(Object p) {
+                    return
+                        p;
+                  }
+                  void argument(Object p) {
+                    argument(
+                        p);
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              @Deprecated
+              Object sameLine = oracles__.Id__.id__(new Object());
+              Object nextLine =
+                  new Object();
+              Object assign(Object p, Object q, Object r, Object[] a) {
+                sameLine = oracles__.Id__.id__(p);
+                nextLine =
+                    q;
+                a[0] =
+                    q;
+                a
+                    [1] = oracles__.Id__.id__(r);
+                return oracles__.Id__.id__(p);
+              }
+              Object returned(Object p) {
+                return
+                    p;
+              }
+              void argument(Object p) {
+                argument(
+                    oracles__.Id__.id__(p));
               }
             }
             """);

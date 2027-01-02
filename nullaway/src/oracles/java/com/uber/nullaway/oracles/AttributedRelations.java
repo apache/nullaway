@@ -371,14 +371,17 @@ final class AttributedRelations {
    *   <li>an annotation value and the qualifier of {@code super}, where Java allows no method call;
    *   <li>all that a {@code try} statement contains, since the call can throw where {@code e}
    *       cannot, and a {@code catch} or a {@code finally} then sees the values from before it; and
-   *   <li>an expression that spans several lines, since the call could move a warning to its first
-   *       line.
+   *   <li>an expression that spans several lines, and a returned or assigned value that starts on a
+   *       later line than its {@code return}, its {@code =}, or the variable it initializes, since
+   *       the call could move a warning from one of these lines to another.
    * </ul>
    *
    * <p>Where NullAway infers {@code X} from the target, it reports a nullable {@code e} at the
    * argument of {@code id__}, or as an inference failure, in place of the warning the target gave
    * on {@code e}. So only the lines that carry a warning are compared, and a line that loses one of
-   * two warnings counts as agreement.
+   * two warnings counts as agreement. Where that target is non-null, NullAway takes the result of
+   * the call as non-null after its warning, so a later warning about the same value, such as at
+   * {@code m.get(k).hashCode()} after {@code m.put(k, e)}, is lost.
    *
    * <p>The relation applies only where NullAway runs in JSpecify mode. Elsewhere it does not infer
    * the type argument of a generic call, and {@code id__(e)} is non-null whatever {@code e} is.
@@ -620,8 +623,17 @@ final class AttributedRelations {
       }
     }
 
+    /**
+     * Wraps {@code e}, the value that the current tree returns or assigns, unless {@code e} starts
+     * on a later line than the position javac gives a diagnostic about the current tree.
+     */
     private void wrapValue(@Nullable ExpressionTree e) {
-      wrapValue(getCurrentPath(), e);
+      int reported = ((JCTree) getCurrentPath().getLeaf()).pos;
+      if (e != null
+          && parsed.start(e) >= reported
+          && !parsed.text().substring(reported, parsed.start(e)).contains("\n")) {
+        wrapValue(getCurrentPath(), e);
+      }
     }
 
     /**
