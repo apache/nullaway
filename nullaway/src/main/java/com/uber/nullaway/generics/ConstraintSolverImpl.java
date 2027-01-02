@@ -72,6 +72,9 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
    */
   private final Map<Element, InferenceVariable> inferenceVariables = new LinkedHashMap<>();
 
+  /** Immutable registration maps reused so later inputs preserve existing fresh-symbol identity. */
+  private final Map<Tree, Map<Element, Type.TypeVar>> freshVariablesBySite = new LinkedHashMap<>();
+
   /** Fresh type variable corresponding to each inference variable. */
   private final Map<InferenceVariable, Type.TypeVar> freshTypeVariableForInferenceVariable =
       new LinkedHashMap<>();
@@ -146,7 +149,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
    */
   private final Map<InferenceVariable, VarState> vars = new LinkedHashMap<>();
 
-  /** Incremented whenever a variable, structured bound, or variable edge is added. */
+  /** Incremented when variables, structured bounds, edges, or attributed Java shapes change. */
   private int structuredConstraintVersion = 0;
 
   /** Bound snapshots are reused until constraint generation changes the graph. */
@@ -196,6 +199,14 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
       Map<? extends Element, ? extends Type> instantiatedUpperBounds,
       Set<? extends Element> variablesWithNullnessMarkedBounds,
       Map<? extends Element, ? extends Type> javacInstantiations) {
+    Map<Element, Type.TypeVar> existing = freshVariablesBySite.get(site);
+    if (existing != null) {
+      Verify.verify(
+          existing.size() == typeVariables.size() && existing.keySet().containsAll(typeVariables),
+          "Repeated inference registration must use the same declarations");
+      recordJavacInstantiations(site, existing.keySet(), javacInstantiations);
+      return existing;
+    }
     // First create all the fresh type variables, since the upper bound of one type variable can
     // refer to others, e.g., <T extends Comparable<T>> or <T, U extends T>.
     Map<Element, Type.TypeVar> fresh = new LinkedHashMap<>();
@@ -253,6 +264,8 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
       }
     }
     referencedOccurrencesCache.clear();
+    fresh = Collections.unmodifiableMap(fresh);
+    freshVariablesBySite.put(site, fresh);
     recordJavacInstantiations(site, fresh.keySet(), javacInstantiations);
     for (Element variable : fresh.keySet()) {
       getState(new InferenceVariable(variable, site));
@@ -261,10 +274,9 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   }
 
   /**
-   * Detects authoritative supplied-bound changes, including annotations that javac's nominal
-   * isSameType comparison ignores. Detached peer variables can also carry restored root contracts
-   * under unchanged symbols. Neither nested nullable positions nor unknown shapes establish root
-   * permissiveness; the same root-bound reader used for validation decides that comparison.
+   * Compares a supplied bound with the declaration, including annotations ignored by javac's {@code
+   * isSameType}. Peer variables can have the same symbols but restored upper-bound nullness, so
+   * also compare whether each bound permits a nullable value at the top level.
    */
   private boolean hasSuppliedBoundChange(Type supplied, Type declared) {
     return !state.getTypes().isSameType(supplied, declared)
@@ -278,13 +290,19 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
         new AddSubtypeConstraintsVisitor(localVariableType, (sub, sup, local) -> false), supertype);
   }
 
-  /** Records the attributed Java shapes supplied for this inference site. */
+  /**
+   * Replaces supplied shapes, retaining omitted entries and invalidating shape-dependent evidence.
+   */
+  @SuppressWarnings({"ReferenceEquality", "TypeEquals"})
   private void recordJavacInstantiations(
       Tree site, Set<Element> variables, Map<? extends Element, ? extends Type> instantiations) {
     for (Element variable : variables) {
       Type shape = instantiations.get(variable);
       if (shape != null) {
-        javacInstantiations.put(new InferenceVariable(variable, site), shape);
+        Type previous = javacInstantiations.put(new InferenceVariable(variable, site), shape);
+        if (previous != shape) {
+          structuredConstraintVersion++;
+        }
       }
     }
   }
@@ -1386,9 +1404,10 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   }
 
   /**
-   * Structured bounds relevant to one inference variable. {@code declaredUpper} is a subset of
-   * {@code upper} retained separately so declaration violations can use a conservative diagnostic
-   * fallback without changing the established reporting site for contextual constraints.
+   * Lower and upper bounds reachable from one inference variable. {@code declaredUpper} contains
+   * the bounds in {@code upper} that come from type-parameter declarations, rather than assignment
+   * targets or call arguments. Keeping them separate allows declaration-bound violations to be
+   * diagnosed when a full substitution is unavailable.
    */
   private record StructuredBounds(List<Type> lower, List<Type> upper, List<Type> declaredUpper) {}
 
@@ -1431,7 +1450,10 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     }
   }
 
-  /** Corresponding evidence at one child position; the shape is never nullness evidence. */
+  /**
+   * Two lower-bound types at one position in javac's type structure, with the variance for
+   * comparison.
+   */
   private record LowerSlot(
       Type first, Type second, Type shape, LowerVariance variance, boolean compareRoot) {}
 
@@ -2486,7 +2508,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
         false);
   }
 
-  /** Resolves an inference variable's type while retaining explicit annotations on this use. */
+  /** Substitutes an occurrence's inferred type while preserving its explicit root annotations. */
   private @Nullable Type resolveInvariantOccurrence(Type occurrence) {
     InferenceVariable variable = inferenceVariableForStructure(occurrence);
     Type resolved = resolveInvariantVariable(variable);
@@ -2497,9 +2519,10 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   }
 
   /**
-   * Resolves acyclic comparison evidence using the same shaped resolver as final candidates. The
-   * legacy nominal annotation source is an explicitly uncertified fallback only when attribution
-   * supplied no shape; recursive or otherwise unknown evidence is never cached as a default.
+   * Resolves an acyclic variable for invariant comparison using the same resolver as final inferred
+   * types. Without a javac instantiation, falls back to {@link #structuredBound}; that fallback
+   * does not make the variable complete. Recursive or unresolved results are not cached as
+   * defaults.
    */
   private @Nullable Type resolveInvariantVariable(@Nullable InferenceVariable variable) {
     if (variable == null) {

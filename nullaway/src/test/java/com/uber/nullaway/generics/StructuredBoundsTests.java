@@ -611,20 +611,15 @@ public class StructuredBoundsTests {
             TypeSubstitutionUtils.typeWithAnnot(
                 ((Symbol) t).type, GenericsChecks.getSyntheticNullableAnnotType(state));
         Type updated =
-            TypeSubstitutionUtils.updateTypeWithInferredTypes(
-                targetType,
-                ((Symbol) t).type,
-                Map.of(t, rootOnly),
-                Map.of(),
-                state,
-                analysis.getConfig());
+            TypeSubstitutionUtils.updateTypeWithInferredNullability(
+                targetType, ((Symbol) t).type, Map.of(t, rootOnly), state, analysis.getConfig());
         assertWithMessage("Updated root %s nullability", updated)
             .that(GenericsUtils.isAnnotatedAsNullable(updated, analysis.getConfig()))
             .isTrue();
         assertThat(updated.getTypeArguments().head).isSameInstanceAs(nested);
         Type omitted =
-            TypeSubstitutionUtils.updateTypeWithInferredTypes(
-                targetType, ((Symbol) t).type, Map.of(), Map.of(), state, analysis.getConfig());
+            TypeSubstitutionUtils.updateTypeWithInferredNullability(
+                targetType, ((Symbol) t).type, Map.of(), state, analysis.getConfig());
         assertWithMessage("Root %s with omitted substitution nullability", omitted)
             .that(GenericsUtils.isAnnotatedAsNullable(omitted, analysis.getConfig()))
             .isFalse();
@@ -635,13 +630,8 @@ public class StructuredBoundsTests {
               .isFalse();
         }
         Type unchecked =
-            TypeSubstitutionUtils.updateTypeWithInferredTypes(
-                targetType,
-                ((Symbol) t).type,
-                Map.of(t, rootOnly),
-                Map.of(t, shape),
-                state,
-                analysis.getConfig());
+            TypeSubstitutionUtils.updateTypeWithInferredNullability(
+                targetType, ((Symbol) t).type, Map.of(t, shape), state, analysis.getConfig());
         Type.WildcardType uncheckedNested = (Type.WildcardType) unchecked.getTypeArguments().head;
         assertWithMessage(
                 "Wildcard bound %s of unchecked substitution %s nullability",
