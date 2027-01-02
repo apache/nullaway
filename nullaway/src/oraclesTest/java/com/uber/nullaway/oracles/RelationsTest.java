@@ -1636,6 +1636,17 @@ public class RelationsTest {
                     m.put(k.toString(), v);
                     sink(Map.of(k, 1));
                   }
+                  void filter(Stream<String> u, Stream<String> w) {
+                    sink(u.filter(x -> x.isBlank()));
+                    sink(w.map(x -> x.isBlank()));
+                  }
+                  void insideKey(Map<Object, Object> m, String s) {
+                    m.containsKey(s.length());
+                    sink(s.length());
+                  }
+                  void castBoxed(int i) {
+                    sink((Long) Long.valueOf(i));
+                  }
                   void boxed(int i, Object p) {
                     sink(Integer.valueOf(i));
                     castToNonNull(p);
@@ -1659,6 +1670,17 @@ public class RelationsTest {
                 m.containsKey(k);
                 m.put(k.toString(), oracles__.Id__.id__(v));
                 sink(Map.of(oracles__.Id__.id__(k), 1));
+              }
+              void filter(Stream<String> u, Stream<String> w) {
+                sink(u.filter(x -> x.isBlank()));
+                sink(w.map(x -> oracles__.Id__.id__(x).isBlank()));
+              }
+              void insideKey(Map<Object, Object> m, String s) {
+                oracles__.Id__.id__(m).containsKey(s.length());
+                sink(oracles__.Id__.id__(s).length());
+              }
+              void castBoxed(int i) {
+                sink((Long) Long.valueOf(i));
               }
               void boxed(int i, Object p) {
                 sink(Integer.valueOf(i));
@@ -1694,6 +1716,46 @@ public class RelationsTest {
               public void foo() { I.super.foo(); }
               class In { int g() { return A.super.n; } }
               int f(Object p) { return oracles__.Id__.id__(p).hashCode(); }
+            }
+            """);
+  }
+
+  @Test
+  public void genericIdentityLeavesWhatATryStatementContains() {
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                class A {
+                  int n;
+                  Object f(Object p, Object q, A a) {
+                    Object v = q;
+                    try {
+                      v = p;
+                      a.n = 1;
+                      return p;
+                    } catch (RuntimeException e) {
+                      v.hashCode();
+                    }
+                    return v;
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              int n;
+              Object f(Object p, Object q, A a) {
+                Object v = oracles__.Id__.id__(q);
+                try {
+                  v = p;
+                  a.n = 1;
+                  return p;
+                } catch (RuntimeException e) {
+                  v.hashCode();
+                }
+                return oracles__.Id__.id__(v);
+              }
             }
             """);
   }

@@ -670,6 +670,49 @@ public class OracleRunnerReportTest {
                   void sortedStream(Stream<Foo> foos) {
                     foos.filter(foo -> foo.bar != null).sorted().forEach(foo -> foo.bar.length());
                   }
+                  void mapKeyInside(Map<Integer, Object> m, String s, Object[] a) {
+                    if (m.containsKey(s.length())) {
+                      m.get(s.length()).hashCode();
+                    }
+                    if (m.containsKey(a.length)) {
+                      m.get(a.length).hashCode();
+                    }
+                  }
+                  void getOfTwoMapTypes(HashMap<String, Object> m, String k) {
+                    m.get(k).hashCode();
+                    ((Map<String, Object>) m).get(k).hashCode();
+                  }
+                  void filterFact(Stream<A> all) {
+                    all.filter(a -> a.has()).map(b -> b.item.hashCode());
+                  }
+                  void filterObject(Stream<A> all) {
+                    all.filter(new Predicate<A>() { public boolean test(A a) { return Objects.nonNull(a.get()); } })
+                        .map(b -> b.get().hashCode());
+                  }
+                  @Nullable Object get() { return item; }
+                  void tryFinally(@Nullable Object p) {
+                    Object v = null;
+                    try {
+                      v = p;
+                    } finally {
+                      v.hashCode();
+                    }
+                  }
+                  Object tryCatch(Object p, @Nullable Object q) {
+                    try {
+                      return p;
+                    } catch (RuntimeException e) {
+                      return q;
+                    }
+                  }
+                  void doLoop(int i) {
+                    Object p = new Object();
+                    do {
+                      p.hashCode();
+                      p = cur();
+                      p.hashCode();
+                    } while (i-- > 0);
+                  }
                   Object functionObject(Stream<Foo> foos) {
                     return foos.filter(foo -> foo.bar != null).map(
                         new Function<Foo, Integer>() { public Integer apply(Foo f) { return f.bar.length(); } });

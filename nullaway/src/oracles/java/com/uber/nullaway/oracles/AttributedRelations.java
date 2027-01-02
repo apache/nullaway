@@ -43,6 +43,7 @@ import com.sun.source.tree.ParenthesizedTree;
 import com.sun.source.tree.ReturnTree;
 import com.sun.source.tree.Scope;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.TryTree;
 import com.sun.source.tree.TypeCastTree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.tree.WhileLoopTree;
@@ -331,12 +332,12 @@ final class AttributedRelations {
    * returned expression, or an assigned value. Elsewhere, such as at a receiver, the call has the
    * nullness of {@code e} at that point, the facts dataflow knows about {@code e} included.
    *
-   * <p>The relation wraps a returned expression, a variable initializer, the right side of an
-   * assignment, an argument of a method or constructor call, and the receiver of a method call of
-   * type {@code void} or of a method call or field access of a primitive type. It does not test the
-   * receiver of a call or a field access that yields a reference: NullAway refines such a result
-   * through facts it keys on the receiver, such as {@code map.get(k)} after {@code
-   * map.containsKey(k)}, and {@code id__(map).get(k)} matches none of them.
+   * <p>The relation wraps the expression of a {@code return} statement, a variable initializer, the
+   * right side of an assignment, an argument of a method or constructor call, and the receiver of a
+   * method call of type {@code void} or of a method call or field access of a primitive type. It
+   * does not test the receiver of a call or a field access that yields a reference: NullAway
+   * refines such a result through facts it keys on the receiver, such as {@code map.get(k)} after
+   * {@code map.containsKey(k)}, and {@code id__(map).get(k)} matches none of them.
    *
    * <p>A dereference or a null check of {@code id__(e)}, unlike one of {@code e}, teaches NullAway
    * nothing about {@code e}. So a receiver or an argument stays as it is where NullAway may read
@@ -355,8 +356,9 @@ final class AttributedRelations {
    * <p>The relation also leaves out what NullAway recognizes by its form: {@code this}, also under
    * a cast; the receiver of a method annotated {@code @RequiresNonNull} or {@code @EnsuresNonNull};
    * a receiver or an argument that holds a function, such as a filtered stream; the first argument
-   * of a method of {@code Map}; a {@code valueOf} call as an argument; and the arguments of {@code
-   * castToNonNull}.
+   * of an instance method of {@code Map}, the arguments of a method named {@code filter} or {@code
+   * takeWhile}, and those of {@code castToNonNull}, each with all it contains; and a {@code
+   * valueOf} call as an argument.
    *
    * <p>In every position it leaves out:
    *
@@ -367,7 +369,8 @@ final class AttributedRelations {
    *       target that {@code id__} replaces;
    *   <li>{@code null}, a constant, and a type or package name;
    *   <li>an annotation value and the qualifier of {@code super}, where Java allows no method call;
-   *       and
+   *   <li>all that a {@code try} statement contains, since the call can throw where {@code e}
+   *       cannot, and a {@code catch} or a {@code finally} then sees the values from before it; and
    *   <li>an expression that spans several lines, since the call could move a warning to its first
    *       line.
    * </ul>
@@ -385,7 +388,8 @@ final class AttributedRelations {
           new Attributed(
               "generic-identity",
               (unit, parsed, trees, types, changes) ->
-                  new IdentityWrapper(unit, parsed, trees, types, namings(parsed, trees), changes)
+                  new IdentityWrapper(
+                          unit, parsed, trees, types, namings(parsed, trees, types), changes)
                       .scan(parsed.unit(), null)));
 
   /**
@@ -422,16 +426,17 @@ final class AttributedRelations {
   }
 
   /**
-   * Returns the positions at which {@code parsed} names each variable, field, and method: the ends
-   * of the identifiers and member selections that refer to it.
+   * Returns the positions at which {@code parsed} names each variable, field, and method, by its
+   * {@link #factKey}: the ends of the identifiers and member selections that refer to it.
    */
-  private static Map<Element, NavigableSet<Integer>> namings(ParsedUnit parsed, Trees trees) {
-    Map<Element, NavigableSet<Integer>> result = new HashMap<>();
+  private static Map<Object, NavigableSet<Integer>> namings(
+      ParsedUnit parsed, Trees trees, Types types) {
+    Map<Object, NavigableSet<Integer>> result = new HashMap<>();
     new TreePathScanner<Void, Void>() {
       private void record(Tree t) {
         Element element = trees.getElement(getCurrentPath());
         if (element instanceof VariableElement || element instanceof ExecutableElement) {
-          result.computeIfAbsent(element, e -> new TreeSet<>()).add(parsed.end(t));
+          result.computeIfAbsent(factKey(element, types), e -> new TreeSet<>()).add(parsed.end(t));
         }
       }
 
@@ -450,13 +455,30 @@ final class AttributedRelations {
     return result;
   }
 
+  /**
+   * Returns what NullAway keys a fact about {@code element} on: the element itself, or for an
+   * instance method of a {@code Map} its name, since {@code HashMap.get} and {@code Map.get} read
+   * one fact.
+   */
+  private static Object factKey(Element element, Types types) {
+    return isMapMethod(element, types) ? element.getSimpleName() : element;
+  }
+
+  /** Returns whether {@code element} is an instance method of a {@code Map}. */
+  private static boolean isMapMethod(Element element, Types types) {
+    return element.getKind() == ElementKind.METHOD
+        && !element.getModifiers().contains(Modifier.STATIC)
+        && types.closure(((Symbol) element).owner.type).stream()
+            .anyMatch(t -> t.tsym.getQualifiedName().contentEquals("java.util.Map"));
+  }
+
   /** Adds the changes of {@link #GENERIC_IDENTITY} for one unit. */
   private static final class IdentityWrapper extends TreePathScanner<Void, Void> {
     private final int unit;
     private final ParsedUnit parsed;
     private final Trees trees;
     private final Types types;
-    private final Map<Element, NavigableSet<Integer>> namings;
+    private final Map<Object, NavigableSet<Integer>> namings;
     private final List<Change> changes;
 
     IdentityWrapper(
@@ -464,7 +486,7 @@ final class AttributedRelations {
         ParsedUnit parsed,
         Trees trees,
         Types types,
-        Map<Element, NavigableSet<Integer>> namings,
+        Map<Object, NavigableSet<Integer>> namings,
         List<Change> changes) {
       this.unit = unit;
       this.parsed = parsed;
@@ -520,7 +542,7 @@ final class AttributedRelations {
         read = new TreePath(read, next);
       }
       Element element = trees.getElement(read);
-      NavigableSet<Integer> named = element == null ? null : namings.get(element);
+      NavigableSet<Integer> named = element == null ? null : namings.get(factKey(element, types));
       if (named == null) {
         return false;
       }
@@ -675,7 +697,7 @@ final class AttributedRelations {
 
     /**
      * Returns whether the current tree, a call or a field access, has a primitive type or is a
-     * {@code void} call, so that no nullness fact about its result depends on its receiver.
+     * {@code void} call, so that its result has no nullness that depends on its receiver.
      */
     private boolean yieldsNoReference() {
       Type type = ((JCTree.JCExpression) getCurrentPath().getLeaf()).type;
@@ -702,16 +724,28 @@ final class AttributedRelations {
           && !readsReceiverFields()) {
         wrapUse(new TreePath(getCurrentPath(), select), select.getExpression());
       }
-      // NullAway recognizes the key of a Map method, and the argument of castToNonNull, by its
-      // form.
+      scan(t.getMethodSelect(), null);
+      List<? extends ExpressionTree> arguments =
+          t.getArguments().stream().skip(argumentsToLeave(t)).toList();
+      arguments.stream().filter(e -> !isBoxing(e)).forEach(e -> wrapUse(getCurrentPath(), e));
+      return scan(arguments, null);
+    }
+
+    /**
+     * Returns how many of the first arguments of {@code t}, the current tree, stay as they are,
+     * with all they contain. They are the key of a {@code Map} method, by which NullAway tells one
+     * entry of the map from another; the function of a stream's {@code filter}, whose facts hold
+     * for the parameters of the functions after it; and the arguments of {@code castToNonNull}.
+     */
+    private long argumentsToLeave(MethodInvocationTree t) {
       Element method = trees.getElement(getCurrentPath());
-      if (method == null || !method.getSimpleName().contentEquals("castToNonNull")) {
-        t.getArguments().stream()
-            .skip(method != null && isMapMethod(method) ? 1 : 0)
-            .filter(e -> !isBoxing(e))
-            .forEach(e -> wrapUse(getCurrentPath(), e));
+      if (method == null) {
+        return 0;
       }
-      return super.visitMethodInvocation(t, null);
+      return switch (method.getSimpleName().toString()) {
+        case "castToNonNull", "filter", "takeWhile" -> t.getArguments().size();
+        default -> isMapMethod(method, types) ? 1 : 0;
+      };
     }
 
     /** Returns whether {@code e} calls a method named {@code valueOf}. */
@@ -721,16 +755,18 @@ final class AttributedRelations {
           && select.getIdentifier().contentEquals("valueOf");
     }
 
-    /** Returns whether {@code method} is an instance method of a {@code Map}. */
-    private boolean isMapMethod(Element method) {
-      return !method.getModifiers().contains(Modifier.STATIC)
-          && types.closure(((Symbol) method).owner.type).stream()
-              .anyMatch(t -> t.tsym.getQualifiedName().contentEquals("java.util.Map"));
-    }
-
     /** Does not descend: an annotation value is an assignment that admits no method call. */
     @Override
     public Void visitAnnotation(AnnotationTree t, Void unused) {
+      return null;
+    }
+
+    /**
+     * Does not descend: {@code v = e} cannot throw and {@code v = id__(e)} can, so the call would
+     * add a path on which a {@code catch} or a {@code finally} sees the earlier value of {@code v}.
+     */
+    @Override
+    public Void visitTry(TryTree t, Void unused) {
       return null;
     }
 
