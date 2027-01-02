@@ -2145,6 +2145,92 @@ public class WildcardTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @Test
+  public void explicitLambdaParameterForWildcardReceiver() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.Optional;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static Optional<String> extendsBound(Optional<? extends String> value) {
+                return value.map((String e) -> e);
+              }
+              static Optional<String> blockBody(Optional<? extends String> value) {
+                return value.map((String e) -> { return e; });
+              }
+              static Optional<String> superBound(Optional<? super String> value) {
+                return value.map((Object e) -> e.toString());
+              }
+              static Optional<String> unbounded(Optional<?> value) {
+                return value.map((Object e) -> e.toString());
+              }
+              static Optional<Integer> sameNestedNullness(Optional<? extends List<@Nullable String>> value) {
+                return value.map((List<@Nullable String> e) -> e.size());
+              }
+              static Optional<Integer> nestedMismatch(Optional<? extends List<@Nullable String>> value) {
+                // BUG: Diagnostic contains: Parameter has type List<String>, but overridden method has parameter type List<@Nullable String>
+                return value.map((List<String> e) -> e.size());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void callResultAssignedToLocalFromWildcardReceiver() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.Optional;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static void sameNullness(Optional<? extends List<@Nullable String>> value) {
+                List<@Nullable String> l = value.orElseThrow(() -> new IllegalStateException());
+              }
+              static void nestedMismatch(Optional<? extends List<@Nullable String>> value) {
+                // BUG: Diagnostic contains: incompatible nullability in type argument for E of List
+                List<String> l = value.orElseThrow(() -> new IllegalStateException());
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void explicitLambdaParameterBoundTakesPartInInference() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.List;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            abstract class Test {
+              interface Box<T extends @Nullable Object> {
+                <U> Box<U> map(Function<? super T, ? extends U> f);
+              }
+              abstract <T extends @Nullable Object> T nested(Function<Box<? extends List<T>>, Box<String>> f);
+              void nestedTypeIsConstrained() {
+                String s = nested(b -> b.map((List<@Nullable String> e) -> "x"));
+                // BUG: Diagnostic contains: dereferenced expression 's' is @Nullable
+                s.hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
