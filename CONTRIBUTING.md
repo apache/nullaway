@@ -73,6 +73,19 @@ The build applies [cribro](https://github.com/cribro-dev/cribro) in `settings.gr
 
 `-PenableJacoco=true` also instruments the `Test` tasks other than `test`, such as `testJdk*`, for `./gradlew codeCoverageReport`; the report gets data from `test` only while diff coverage is on. On CI, the Linux job sets it and the macOS and Windows jobs set `-Pcribro.diffCoverageEnabled=false`, so their tests run without JaCoCo.
 
+Crash and metamorphic oracles
+-----------------------------
+
+`./gradlew :nullaway:runOracles` runs NullAway over the sources in its own tests and over variants of them. It reports a crash, and a divergence: two programs that Java gives the same meaning, such as one with an expression in parentheses and one without, that get different warnings. The `generic-identity` relation, which passes expressions through a generic method, runs only under the configurations in JSpecify mode and compares which lines get a warning, not its message. The `NullAway oracles` workflow runs the task after each merge to master. The report is in `nullaway/build/oracles/report.md`, next to one directory per finding with the sources that reproduce it.
+
+The run fails on a crash signature that `nullaway/src/oracles/known-findings.tsv` does not list, when one NullAway run takes longer than five minutes, when it checked no seed, and when the harness throws on a seed. A new divergence does not fail it, but needs the same triage. To run one seed again, name it and, if you like, the configuration and the relation from the report:
+
+```bash
+./gradlew :nullaway:runOracles --args="--filter GenericsTests.java#someTest --configs jspecify --relations cast"
+```
+
+To triage a finding, copy its line from `nullaway/build/oracles/new-findings.tsv` to `known-findings.tsv`, and replace `TODO` with an issue number, with `pending` and a note, or, if the finding is not a NullAway defect, with `noise` and a note. Remove the line once the defect is fixed. The Javadoc of `OracleRunner` describes every option, and that of `KnownFindings` the format of the file.
+
 Testing with the Error Prone snapshot
 -----------------------------------
 
