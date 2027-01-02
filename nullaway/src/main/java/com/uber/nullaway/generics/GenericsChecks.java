@@ -723,7 +723,8 @@ public final class GenericsChecks {
         // the symbol for the variable instead
         result = castToNonNull(ASTHelpers.getSymbol(tree)).type;
       } else if (tree instanceof IdentifierTree identifierTree) {
-        // handle "this" specially, for cases where it appears inside an anonymous class
+        // handle "this" and "super" specially, for cases where they appear inside an anonymous
+        // class
         Symbol symbol = castToNonNull(ASTHelpers.getSymbol(identifierTree));
         if (identifierTree.getName().contentEquals("this")) {
           Symbol owner = symbol.owner;
@@ -736,6 +737,13 @@ public final class GenericsChecks {
               }
             }
           }
+        } else if (identifierTree.getName().contentEquals("super")) {
+          return typeOrNullIfRawNonArray(
+              getSuperType(
+                  symbol,
+                  castToNonNull(ASTHelpers.getType(identifierTree)),
+                  state,
+                  calledFromDataflow));
         } else if (symbol.getKind() == ElementKind.PARAMETER) {
           // Use the derived parameter type from lambdaParameterTypesForInference during constraint
           // generation, or the inferred parameter type after inference succeeds.
@@ -812,17 +820,40 @@ public final class GenericsChecks {
           } else if (tree instanceof MemberSelectTree memberSelectTree) {
             Symbol memberSelectSymbol = ASTHelpers.getSymbol(memberSelectTree);
             if (memberSelectSymbol != null && memberSelectSymbol.getKind().isField()) {
-              // restore explicit annotations from the field's declared type
-              Type fieldType = memberSelectSymbol.type;
-              result =
-                  TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
-                      fieldType, result, state.getTypes(), config);
+              if (memberSelectTree.getIdentifier().contentEquals("super")) {
+                result = getSuperType(memberSelectSymbol, result, state, calledFromDataflow);
+              } else {
+                // restore explicit annotations from the field's declared type
+                Type fieldType = memberSelectSymbol.type;
+                result =
+                    TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+                        fieldType, result, state.getTypes(), config);
+              }
             }
           }
         }
       }
       return typeOrNullIfRawNonArray(result);
     }
+  }
+
+  /**
+   * Returns the type of a {@code super} or {@code TypeName.super} expression, viewing its enclosing
+   * class as the targeted supertype so that type-use annotations on an anonymous class's supertype
+   * are preserved.
+   *
+   * @param superSymbol the symbol of the {@code super} or {@code TypeName.super} expression
+   * @param javacSuperType javac's type for the expression
+   * @param state the visitor state
+   * @param calledFromDataflow whether this method is being called as part of dataflow analysis
+   * @return the annotated supertype, or {@code null} if the view cannot be computed
+   */
+  private @Nullable Type getSuperType(
+      Symbol superSymbol, Type javacSuperType, VisitorState state, boolean calledFromDataflow) {
+    Symbol.ClassSymbol enclosingClass = castToNonNull(ASTHelpers.enclosingClass(superSymbol));
+    Type enclosingType = castToNonNull(getTypeForSymbol(enclosingClass, state, calledFromDataflow));
+    return TypeSubstitutionUtils.asSuper(
+        state.getTypes(), enclosingType, (Symbol.ClassSymbol) javacSuperType.tsym, config);
   }
 
   /**
