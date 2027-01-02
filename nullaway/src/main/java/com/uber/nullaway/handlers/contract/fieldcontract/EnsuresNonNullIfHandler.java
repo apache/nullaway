@@ -257,7 +257,12 @@ public class EnsuresNonNullIfHandler extends AbstractFieldContractHandler {
         elementValues.entrySet()) {
       ExecutableElement elem = entry.getKey();
       if (elem.getSimpleName().contentEquals("result")) {
-        return (boolean) entry.getValue().getValue();
+        Object value = entry.getValue().getValue();
+        if (value instanceof Boolean result) {
+          return result;
+        }
+        // Unexpected type for 'result'; fall back to the same default as an unset result.
+        return true;
       }
     }
 

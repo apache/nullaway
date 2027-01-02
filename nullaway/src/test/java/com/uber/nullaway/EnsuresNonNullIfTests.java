@@ -1539,4 +1539,89 @@ public class EnsuresNonNullIfTests extends NullAwayTestsBase {
             """)
         .doTest();
   }
+
+  @Test
+  public void customAnnotationWithStringValueElement() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "EnsuresNonNullIf.java",
+            """
+            package com.example.annotations;
+            public @interface EnsuresNonNullIf {
+              String value();
+            }
+            """)
+        .addSourceLines(
+            "Foo.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            import com.example.annotations.EnsuresNonNullIf;
+            class Foo {
+              @Nullable Item nullableItem;
+              @EnsuresNonNullIf("nullableItem")
+              public boolean hasNullableItem() {
+                return nullableItem != null;
+              }
+              public void runOk() {
+                if (!hasNullableItem()) {
+                  return;
+                }
+                nullableItem.call();
+              }
+            }
+            """)
+        .addSourceLines(
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void customAnnotationWithStringResultElement() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "EnsuresNonNullIf.java",
+            """
+            package com.example.annotations;
+            public @interface EnsuresNonNullIf {
+              String[] value();
+              String result();
+            }
+            """)
+        .addSourceLines(
+            "Foo.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            import com.example.annotations.EnsuresNonNullIf;
+            class Foo {
+              @Nullable Item nullableItem;
+              @EnsuresNonNullIf(value = "nullableItem", result = "notABoolean")
+              public boolean hasNullableItem() {
+                return nullableItem != null;
+              }
+              public void runOk() {
+                if (!hasNullableItem()) {
+                  return;
+                }
+                nullableItem.call();
+              }
+            }
+            """)
+        .addSourceLines(
+            "Item.java",
+            """
+            package com.uber;
+            class Item {
+              public void call() { }
+            }
+            """)
+        .doTest();
+  }
 }

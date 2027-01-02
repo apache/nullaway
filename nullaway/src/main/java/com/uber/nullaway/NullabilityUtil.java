@@ -49,12 +49,13 @@ import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
 import com.sun.tools.javac.util.JCDiagnostic;
 import com.uber.nullaway.handlers.Handler;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
@@ -287,7 +288,7 @@ public class NullabilityUtil {
    * @param exactMatch If true, the annotation name must match the full qualified name given in
    *     {@code annotName}, otherwise, simple names will be checked.
    * @return The {@code value} attribute of the annotation as a {@code Set}, or {@code null} if the
-   *     annotation is not present.
+   *     annotation is not present or its {@code value} attribute has an unexpected shape.
    */
   public static @Nullable Set<String> getAnnotationValueArray(
       Symbol.MethodSymbol methodSymbol, String annotName, boolean exactMatch) {
@@ -301,9 +302,20 @@ public class NullabilityUtil {
         elementValues.entrySet()) {
       ExecutableElement elem = entry.getKey();
       if (elem.getSimpleName().contentEquals("value")) {
-        @SuppressWarnings("unchecked")
-        List<AnnotationValue> values = (List<AnnotationValue>) entry.getValue().getValue();
-        return values.stream().map(av -> ((String) av.getValue())).collect(Collectors.toSet());
+        Object value = entry.getValue().getValue();
+        if (value instanceof String string) {
+          return new HashSet<>(Collections.singleton(string));
+        }
+        if (value instanceof List<?> values) {
+          Set<String> strings = new HashSet<>();
+          for (Object element : values) {
+            if (element instanceof AnnotationValue av && av.getValue() instanceof String string) {
+              strings.add(string);
+            }
+          }
+          return strings;
+        }
+        return null;
       }
     }
     return null;
