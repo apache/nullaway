@@ -246,8 +246,6 @@ public class PathTests extends MismatchMessageTestBase {
         """);
   }
 
-  // The target line prints the dimensions innermost first, Integer @Nullable [] [] for the declared
-  // Integer[] @Nullable [], so it reads as the opposite nullness (#2201).
   @Test
   public void caretsLocateTheComponentOfANestedArray() {
     assertMessage(
@@ -255,7 +253,7 @@ public class PathTests extends MismatchMessageTestBase {
         incompatible nullability in nested array component type: source has @Nullable Integer where target requires Integer
             source: @Nullable Integer [] []
                     ^^^^^^^^^^^^^^^^^
-            target: Integer @Nullable [] []
+            target: Integer [] @Nullable []
                     ^^^^^^^
         """,
         """
@@ -273,13 +271,31 @@ public class PathTests extends MismatchMessageTestBase {
         incompatible nullability in nested array component type: source has @Nullable Integer where target requires Integer
             source: @Nullable Integer [] [] []
                     ^^^^^^^^^^^^^^^^^
-            target: Integer @Nullable [] [] []
+            target: Integer [] [] @Nullable []
                     ^^^^^^^
         """,
         """
         void test(@Nullable Integer[][][] src3) {
           // BUG: Diagnostic matches: MESSAGE
           Integer[][] @Nullable [] t = src3;
+        }
+        """);
+  }
+
+  @Test
+  public void caretsLocateTheAnnotatedComponentArray() {
+    assertMessage(
+        """
+        incompatible nullability in array component type: source has Integer @Nullable [] where target requires Integer []
+            source: Integer [] @Nullable []
+                               ^^^^^^^^^^^^
+            target: Integer [] []
+                               ^^
+        """,
+        """
+        void test(Integer[] @Nullable [] src) {
+          // BUG: Diagnostic matches: MESSAGE
+          Integer[][] t = src;
         }
         """);
   }
