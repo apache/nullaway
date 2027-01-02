@@ -1810,14 +1810,15 @@ public final class GenericsChecks {
           cacheResult,
           true);
     } catch (UnsatisfiableConstraintsException failure) {
-      Tree site = failure.getInferenceSite() != null ? failure.getInferenceSite() : callTree;
+      Tree reportedSite = failure.getInferenceSite();
+      Tree inferenceSite = reportedSite != null ? reportedSite : callTree;
       reportInferenceFailure(
-          site,
+          inferenceSite,
           inferenceFailureMessage(failure, inferenceCacheState.polyNullContexts),
           state,
           calledFromDataflow);
       return cacheInferenceFailure(
-          sitesSharingInferenceFailure(inferenceCacheState, callTree, failure.getInferenceSite()),
+          sitesSharingInferenceFailure(inferenceCacheState, callTree, inferenceSite),
           cacheResult,
           false);
     } finally {

@@ -146,7 +146,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
   /** Per-variable state (nullability, sub-/supertype edges). */
   private static final class VarState {
-    /** Whether the effective declaration/model upper bound permits nullable instantiations. */
+    /** Whether the effective upper bound permits nullable root constraints and wildcard actuals. */
     final boolean nullableAllowed;
 
     NullnessState nullness = NullnessState.UNKNOWN;
@@ -187,6 +187,11 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
     final Map<String, BoundEvidence> lowerBoundEvidence = new LinkedHashMap<>();
 
+    /**
+     * Fixed type-variable lowers on this root, excluding annotated target uses like @Nullable E.
+     */
+    final Map<String, Type> rootFixedLowerBounds = new LinkedHashMap<>();
+
     /** Fixed type-variable lower uses retained as declaration-diagnostic provenance. */
     final Map<String, Type> fixedTypeVariableLowerBounds = new LinkedHashMap<>();
 
@@ -209,6 +214,12 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
    * messages.
    */
   private final Map<InferenceVariable, VarState> vars = new LinkedHashMap<>();
+
+  /** Deferred wildcard requirements, checked after all nested-call bounds are available. */
+  private final Set<NonNullWildcardRequirement> nonNullWildcardRequirements = new LinkedHashSet<>();
+
+  /** The actual upper bound must fit an inferred variable whose declaration excludes null. */
+  private record NonNullWildcardRequirement(Type actual, InferenceVariable required) {}
 
   /** Incremented when variables, structured bounds, edges, or attributed Java shapes change. */
   private int structuredConstraintVersion = 0;
@@ -699,8 +710,16 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
           case UNBOUND, EXTENDS -> {
             Type subtypeUpperBound =
                 GenericsUtils.effectiveWildcardUpperBound(subtypeTypeArg, state, config, handler);
-            subtypeUpperBound.accept(
-                this, GenericsUtils.wildcardUpperBound(supertypeWildcard, state, config, handler));
+            Type supertypeUpperBound =
+                GenericsUtils.wildcardUpperBound(supertypeWildcard, state, config, handler);
+            InferenceVariable required = inferenceVariableForUse(supertypeUpperBound);
+            if (supertypeWildcard.kind == BoundKind.EXTENDS
+                && required != null
+                && !getState(required).nullableAllowed) {
+              nonNullWildcardRequirements.add(
+                  new NonNullWildcardRequirement(subtypeUpperBound, required));
+            }
+            subtypeUpperBound.accept(this, supertypeUpperBound);
           }
           case SUPER -> {
             Type supertypeLowerBound = castToNonNull(supertypeWildcard.getSuperBound());
@@ -766,6 +785,7 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     invariantEvidence.clear();
     evidenceSubstitutions.clear();
     prepareStructuredConstraints();
+    constrainNonNullWildcardRequirements();
 
     /* ---------- work-list propagation of nullability ---------- */
     Deque<InferenceVariable> work = new ArrayDeque<>();
@@ -1415,6 +1435,102 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
           && firstClass.getTypeArguments().size() == secondClass.getTypeArguments().size();
     }
     return state.getTypes().isSameType(first, second);
+  }
+
+  /**
+   * Checks wildcard obligations after nested calls contribute their lower bounds: {@code Box<T>}
+   * for {@code T extends @Nullable Object} cannot fit {@code Box<? extends U>} when U excludes
+   * null. Root evidence propagates once along scalar edges, not structural edges that ignore
+   * projections.
+   */
+  private void constrainNonNullWildcardRequirements() {
+    if (nonNullWildcardRequirements.isEmpty()) {
+      return;
+    }
+    IdentityHashMap<Type, Boolean> nullableBounds = new IdentityHashMap<>();
+    Set<InferenceVariable> nullableVariables = new LinkedHashSet<>();
+    Deque<InferenceVariable> work = new ArrayDeque<>();
+    for (Map.Entry<InferenceVariable, VarState> entry : vars.entrySet()) {
+      for (Type lower : entry.getValue().rootFixedLowerBounds.values()) {
+        if (hasNullableFixedLowerBound(lower, Set.of(), nullableBounds)) {
+          nullableVariables.add(entry.getKey());
+          work.add(entry.getKey());
+          break;
+        }
+      }
+    }
+    while (!work.isEmpty()) {
+      VarState current = castToNonNull(vars.get(work.removeFirst()));
+      for (InferenceVariable supertype : current.supertypes) {
+        if (nullableVariables.add(supertype)) {
+          work.add(supertype);
+        }
+      }
+    }
+    for (NonNullWildcardRequirement requirement : nonNullWildcardRequirements) {
+      if (hasNullableFixedLowerBound(requirement.actual(), nullableVariables, nullableBounds)) {
+        throw new NonNullWildcardBoundViolationException(requirement.required());
+      }
+    }
+  }
+
+  /** Reads a completed root summary, respecting explicit non-null uses and fixed caller bounds. */
+  private boolean hasNullableFixedLowerBound(
+      Type actual, Set<InferenceVariable> nullableVariables, Map<Type, Boolean> nullableBounds) {
+    if (Nullness.hasNonNullAnnotation(actual.getAnnotationMirrors().stream(), config)) {
+      nullableBounds.put(actual, false);
+      return false;
+    }
+    InferenceVariable variable = inferenceVariableForUse(actual);
+    if (variable != null) {
+      return nullableVariables.contains(variable);
+    }
+    return actual instanceof TypeVar
+        && !(actual instanceof CapturedType)
+        && inferenceVariableForStructure(actual) == null
+        && explicitlyNullableBound(actual, new LinkedHashSet<>(), nullableBounds);
+  }
+
+  /**
+   * Reads explicit or library-modeled nullable contracts, not unmarked defaults. An explicit
+   * {@code @NonNull T} overrides its bound; all intersection components must permit null. Completed
+   * bounds are memoized per solve, and a cycle contributes no new evidence.
+   */
+  private boolean explicitlyNullableBound(
+      Type type, Set<Element> visiting, Map<Type, Boolean> nullableBounds) {
+    Boolean cached = nullableBounds.get(type);
+    if (cached != null) {
+      return cached;
+    }
+    boolean nullable;
+    if (Nullness.hasNonNullAnnotation(type.getAnnotationMirrors().stream(), config)) {
+      nullable = false;
+    } else if (isKnownNullable(type)) {
+      nullable = true;
+    } else if (type instanceof Type.IntersectionClassType intersection) {
+      nullable = true;
+      for (TypeMirror component : intersection.getBounds()) {
+        if (!explicitlyNullableBound((Type) component, visiting, nullableBounds)) {
+          nullable = false;
+          break;
+        }
+      }
+    } else if (type instanceof TypeVar variable && !(type instanceof CapturedType)) {
+      if (!visiting.add(variable.asElement())) {
+        return false;
+      }
+      try {
+        nullable =
+            hasNullableUpperBoundOverride(variable.asElement())
+                || explicitlyNullableBound(variable.getUpperBound(), visiting, nullableBounds);
+      } finally {
+        visiting.remove(variable.asElement());
+      }
+    } else {
+      nullable = false;
+    }
+    nullableBounds.put(type, nullable);
+    return nullable;
   }
 
   /** Applies solved root nullness without imposing a default on symbolic fixed variables. */
@@ -3304,6 +3420,16 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     }
 
     constrainTypePairStructure(s, t);
+
+    if (tVar != null
+        && inferenceVariableForStructure(s) == null
+        && s instanceof TypeVar
+        && !(s instanceof CapturedType)) {
+      VarState target = getState(tVar);
+      if (target.rootFixedLowerBounds.putIfAbsent(structuredTypeKey(s), s) == null) {
+        structuredConstraintVersion++;
+      }
+    }
 
     /* top-level nullability rules */
     if (isKnownNonNull(t) && sVar != null) {

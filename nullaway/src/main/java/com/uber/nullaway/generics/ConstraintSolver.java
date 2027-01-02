@@ -539,6 +539,17 @@ public interface ConstraintSolver {
   }
 
   /**
+   * A nullable fixed caller bound cannot fit {@code ? extends U} when U excludes null. The failure
+   * belongs to the call inferring U, which may be nested inside the root inference call.
+   */
+  class NonNullWildcardBoundViolationException extends UnsatisfiableConstraintsException {
+    /** Records the wildcard variable whose non-null bound rejects the actual fixed bound. */
+    public NonNullWildcardBoundViolationException(InferenceVariable variable) {
+      super(variable.typeVariable(), true, variable.site());
+    }
+  }
+
+  /**
    * Reports a nested nullness mismatch against a type parameter's declared bound.
    *
    * <p>For {@code <T extends List<String>> T checked(T value)}, passing {@code new Bad()} where
