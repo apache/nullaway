@@ -17,9 +17,9 @@
 
 package com.uber.nullaway.jspecify;
 
-import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.NullAwayTestsBase;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.Collections;
 import org.junit.Test;
 
@@ -90,7 +90,7 @@ public class SharedIntersectionBoundsTests extends NullAwayTestsBase {
   }
 
   /** Enables the same wildcard-aware JSpecify checking as the intersection restoration tests. */
-  private CompilationTestHelper makeHelper() {
+  private ReversingCompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
             Collections.singletonList("-XepOpt:NullAway:OnlyNullMarked=true")));

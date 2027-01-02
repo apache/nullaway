@@ -2607,15 +2607,15 @@ public class SerializationTest extends NullAwayTestsBase {
                }
             }
             """)
-        .doTest();
-    assertXmlContains(
-        root,
-        "<message_type>DEREFERENCE_NULLABLE</message_type>",
-        "<message>dereferenced expression 'l' is @Nullable</message>",
-        "<enc_class>com.uber.Foo</enc_class>",
-        "<enc_member>bar()</enc_member>",
-        "<offset>333</offset>",
-        "<origins>");
+        .doTest(() ->
+            assertXmlContains(
+                root,
+                "<message_type>DEREFERENCE_NULLABLE</message_type>",
+                "<message>dereferenced expression 'l' is @Nullable</message>",
+                "<enc_class>com.uber.Foo</enc_class>",
+                "<enc_member>bar()</enc_member>",
+                "<offset>333</offset>",
+                "<origins>"));
   }
 
   @Test
@@ -2782,12 +2782,12 @@ public class SerializationTest extends NullAwayTestsBase {
                }
             }
             """)
-        .doTest();
-    assertXmlContains(
-        root,
-        "<message_type>DEREFERENCE_NULLABLE</message_type>",
-        "<origins>",
-        "<symbol>val</symbol>");
+        .doTest(() ->
+            assertXmlContains(
+                root,
+                "<message_type>DEREFERENCE_NULLABLE</message_type>",
+                "<origins>",
+                "<symbol>val</symbol>"));
   }
 
   @Test

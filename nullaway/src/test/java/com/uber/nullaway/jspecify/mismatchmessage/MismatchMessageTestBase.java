@@ -17,10 +17,10 @@
 
 package com.uber.nullaway.jspecify.mismatchmessage;
 
-import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.NullAwayTestsBase;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
 import com.uber.nullaway.generics.MismatchMessageColumns;
+import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -45,7 +45,7 @@ import org.jspecify.annotations.Nullable;
 abstract class MismatchMessageTestBase extends NullAwayTestsBase {
 
   /** Returns a helper that runs NullAway in JSpecify mode over {@code @NullMarked} code only. */
-  CompilationTestHelper makeHelper() {
+  ReversingCompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(List.of("-XepOpt:NullAway:OnlyNullMarked=true")));
   }
@@ -72,7 +72,7 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
    * exactly the message mapped to that key. {@link #assertMessage} documents the rest.
    */
   void assertMessages(Map<String, String> expectedByKey, String members) {
-    CompilationTestHelper helper = makeHelper();
+    ReversingCompilationTestHelper helper = makeHelper();
     Set<String> violations = new LinkedHashSet<>();
     expectedByKey.forEach(
         (key, expected) -> helper.expectErrorMessage(key, new MessageIs(expected, violations)));

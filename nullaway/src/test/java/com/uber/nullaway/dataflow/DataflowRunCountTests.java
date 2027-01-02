@@ -19,9 +19,9 @@ package com.uber.nullaway.dataflow;
 
 import static com.google.common.truth.Truth.assertWithMessage;
 
-import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.NullAwayTestsBase;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -254,7 +254,7 @@ public class DataflowRunCountTests extends NullAwayTestsBase {
   }
 
   /** Creates a JSpecify test helper that reports generic inference failures. */
-  private CompilationTestHelper inferenceWarningsHelper() {
+  private ReversingCompilationTestHelper inferenceWarningsHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
             List.of(
@@ -274,7 +274,7 @@ public class DataflowRunCountTests extends NullAwayTestsBase {
    * entry per dataflow run: the method name for a method, {@code lambda} followed by the first
    * parameter name if present for a lambda, and {@code initializer} for an initializer.
    */
-  private List<String> runsWhileCompiling(CompilationTestHelper helper, String source) {
+  private List<String> runsWhileCompiling(ReversingCompilationTestHelper helper, String source) {
     List<String> runs = Collections.synchronizedList(new ArrayList<>());
     RunOnceForwardAnalysisImpl.runListener = ast -> runs.add(label(ast));
     try {

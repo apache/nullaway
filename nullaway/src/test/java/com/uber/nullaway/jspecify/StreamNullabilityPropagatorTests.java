@@ -17,9 +17,9 @@
 
 package com.uber.nullaway.jspecify;
 
-import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.NullAwayTestsBase;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.Arrays;
 import org.junit.Test;
 
@@ -423,7 +423,7 @@ public class StreamNullabilityPropagatorTests extends NullAwayTestsBase {
         .doTest();
   }
 
-  private CompilationTestHelper makeHelper() {
+  private ReversingCompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
             Arrays.asList("-XepOpt:NullAway:OnlyNullMarked=true")));
@@ -434,7 +434,7 @@ public class StreamNullabilityPropagatorTests extends NullAwayTestsBase {
    * or method reference passed to {@code map} need it: with the models on, they pass even when
    * generic method inference stores no type for a parenthesized argument.
    */
-  private CompilationTestHelper makeHelperWithoutJdkModels() {
+  private ReversingCompilationTestHelper makeHelperWithoutJdkModels() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
             Arrays.asList(

@@ -73,6 +73,11 @@ The build applies [cribro](https://github.com/cribro-dev/cribro) in `settings.gr
 
 `-PenableJacoco=true` also instruments the `Test` tasks other than `test`, such as `testJdk*`, for `./gradlew codeCoverageReport`; the report gets data from `test` only while diff coverage is on. On CI, the Linux job sets it and the macOS and Windows jobs set `-Pcribro.diffCoverageEnabled=false`, so their tests run without JaCoCo.
 
+Order of the sources in multi-file tests
+----------------------------------------
+
+In `./gradlew :nullaway:test` and `pitestDiff`, `ReversingCompilationTestHelper` compiles each multi-file test that uses it a second time with its sources reversed and checks its `// BUG: Diagnostic` markers and the check passed to `doTest(Runnable)` again, because NullAway's diagnostics must not depend on the order of the sources. A failure of the second compilation says that the sources were reversed. `-PreverseSources=false` turns that compilation off in both, for instance while debugging. The `testJdk*` and `testErrorProne*` tasks and the other modules compile each test once.
+
 Testing with the Error Prone snapshot
 -----------------------------------
 

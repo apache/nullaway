@@ -17,8 +17,8 @@
 
 package com.uber.nullaway.jspecify.mismatchmessage;
 
-import com.google.errorprone.CompilationTestHelper;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.List;
 import java.util.Map;
 import org.junit.Test;
@@ -328,7 +328,7 @@ public class CaretTests extends MismatchMessageTestBase {
 
   @Test
   public void classArgumentsKeepNullableButWildcardsOmitTheirOwnAnnotations() {
-    CompilationTestHelper helper =
+    ReversingCompilationTestHelper helper =
         makeTestHelperWithArgs(
             JSpecifyJavacConfig.withJSpecifyModeArgs(
                 List.of(

@@ -19,10 +19,10 @@ package com.uber.nullaway.jspecify;
 
 import static com.google.common.truth.Truth.assertThat;
 
-import com.google.errorprone.CompilationTestHelper;
 import com.google.errorprone.FileObjects;
 import com.uber.nullaway.NullAwayTestsBase;
 import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import com.uber.nullaway.tools.ReversingCompilationTestHelper;
 import java.util.Arrays;
 import java.util.List;
 import javax.tools.JavaFileObject;
@@ -316,8 +316,8 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
   }
 
   /**
-   * Source compiled before each call site, padded so a misattributed diagnostic lands on an
-   * existing line and cannot be dropped by the test framework.
+   * Source listed before each call site, so the reversed run compiles it last. It is padded so a
+   * misattributed diagnostic lands on an existing line and cannot be dropped by the test framework.
    */
   private static final String[] PADDED_FIRST_COMPILATION_UNIT = {
     """
@@ -639,7 +639,7 @@ public class GenericInferenceErrorReportingTests extends NullAwayTestsBase {
                 "-XepOpt:NullAway:AnnotatedPackages=com.uber")));
   }
 
-  private CompilationTestHelper makeHelper() {
+  private ReversingCompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
             Arrays.asList("-XepOpt:NullAway:AnnotatedPackages=com.uber")));
