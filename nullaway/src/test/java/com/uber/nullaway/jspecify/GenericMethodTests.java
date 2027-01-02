@@ -3458,6 +3458,118 @@ public class GenericMethodTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @Test
+  public void castNullLiteralAsGenericArgument() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.io.Serializable;
+            import java.util.List;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static class Box<X extends @Nullable Object> {
+                final X value;
+                Box(X value) {
+                  this.value = value;
+                }
+                X get() {
+                  return value;
+                }
+              }
+
+              static <X extends @Nullable Object> X id(X x) {
+                return x;
+              }
+              static <X> X nonNullId(X x) {
+                return x;
+              }
+              static <X> X fromNullable(@Nullable X x, X fallback) {
+                return x != null ? x : fallback;
+              }
+              static <X extends @Nullable Object> X supply(Supplier<X> supplier) {
+                return supplier.get();
+              }
+              static <T extends @Nullable Object> T firstElement(@Nullable List<T> list) {
+                throw new UnsupportedOperationException();
+              }
+
+              @Nullable String castNull() {
+                return id((String) null);
+              }
+              @Nullable String bareNull() {
+                return id(null);
+              }
+              void dereferenced() {
+                // BUG: Diagnostic contains: dereferenced expression 'id((String) null)' is @Nullable
+                id((String) null).length();
+              }
+              String returnNonNull() {
+                // BUG: Diagnostic contains: inference failure: type variable X constrained to be both @NonNull and @Nullable
+                return id((String) null);
+              }
+              void nonNullBound() {
+                // BUG: Diagnostic contains: inference failure: type variable X is constrained to be @Nullable, but its upper bound requires it to be @NonNull
+                nonNullId((String) null);
+              }
+              void explicitNullableParam() {
+                fromNullable((String) null, "fallback").length();
+              }
+              @Nullable Object nestedCastsAndParens() {
+                // BUG: Diagnostic contains: dereferenced expression 'id(((Object) ((String) (null))))' is @Nullable
+                id(((Object) ((String) (null)))).toString();
+                return id(((Object) ((String) (null))));
+              }
+              <T> @Nullable T castToTypeVar() {
+                // BUG: Diagnostic contains: dereferenced expression 'id((T) null)' is @Nullable
+                id((T) null).toString();
+                return id((T) null);
+              }
+              void castToParameterizedTypePreservesTypeArguments() {
+                // BUG: Diagnostic contains: dereferenced expression 'id((List<String>) null)' is @Nullable
+                id((List<String>) null).size();
+                // BUG: Diagnostic contains: dereferenced expression 'firstElement((List<@Nullable String>) null)' is @Nullable
+                firstElement((List<@Nullable String>) null).length();
+                firstElement((List<String>) null).length();
+              }
+              void castToArrayType() {
+                // BUG: Diagnostic contains: dereferenced expression 'id((String[]) null)' is @Nullable
+                int len = id((String[]) null).length;
+              }
+              void castToIntersectionType() {
+                // BUG: Diagnostic contains: dereferenced expression 'id((CharSequence & Serializable) null)' is @Nullable
+                id((CharSequence & Serializable) null).length();
+              }
+              void diamondConstructor() {
+                Box<@Nullable String> b = new Box<>((String) null);
+                var b2 = new Box<>((String) null);
+                // BUG: Diagnostic contains: dereferenced expression 'b2.get()' is @Nullable
+                b2.get().length();
+                // BUG: Diagnostic contains: inference failure: type variable X constrained to be both @NonNull and @Nullable
+                Box<String> bad = new Box<>((String) null);
+              }
+              void lambdaReturn() {
+                // BUG: Diagnostic contains: dereferenced expression 'supply(() -> (String) null)' is @Nullable
+                supply(() -> (String) null).length();
+                // BUG: Diagnostic contains: dereferenced expression 'supply(() -> { return (String) null; })' is @Nullable
+                supply(() -> { return (String) null; }).length();
+              }
+              void unboxingCastNull() {
+                // BUG: Diagnostic contains: unboxing of a @Nullable expression '(Integer) null'
+                var x = id((int) (Integer) null);
+                x.intValue();
+                nonNullId(
+                    // BUG: Diagnostic contains: unboxing of a @Nullable expression '(Integer) null'
+                    (int) (Integer) null);
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(

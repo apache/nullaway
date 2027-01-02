@@ -2249,7 +2249,8 @@ public final class GenericsChecks {
   }
 
   /**
-   * Refines the type of an expression using dataflow information, if available.
+   * Refines the top-level nullability of an expression's type, directly for reference-type casts of
+   * {@code null} and using dataflow information otherwise, if available.
    *
    * @param exprType the original type of the expression
    * @param expr the expression tree
@@ -2259,6 +2260,11 @@ public final class GenericsChecks {
    */
   private Type refineArgumentTypeWithDataflow(
       Type exprType, ExpressionTree expr, VisitorState state, @Nullable TreePath path) {
+    if (!exprType.isPrimitive()
+        && !(exprType instanceof NullType)
+        && NullabilityUtil.stripParensAndCasts(expr).getKind() == Tree.Kind.NULL_LITERAL) {
+      return updateTypeWithNullness(state, exprType, Nullness.NULL);
+    }
     if (!shouldRunDataflowForExpression(exprType, expr)) {
       return exprType;
     }
