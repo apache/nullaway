@@ -645,6 +645,41 @@ public class InferenceFailureDiagnosticsTests extends NullAwayTestsBase {
   }
 
   @Test
+  public void availableWildcardLowerJoinsAreRetainedForDiagnosticResults() {
+    makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of("-XepOpt:NullAway:OnlyNullMarked=true")))
+        .addSourceLines(
+            "Test.java",
+            """
+            import java.util.ArrayList;
+            import java.util.Collection;
+            import java.util.LinkedList;
+            import java.util.List;
+            import java.util.Set;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked class Test {
+              static <T> T pick(T first, T second) { return first; }
+              void check(ArrayList<? super @Nullable String> acceptsNull,
+                  LinkedList<? super String> rejectsNull,
+                  List<? extends @Nullable String> nullableElements, Set<String> cleanElements) {
+                List<? super String> validSuper = pick(acceptsNull, rejectsNull);
+                validSuper.add("value");
+                // BUG: Diagnostic contains: incompatible nullability in wildcard lower bound for E of List: source has String where target requires a supertype of @Nullable String
+                List<? super @Nullable String> invalidSuper = pick(acceptsNull, rejectsNull);
+                Collection<? extends @Nullable String> validExtends =
+                    pick(nullableElements, cleanElements);
+                // BUG: Diagnostic contains: incompatible nullability in wildcard upper bound for E of Collection: source has @Nullable String where target requires String
+                Collection<? extends String> invalidExtends = pick(nullableElements, cleanElements);
+
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
   public void ambiguousLowerArgumentsFallBackToTheCall() {
     String source =
         """
