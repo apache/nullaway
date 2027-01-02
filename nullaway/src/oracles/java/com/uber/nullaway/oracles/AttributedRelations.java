@@ -58,6 +58,7 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.tree.TreeInfo;
 import com.uber.nullaway.oracles.Relation.Change;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -769,8 +770,7 @@ final class AttributedRelations {
     /** Returns whether {@code e} calls a method named {@code valueOf}. */
     private static boolean isBoxing(ExpressionTree e) {
       return withoutCasts(e) instanceof MethodInvocationTree call
-          && call.getMethodSelect() instanceof MemberSelectTree select
-          && select.getIdentifier().contentEquals("valueOf");
+          && TreeInfo.name((JCTree) call.getMethodSelect()).contentEquals("valueOf");
     }
 
     /** Does not descend: an annotation value is an assignment that admits no method call. */

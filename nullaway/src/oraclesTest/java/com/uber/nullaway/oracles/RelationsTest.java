@@ -1620,6 +1620,7 @@ public class RelationsTest {
             rewritten(
                 AttributedRelations.GENERIC_IDENTITY,
                 """
+                import static java.lang.Integer.valueOf;
                 import java.util.Map;
                 import java.util.stream.Stream;
                 class A {
@@ -1650,12 +1651,14 @@ public class RelationsTest {
                   }
                   void boxed(int i, Object p) {
                     sink(Integer.valueOf(i));
+                    sink(valueOf(i));
                     castToNonNull(p);
                   }
                 }
                 """))
         .isEqualTo(
             """
+            import static java.lang.Integer.valueOf;
             import java.util.Map;
             import java.util.stream.Stream;
             class A {
@@ -1686,6 +1689,7 @@ public class RelationsTest {
               }
               void boxed(int i, Object p) {
                 sink(Integer.valueOf(i));
+                sink(valueOf(i));
                 castToNonNull(p);
               }
             }

@@ -574,6 +574,7 @@ public class OracleRunnerReportTest {
             reportOfGenericIdentity(
                 """
                 package com.uber;
+                import static java.lang.Integer.valueOf;
                 import com.uber.nullaway.annotations.*;
                 import java.util.*;
                 import java.util.function.*;
@@ -601,6 +602,12 @@ public class OracleRunnerReportTest {
                   void staticCall() {
                     A.cur().hashCode();
                     A.cur().hashCode();
+                  }
+                  interface AtBoxed { @Nullable Object at(Integer k); }
+                  void staticImportOfValueOf(AtBoxed r) {
+                    if (r.at(valueOf(42)) != null) {
+                      r.at(valueOf(42)).hashCode();
+                    }
                   }
                   void constantsOfTwoTypes(At r) {
                     r.at(0L).hashCode();
