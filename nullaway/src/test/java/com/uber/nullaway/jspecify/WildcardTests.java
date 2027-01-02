@@ -2145,6 +2145,74 @@ public class WildcardTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  /**
+   * Capturing {@code ? extends W} for a formal with an intersection bound gives an intersection
+   * with the type variable {@code W} as a component, so the supertype walk must continue from the
+   * bound of {@code W}.
+   */
+  @Test
+  public void issue2030() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+
+            @NullMarked
+            class Test {
+              static class E<X extends @Nullable Object> {}
+              interface I {}
+              interface J {}
+              static class NullableE extends E<@Nullable String> {}
+              static class SubE<Y extends @Nullable Object> extends E<Y> {}
+              interface Holder<T extends Object & I> {
+                T get();
+              }
+              interface EHolder<T extends E<?> & I> {
+                T get();
+              }
+
+              static <W extends NullableE> void sameClassAsBound(EHolder<? extends W> holder) {
+                NullableE e = holder.get();
+              }
+
+              static <W extends NullableE> void annotationInExtendsClause(EHolder<? extends W> holder) {
+                E<@Nullable String> ok = holder.get();
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of E: source has @Nullable String where target requires String
+                E<String> bad = holder.get();
+              }
+
+              static <W extends SubE<@Nullable String>> void annotationInVariableBound(
+                  EHolder<? extends W> holder) {
+                E<@Nullable String> ok = holder.get();
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of E: source has @Nullable String where target requires String
+                E<String> bad = holder.get();
+              }
+
+              static <V extends NullableE, W extends V> void boundIsTypeVariable(
+                  EHolder<? extends W> holder) {
+                E<@Nullable String> ok = holder.get();
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of E: source has @Nullable String where target requires String
+                E<String> bad = holder.get();
+              }
+
+              static <W extends NullableE & J> void boundIsIntersection(EHolder<? extends W> holder) {
+                E<@Nullable String> ok = holder.get();
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of E: source has @Nullable String where target requires String
+                E<String> bad = holder.get();
+              }
+
+              static <W extends NullableE> void supertypeOnlyFromVariable(Holder<? extends W> holder) {
+                E<@Nullable String> ok = holder.get();
+                // BUG: Diagnostic contains: incompatible nullability in type argument for X of E: source has @Nullable String where target requires String
+                E<String> bad = holder.get();
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(
