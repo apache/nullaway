@@ -311,25 +311,7 @@ public final class GenericsChecks {
     if (typeArguments.isEmpty()) {
       return;
     }
-    Map<Integer, Tree> nullableTypeArguments = new HashMap<>();
-    for (int i = 0; i < typeArguments.size(); i++) {
-      Tree curTypeArg = typeArguments.get(i);
-      if (curTypeArg instanceof AnnotatedTypeTree annotatedType) {
-        // Annotations directly on wildcards are illegal in JSpecify mode and are diagnosed in
-        // checkForNullnessAnnotationsOnWildcards().
-        if (annotatedType.getUnderlyingType() instanceof WildcardTree) {
-          continue;
-        }
-        for (AnnotationTree annotation : annotatedType.getAnnotations()) {
-          Type annotationType = ASTHelpers.getType(annotation);
-          if (annotationType != null
-              && Nullness.isNullableAnnotation(annotationType.toString(), config)) {
-            nullableTypeArguments.put(i, curTypeArg);
-            break;
-          }
-        }
-      }
-    }
+    Map<Integer, Tree> nullableTypeArguments = getNullableTypeArguments(typeArguments);
     // base type that is being instantiated
     Type baseType = ASTHelpers.getType(tree);
     if (baseType == null) {
@@ -345,6 +327,44 @@ public final class GenericsChecks {
             nullableTypeArguments.get(i), baseType, baseTypeArgs.get(i), state);
       }
     }
+  }
+
+  /**
+   * Returns the type arguments written with a {@code @Nullable} annotation that applies to the
+   * argument itself, not to one of its own type arguments. An annotated wildcard, such as
+   * {@code @Nullable ?}, is left out.
+   *
+   * @param typeArguments the type arguments as written
+   * @return a map from the index of each such argument to the annotated tree, used for reporting
+   */
+  private Map<Integer, Tree> getNullableTypeArguments(List<? extends Tree> typeArguments) {
+    Map<Integer, Tree> nullableTypeArguments = new HashMap<>();
+    for (int i = 0; i < typeArguments.size(); i++) {
+      Tree typeArgument = typeArguments.get(i);
+      // javac represents @Nullable List<String> as a parameterized type whose generic type, List,
+      // is the annotated one
+      Tree possiblyAnnotated =
+          typeArgument instanceof ParameterizedTypeTree parameterizedType
+              ? parameterizedType.getType()
+              : typeArgument;
+      if (!(possiblyAnnotated instanceof AnnotatedTypeTree annotatedType)) {
+        continue;
+      }
+      // Annotations directly on wildcards are illegal in JSpecify mode.
+      // checkForNullnessAnnotationsOnWildcards() diagnoses them when HandleWildcardGenerics is on.
+      if (annotatedType.getUnderlyingType() instanceof WildcardTree) {
+        continue;
+      }
+      for (AnnotationTree annotation : annotatedType.getAnnotations()) {
+        Type annotationType = ASTHelpers.getType(annotation);
+        if (annotationType != null
+            && Nullness.isNullableAnnotation(annotationType.toString(), config)) {
+          nullableTypeArguments.put(i, annotatedType);
+          break;
+        }
+      }
+    }
+    return nullableTypeArguments;
   }
 
   /**
@@ -411,21 +431,7 @@ public final class GenericsChecks {
     if (typeArguments.isEmpty()) {
       return;
     }
-    // get Nullable annotated type arguments
-    Map<Integer, Tree> nullableTypeArguments = new HashMap<>();
-    for (int i = 0; i < typeArguments.size(); i++) {
-      Tree curTypeArg = typeArguments.get(i);
-      if (curTypeArg instanceof AnnotatedTypeTree annotatedType) {
-        for (AnnotationTree annotation : annotatedType.getAnnotations()) {
-          Type annotationType = ASTHelpers.getType(annotation);
-          if (annotationType != null
-              && Nullness.isNullableAnnotation(annotationType.toString(), config)) {
-            nullableTypeArguments.put(i, curTypeArg);
-            break;
-          }
-        }
-      }
-    }
+    Map<Integer, Tree> nullableTypeArguments = getNullableTypeArguments(typeArguments);
     Symbol.MethodSymbol methodSymbol =
         castToNonNull((Symbol.MethodSymbol) ASTHelpers.getSymbol(tree));
 
