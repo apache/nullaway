@@ -1566,6 +1566,170 @@ public class PolyNullLibraryModelsTests extends NullAwayTestsBase {
         .doTest();
   }
 
+  @Test
+  public void anArgumentWhoseTypeVariableHasANullableBoundMakesThePolyNullLocationsNullable() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import java.util.Map;
+            import java.util.Optional;
+            import java.util.function.Function;
+            import java.util.function.Supplier;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.NullUnmarked;
+            import org.jspecify.annotations.Nullable;
+
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              void lambdaArgument(T t) {
+                // BUG: Diagnostic contains: dereferenced expression 'PolyNullMethods.genericObject(t, () -> "x")' is @Nullable
+                PolyNullMethods.genericObject(t, () -> "x").toString();
+                T first = PolyNullMethods.genericFirst(t, () -> "x");
+              }
+              static <X extends @Nullable Object> void accept(X x) {}
+              void typeVariableResultPassedToAGenericMethod(T t) {
+                accept(PolyNullMethods.genericFirst(t, () -> "x"));
+              }
+              void lambdaParameter(T t) {
+                // BUG: Diagnostic contains: dereferenced expression 'value' is @Nullable
+                PolyNullMethods.withMapper(t, value -> value.toString());
+              }
+              void supplierOfTheTypeVariable(Optional<Object> optional, Supplier<T> supplier) {
+                // BUG: Diagnostic contains: dereferenced expression 'optional.orElseGet(supplier)' is @Nullable
+                optional.orElseGet(supplier).hashCode();
+              }
+              void functionReturningTheTypeVariable(Map<String, Object> map, Function<String, T> f) {
+                // BUG: Diagnostic contains: dereferenced expression 'map.computeIfAbsent("key", f)' is @Nullable
+                map.computeIfAbsent("key", f).hashCode();
+              }
+              void nonNullSupplier(Optional<String> optional, Supplier<String> supplier) {
+                optional.orElseGet(supplier).hashCode();
+              }
+              <R, S extends @Nullable R> void typeVariableWhoseBoundExcludesNull(
+                  Optional<R> optional, S fallback) {
+                // BUG: Diagnostic contains: dereferenced expression 'optional.orElseGet(() -> fallback)' is @Nullable
+                optional.orElseGet(() -> fallback).hashCode();
+              }
+              void explicitlyNullableTypeArgumentForAnExplicitlyNullableBound(T t) {
+                // BUG: Diagnostic contains: dereferenced expression 'PolyNullMethods.<@Nullable T, String>genericFirst(t, () -> "x")' is @Nullable
+                PolyNullMethods.<@Nullable T, String>genericFirst(t, () -> "x").hashCode();
+              }
+              @NullUnmarked
+              static class Unmarked<X> {
+                @NullMarked
+                void explicitlyNullableTypeArgument(X x) {
+                  if (x != null) {
+                    PolyNullMethods.<@Nullable X, String>genericFirst(x, () -> "x").hashCode();
+                  }
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aCaptureWhoseBoundAdmitsNullKeepsItsTypeAtAPolyNullLocation() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import java.util.List;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              static <U extends @Nullable Object> U first(List<U> list) {
+                return list.get(0);
+              }
+              T typeVariableResult(List<? extends T> list) {
+                return PolyNullMethods.genericFirst(first(list), () -> "x");
+              }
+              static <X extends @Nullable Object> void accept(X x) {}
+              void typeVariableResultPassedToAGenericMethod(List<? extends T> list) {
+                accept(PolyNullMethods.genericFirst(first(list), () -> "x"));
+              }
+              void classTypeResult(List<? extends T> list) {
+                // BUG: Diagnostic contains: dereferenced expression 'PolyNullMethods.genericObject(first(list), () -> "x")' is @Nullable
+                PolyNullMethods.genericObject(first(list), () -> "x").hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aNonNullTypeArgumentStaysNonNullAtAPolyNullLocation() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import java.util.Optional;
+            import org.jspecify.annotations.NonNull;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test<T extends @Nullable Object> {
+              void explicitTypeArgument(T t) {
+                PolyNullMethods.<@NonNull T, String>genericFirst(t, () -> "x").hashCode();
+              }
+              void typeArgumentOfTheReceiver(Optional<@NonNull T> optional, T t) {
+                optional.orElseGet(() -> t).hashCode();
+              }
+              void nullArgument() {
+                // BUG: Diagnostic contains: dereferenced expression
+                PolyNullMethods.<@NonNull T, String>genericFirst(null, () -> "x").hashCode();
+              }
+              void nullableTypeArgument(T t) {
+                // BUG: Diagnostic contains: dereferenced expression
+                PolyNullMethods.<@Nullable T, String>genericFirst(t, () -> "x").hashCode();
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void aLambdaParameterUnderInferenceTakesItsNullnessFromTheEnclosingCall() {
+    makeHelper()
+        .addSourceLines(
+            "Test.java",
+            """
+            import com.uber.lib.unannotated.PolyNullMethods;
+            import java.util.Optional;
+            import java.util.function.Function;
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Test {
+              static <P extends @Nullable Object, Q extends @Nullable Object> Q applyTo(Function<P, Q> f, P p) {
+                return f.apply(p);
+              }
+              static String supplier(Optional<Object> optional, String s) {
+                return applyTo(x -> optional.orElseGet(() -> x).toString(), s);
+              }
+              static String supplierThroughALocal(Optional<Object> optional, String s) {
+                return applyTo(x -> {
+                  var y = optional.orElseGet(() -> x);
+                  return y.toString();
+                }, s);
+              }
+              static String mapper(String s) {
+                return applyTo(x -> PolyNullMethods.<Object>withMapper(x, v -> v.toString()), s);
+              }
+              static String mapperOfANullableValue(@Nullable String s) {
+                // BUG: Diagnostic contains: dereferenced expression 'v' is @Nullable
+                return applyTo(x -> PolyNullMethods.<@Nullable Object>withMapper(x, v -> v.toString()), s);
+              }
+            }
+            """)
+        .doTest();
+  }
+
   private CompilationTestHelper makeHelper() {
     return makeTestHelperWithArgs(
         JSpecifyJavacConfig.withJSpecifyModeArgs(List.of("-XepOpt:NullAway:OnlyNullMarked=true")));
