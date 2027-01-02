@@ -1,0 +1,228 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import com.github.vlsi.gradle.license.GatherLicenseTask
+import com.github.vlsi.gradle.license.api.SpdxLicense
+import com.github.vlsi.gradle.license.api.SimpleLicense
+import com.github.vlsi.gradle.release.Apache2LicenseRenderer
+import com.github.vlsi.gradle.release.ArtifactType
+import com.github.vlsi.gradle.release.AsfLicenseCategory
+import com.github.vlsi.gradle.release.dsl.CopySpecExtensionsKt
+buildscript {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath rootProject.libs.gradle.license.tools
+    }
+}
+
+// These are inclusions in our source, not a snapshot of Maven dependencies.
+ext.sourceLicenseMaterials = [
+    errorProne: [id: 'local.nullaway.source:error-prone-derived:2014', license: SpdxLicense.Apache_2_0, directory: 'error-prone-derived'],
+    nima: [id: 'local.nullaway.source:nima-scanners:2025', license: SpdxLicense.MIT, directory: 'nima-scanners'],
+    pig: [id: 'org.apache.pig.source:pig-helper:59ec4a3', license: SpdxLicense.Apache_2_0, directory: 'pig-helper'],
+    jabref: [id: 'local.nullaway.source:jabref-examples:2026', license: SpdxLicense.MIT, directory: 'jabref-examples'],
+    brandon: [id: 'local.nullaway.source:brandon-mintern:2017', license: SpdxLicense.MIT, directory: 'brandon-mintern'],
+    wrapper: [id: 'local.nullaway.source:gradle-wrapper:unversioned', license: SpdxLicense.Apache_2_0],
+    sample: [id: 'local.nullaway.source:gradle-sample:unversioned', license: SpdxLicense.Apache_2_0]
+]
+ext.codeLicenseMaterials = [':nullaway': ['errorProne', 'nima'], ':jmh': ['pig']]
+
+// Tie each attribution to the source it describes so stale entries fail closed.
+def sourceEvidence = [
+    errorProne: ['nullaway/src/main/java/com/uber/nullaway/Nullness.java': 'Copyright 2014 Google'],
+    nima: ['nullaway/src/main/java/com/uber/nullaway/fixserialization/scanners/ExpressionToSymbolScanner.java': 'Nima Karimipour',
+        'nullaway/src/main/java/com/uber/nullaway/fixserialization/scanners/OriginLocation.java': 'Nima Karimipour',
+        'nullaway/src/main/java/com/uber/nullaway/fixserialization/scanners/OriginScanner.java': 'Nima Karimipour'],
+    pig: ['jmh/src/main/java/com/uber/nullaway/jmh/NullawayJavac.java': 'apache/pig'],
+    jabref: ['CONTRIBUTING.md': 'JabRef', '.github/PULL_REQUEST_TEMPLATE.md': 'JabRef'],
+    brandon: ['nullaway/src/test/java/com/uber/nullaway/Java8Tests.java': 'Copyright (c) 2017 Brandon Mintern'],
+    wrapper: ['gradlew': 'the original authors.', 'gradle/wrapper/gradle-wrapper.jar': null],
+    sample: ['buildSrc/src/main/groovy/nullaway.java-test-conventions.gradle': 'official Gradle sample']
+]
+def publicDomain = new SimpleLicense('Public Domain', uri('https://github.com/stleary/JSON-java/blob/20260814/LICENSE'))
+def regents = new SimpleLicense('WALA Regents notice', uri('https://github.com/wala/WALA/blob/v1.9.0/core/src/main/java/com/ibm/wala/demandpa/alg/AbstractDemandPointsTo.java'))
+def binaryExceptions = [
+    'com.ibm.wala:com.ibm.wala.core:1.9.0': [license: SpdxLicense.EPL_2_0, effective: SpdxLicense.EPL_2_0.and(SpdxLicense.BSD_3_Clause).and(regents), directory: 'wala-core-1.9.0'],
+    'com.ibm.wala:com.ibm.wala.shrike:1.9.0': [license: SpdxLicense.EPL_2_0, directory: 'wala-shrike-1.9.0'],
+    'com.ibm.wala:com.ibm.wala.util:1.9.0': [license: SpdxLicense.EPL_2_0, effective: SpdxLicense.EPL_2_0.and(regents), directory: 'wala-util-1.9.0'],
+    'org.ow2.asm:asm:9.11.1': [license: SpdxLicense.BSD_3_Clause, directory: 'asm-9.11.1'],
+    'org.ow2.asm:asm-tree:9.11.1': [license: SpdxLicense.BSD_3_Clause, directory: 'asm-9.11.1'],
+    'org.json:json:20260814': [license: SpdxLicense.CC0_1_0, effective: publicDomain, directory: 'json-20260814'],
+    'com.google.code.findbugs:jsr305:3.0.2': [license: SpdxLicense.Apache_2_0, effective: 'Apache-2.0 AND CC-BY-2.5', directory: 'jsr305-3.0.2']
+]
+
+// The upstream tasks hold Gradle model objects, including their copy-spec task.
+// Opt out explicitly so users who enable the cache still get a successful build.
+allprojects {
+    tasks.configureEach {
+        if (it.name ==~ /(?:gather(?:Source|Project|Binary)Licenses|render(?:ProjectLicense|LicenseFor(?:Source|Binary))(?:CopySpec)?|(?:source|project|binary|javadoc)LicenseDir)/) {
+            notCompatibleWithConfigurationCache('The license tooling retains Gradle model objects')
+        }
+    }
+}
+
+// Reuse Apache JMeter's gathering/rendering components. Collect from resolved
+// artifacts, with explicit exceptions rather than a frozen runtime dependency catalog.
+ext.registerLicenseBundle = { Project owner, String kind, runtime, Closure materials ->
+    def binary = kind == 'Binary'
+    def gatherName = "gather${kind}Licenses"
+    def gather = owner.tasks.register(gatherName, GatherLicenseTask) { task ->
+        group = LifecycleBasePlugin.VERIFICATION_GROUP
+        description = "Gather ${kind.toLowerCase()} distribution license metadata and original texts."
+        // Disable module-name-only fallback: exceptions below match full coordinates.
+        extraLicenseDir.set(rootProject.layout.buildDirectory.dir('license-defaults-disabled'))
+        ignoreMissingLicenseFor.add(SpdxLicense.Apache_2_0.expression)
+
+        if (runtime != null) {
+            configuration(runtime)
+        }
+        def includedSources = owner.configurations.create("${gatherName}SourceMaterials") {
+            canBeConsumed = false
+            canBeResolved = false
+        }
+        def materialKeys = owner.providers.provider {
+            materials.call().unique()
+        }
+        includedSources.dependencies.addAllLater(materialKeys.map { keys ->
+            keys.collect { key ->
+                owner.dependencies.create(rootProject.sourceLicenseMaterials[key].id)
+            }
+        })
+        // Register overrides without resolving the runtime graph during task creation.
+        def possibleKeys = runtime == null ? materialKeys.get() : rootProject.codeLicenseMaterials.values().flatten().unique()
+        possibleKeys.each { key ->
+            def material = rootProject.sourceLicenseMaterials[key]
+            overrideLicense(material.id) { spec ->
+                spec.effectiveLicense = material.license
+                if (material.directory) {
+                    spec.licenseFiles = rootProject.file("licenses/source/" + material.directory)
+                }
+            }
+        }
+        configuration(includedSources)
+        inputs.files(materialKeys.map { keys ->
+            keys.collectMany {
+                sourceEvidence[it].keySet()
+            }.collect {
+                rootProject.file(it)
+            }
+        }).withPathSensitivity(PathSensitivity.RELATIVE)
+        doFirst {
+            materialKeys.get().each { key ->
+                sourceEvidence[key].each { path, marker ->
+                    def source = rootProject.file(path)
+                    if (!source.isFile() || (marker != null && !source.getText('UTF-8').contains(marker))) {
+                        throw new GradleException("Stale incorporated-source license " + key + ": " + path +
+                        "; review sourceLicenseMaterials in config/license-distributions.gradle")
+                    }
+                }
+            }
+        }
+        if (runtime != null) {
+            def selected = owner.providers.provider {
+                runtime.get().resolvedConfiguration.resolvedArtifacts.collect {
+                    it.moduleVersion.id.toString()
+                }.toSet().toList().sort()
+            }
+            // Identical JAR bytes can have different POM licensing metadata.
+            inputs.property('resolvedCoordinates', selected)
+            binaryExceptions.each { id, exception ->
+                overrideLicense(id) { spec ->
+                    spec.expectedLicense = exception.license
+                    spec.effectiveLicense = exception.effective ?: exception.license
+                    spec.licenseFiles = rootProject.file("licenses/exceptions/" + exception.directory)
+                }
+            }
+            doFirst {
+                selected.get().each { id ->
+                    def module = id.substring(0, id.lastIndexOf(':'))
+                    def reviewed = binaryExceptions.keySet().findAll {
+                        it.startsWith(module + ':')
+                    }
+                    if (!reviewed.empty && !binaryExceptions.containsKey(id)) {
+                        throw new GradleException("Unreviewed license exception version " + id +
+                        "; reviewed coordinates: " + reviewed.join(', ') +
+                        ". Update config/license-distributions.gradle and licenses/exceptions/ after reviewing upstream terms.")
+                    }
+                }
+            }
+        }
+    }
+    def renderName = kind == 'Project' ? 'renderProjectLicense' : "renderLicenseFor${kind}"
+    def render = owner.tasks.register(renderName, Apache2LicenseRenderer) {
+        group = LifecycleBasePlugin.BUILD_GROUP
+        description = "Render the ${kind.toLowerCase()} distribution LICENSE from gathered metadata."
+        artifactType.set(binary ? ArtifactType.BINARY : ArtifactType.SOURCE)
+        // A source release has a rendered root LICENSE.txt. Its separate
+        // project-only text must remain the base when rebuilding binaries.
+        def projectLicense = rootProject.file('LICENSE-project.txt')
+        mainLicenseFile.set(projectLicense.isFile() ? projectLicense : rootProject.file('LICENSE.txt'))
+        metadata.from(gather)
+        // These exact custom terms are permissive; unknown terms must still fail.
+        // Classification does not resolve the release-review blockers in THIRD_PARTY.md.
+        licenseCategory.put(publicDomain.expression, AsfLicenseCategory.A)
+        licenseCategory.put(regents.expression, AsfLicenseCategory.A)
+        failOnIncompatibleLicense.set(true)
+        outputFile.set(owner.layout.buildDirectory.file("licenses/${kind.toLowerCase()}-rendered/LICENSE.txt"))
+    }
+    def spec = CopySpecExtensionsKt.licensesCopySpec(owner, render, rootProject.file('NOTICE').absolutePath, null)
+    owner.tasks.register("${kind.toLowerCase()}LicenseDir", Sync) {
+        notCompatibleWithConfigurationCache('The license copy spec retains Gradle model objects')
+        group = LifecycleBasePlugin.BUILD_GROUP
+        description = "Prepare artifact-specific ${kind.toLowerCase()} LICENSE, NOTICE, and license texts."
+        into(owner.layout.buildDirectory.dir("licenses/${kind.toLowerCase()}"))
+        from(spec)
+        with(spec.copySpec)
+        // The upstream renderer can populate its mutable copy spec twice.
+        // Deduplicate identical inputs only; never hide conflicting legal bytes.
+        def copied = [:]
+        doFirst { copied.clear() }
+        eachFile { details ->
+            def previous = copied[details.path]
+            if (previous != null) {
+                if (!Arrays.equals(previous.bytes, details.file.bytes)) {
+                    throw new GradleException("Conflicting legal resources for " + details.path +
+                    ": " + previous + " and " + details.file)
+                }
+                details.exclude()
+            } else {
+                copied[details.path] = details.file
+            }
+        }
+    }
+}
+
+registerLicenseBundle(project, 'Source', null, {
+    sourceLicenseMaterials.keySet().toList()
+})
+
+tasks.register('sourceDistribution', Exec) {
+    group = 'distribution'
+    description = 'Package tracked source files with generated source-distribution licensing.'
+    dependsOn(tasks.named('sourceLicenseDir'))
+    def output = layout.buildDirectory.file("distributions/apache-nullaway-${providers.gradleProperty('VERSION_NAME').get()}-incubating-src.tar.gz")
+    outputs.file(output)
+    // Only clean tracked sources are accepted; generated legal files overlay them.
+    // Release archives are always fresh, with a single incubation-named root.
+    outputs.upToDateWhen { false }
+    commandLine(providers.gradleProperty('licensePython').getOrElse(System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3'), rootProject.file('scripts/create_source_distribution.py'),
+            '--licenses', layout.buildDirectory.dir('licenses/source').get().asFile,
+            '--output', output.get().asFile)
+}

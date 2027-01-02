@@ -131,6 +131,13 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: scripts/nullaway-suppression-remover
         run: python -m pytest
+      - name: Verify source and binary distribution licensing
+        if: runner.os == 'Linux'
+        run: |
+
+          ./gradlew sourceDistribution
+          python scripts/check_jar_licenses.py
+          python scripts/check_license_generation.py
   test-with-error-prone-snapshot:
     name: "Test with Error Prone snapshot"
     permissions:

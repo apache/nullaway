@@ -1,0 +1,3 @@
+# Preserve upstream legal texts in licenses/source/ and licenses/exceptions/,
+# including original line endings and whitespace. Do not normalize these copies.
+licenses/** -text -whitespace
