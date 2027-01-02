@@ -17,6 +17,7 @@
 
 package com.uber.nullaway;
 
+import java.util.List;
 import org.junit.Test;
 
 public class EnsuresNonNullTests extends NullAwayTestsBase {
@@ -699,6 +700,179 @@ public class EnsuresNonNullTests extends NullAwayTestsBase {
             package com.uber;
             class Item {
               public void call() { }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void requiresAndEnsuresNonNullMatchOnlyExactSimpleName() {
+    defaultCompilationHelper
+        .addSourceLines(
+            "NotRequiresNonNull.java",
+            """
+            package com.example;
+            public @interface NotRequiresNonNull {
+              String[] value();
+            }
+            """)
+        .addSourceLines(
+            "RequiresNonNull.java",
+            """
+            package com.example;
+            public @interface RequiresNonNull {
+              String[] value();
+            }
+            """)
+        .addSourceLines(
+            "NotEnsuresNonNull.java",
+            """
+            package com.example;
+            public @interface NotEnsuresNonNull {
+              String[] value();
+            }
+            """)
+        .addSourceLines(
+            "EnsuresNonNull.java",
+            """
+            package com.example;
+            public @interface EnsuresNonNull {
+              String[] value();
+            }
+            """)
+        .addSourceLines(
+            "Super.java",
+            """
+            package com.uber;
+            import javax.annotation.Nullable;
+            class Super {
+              @Nullable String foo;
+              void overridden() {}
+            }
+            """)
+        .addSourceLines(
+            "Sub.java",
+            """
+            package com.uber;
+            import com.example.EnsuresNonNull;
+            import com.example.NotEnsuresNonNull;
+            import com.example.NotRequiresNonNull;
+            import com.example.RequiresNonNull;
+            import javax.annotation.Nullable;
+            class Sub extends Super {
+              static class Holder {
+                @interface RequiresNonNull {
+                  String[] value();
+                }
+              }
+              @Nullable String bar;
+
+              @NotRequiresNonNull("foo")
+              int requiresSuffixOnly() {
+                // BUG: Diagnostic contains: dereferenced expression 'foo' is @Nullable
+                return foo.length();
+              }
+
+              @Override
+              @NotRequiresNonNull("foo")
+              void overridden() {}
+
+              @Holder.RequiresNonNull("foo")
+              int requiresNestedExactSimpleName() {
+                return foo.length();
+              }
+
+              @NotRequiresNonNull("bar")
+              @RequiresNonNull("foo")
+              int requiresSuffixBeforeRealAnnotation() {
+                return foo.length();
+              }
+
+              @NotEnsuresNonNull("foo")
+              void ensuresSuffixOnly() {}
+
+              @EnsuresNonNull("foo")
+              void ensuresExactSimpleName() {
+                foo = "";
+              }
+
+              void caller(boolean cond) {
+                requiresSuffixOnly();
+                // BUG: Diagnostic contains: Expected field foo to be non-null at call site
+                requiresNestedExactSimpleName();
+                // BUG: Diagnostic contains: Expected field foo to be non-null at call site
+                requiresSuffixBeforeRealAnnotation();
+                if (cond) {
+                  ensuresSuffixOnly();
+                  // BUG: Diagnostic contains: dereferenced expression 'foo' is @Nullable
+                  foo.length();
+                } else {
+                  ensuresExactSimpleName();
+                  foo.length();
+                }
+              }
+            }
+            """)
+        .doTest();
+  }
+
+  @Test
+  public void defaultPackageAnnotationsMatchOnlyExactSimpleName() {
+    makeTestHelperWithArgs(
+            List.of(
+                "-d",
+                temporaryFolder.getRoot().getAbsolutePath(),
+                "-XepOpt:NullAway:OnlyNullMarked=true",
+                "-XDaddTypeAnnotationsToSymbol=true"))
+        .addSourceLines(
+            "RequiresNonNull.java",
+            """
+            @interface RequiresNonNull {
+              String[] value();
+            }
+            """)
+        .addSourceLines(
+            "NotRequiresNonNull.java",
+            """
+            @interface NotRequiresNonNull {
+              String[] value();
+            }
+            """)
+        .addSourceLines(
+            "Repro.java",
+            """
+            import org.jspecify.annotations.NullMarked;
+            import org.jspecify.annotations.Nullable;
+            @NullMarked
+            class Repro {
+              @interface NestedNotRequiresNonNull {
+                String[] value();
+              }
+              @Nullable String foo;
+
+              @NotRequiresNonNull("foo")
+              int topLevelSuffixOnly() {
+                // BUG: Diagnostic contains: dereferenced expression 'foo' is @Nullable
+                return foo.length();
+              }
+
+              @NestedNotRequiresNonNull("foo")
+              int nestedSuffixOnly() {
+                // BUG: Diagnostic contains: dereferenced expression 'foo' is @Nullable
+                return foo.length();
+              }
+
+              @RequiresNonNull("foo")
+              int exactSimpleNameInDefaultPackage() {
+                return foo.length();
+              }
+
+              void caller() {
+                topLevelSuffixOnly();
+                nestedSuffixOnly();
+                // BUG: Diagnostic contains: Expected field foo to be non-null at call site
+                exactSimpleNameInDefaultPackage();
+              }
             }
             """)
         .doTest();
