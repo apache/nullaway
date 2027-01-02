@@ -344,16 +344,20 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
     return violations;
   }
 
+  /** Every dimension of a printed array type, outermost first. */
+  private static final Pattern ARRAY_DIMENSIONS = Pattern.compile("(?:(?: @Nullable)? \\[\\])+$");
+
   /**
    * Whether {@code printed}, a printed type, is {@code @Nullable} at its top level, where the
    * printer puts that annotation: before a class type, before the last simple name of an inner
-   * class type ({@code Outer<String>.@Nullable Inner}), or, for an array type, on its last
-   * dimension, which the printer writes outermost last ({@code String @Nullable []}); an annotation
-   * anywhere else in an array type is on a component.
+   * class type ({@code Outer<String>.@Nullable Inner}), or, for an array type, on its first
+   * dimension, which is the outermost ({@code String @Nullable [] []}); an annotation anywhere else
+   * in an array type is on a component.
    */
   static boolean isTopLevelNullable(String printed) {
-    if (printed.endsWith("[]")) {
-      return printed.endsWith(" @Nullable []");
+    Matcher dimensions = ARRAY_DIMENSIONS.matcher(printed);
+    if (dimensions.find()) {
+      return dimensions.group().startsWith(" @Nullable");
     }
     if (printed.startsWith("@Nullable ")) {
       return true;
@@ -377,15 +381,15 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
 
   /**
    * Whether {@code printed}, a printed type, is an intersection: it holds {@code &} outside the
-   * angle brackets of every type argument list.
+   * angle brackets of every type argument list and the parentheses around an array's element type.
    */
   private static boolean isIntersection(String printed) {
     int depth = 0;
     for (int i = 0; i < printed.length(); i++) {
       char c = printed.charAt(i);
-      if (c == '<') {
+      if (c == '<' || c == '(') {
         depth++;
-      } else if (c == '>') {
+      } else if (c == '>' || c == ')') {
         depth--;
       } else if (c == '&' && depth == 0) {
         return true;
