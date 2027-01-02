@@ -89,7 +89,7 @@ final class RecordingGraph {
   /** The identity guard for recursive bounds whose enclosing captures keep changing. */
   private record WildcardPair(Equivalence.Wrapper<Type> lhs, Equivalence.Wrapper<Type> rhs) {}
 
-  private record ConcretePair(Object lhs, Object rhs) {}
+  private record ConcretePair(Object lhs, Object rhs, boolean byAnnotation) {}
 
   private record CompletedComparison(
       boolean result, NullabilityMismatches.SharedComparison trace) {}
@@ -162,9 +162,12 @@ final class RecordingGraph {
    * Runs {@code comparison} of two concrete types the first time this pair of keys is compared, and
    * records its rejections. A later comparison of the same pair adds the first run's recorded
    * rejections at the current position and returns the first run's result.
+   *
+   * @param byAnnotation whether the visitor rejects only an annotation that it sees
    */
-  boolean compareConcrete(Type lhsType, Type rhsType, BooleanSupplier comparison) {
-    ConcretePair pair = new ConcretePair(key(lhsType), key(rhsType));
+  boolean compareConcrete(
+      Type lhsType, Type rhsType, boolean byAnnotation, BooleanSupplier comparison) {
+    ConcretePair pair = new ConcretePair(key(lhsType), key(rhsType), byAnnotation);
     CompletedComparison previous = completed.get(pair);
     if (previous != null) {
       mismatches.reuse(previous.trace());

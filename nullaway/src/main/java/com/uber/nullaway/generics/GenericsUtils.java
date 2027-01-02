@@ -35,6 +35,7 @@ import com.sun.tools.javac.code.Type.ClassType;
 import com.sun.tools.javac.code.Type.WildcardType;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.tree.JCTree;
+import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.ListBuffer;
 import com.uber.nullaway.CodeAnnotationInfo;
 import com.uber.nullaway.Config;
@@ -42,9 +43,12 @@ import com.uber.nullaway.Nullness;
 import com.uber.nullaway.ResolvedMethodReference;
 import com.uber.nullaway.handlers.Handler;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import javax.lang.model.element.Element;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeVariable;
@@ -72,6 +76,23 @@ public class GenericsUtils {
       return true;
     }
     return Nullness.hasNullableAnnotation(type.getAnnotationMirrors().stream(), config);
+  }
+
+  /** Returns whether {@code type} has a {@code @NonNull} that inference added. */
+  static boolean hasSyntheticNonNull(Type type) {
+    return type.getAnnotationMirrors().stream()
+        .anyMatch(annotation ->
+            GenericsChecks.isSyntheticNullnessAnnotation(annotation.type)
+                && annotation.type.tsym.getSimpleName().contentEquals("NonNull"));
+  }
+
+  /**
+   * Returns whether {@code type} has the {@code @NonNull} that inference adds where no constraint
+   * requires it, as {@link ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT} describes.
+   */
+  static boolean isNonNullByDefault(Type type) {
+    return type.getAnnotationMirrors().stream()
+        .anyMatch(annotation -> GenericsChecks.isDefaultNonNullAnnotation(annotation.type));
   }
 
   /**
@@ -450,6 +471,80 @@ public class GenericsUtils {
   }
 
   /**
+   * Returns the synthetic nullness annotation type that {@code inferred} adds to {@code
+   * inferredType}, the type javac inferred for the variable at one location, or {@code null} where
+   * that type takes no synthetic annotation.
+   *
+   * <p>{@code NULLABLE}, {@code NONNULL}, and {@code NONNULL_BY_DEFAULT} annotate every type.
+   * {@code TYPE_VARIABLE_OR_NULLABLE} and {@code TYPE_VARIABLE_OR_NONNULL} add no annotation to two
+   * kinds of {@code inferredType}: an intersection type, whose nullness comes from its elements and
+   * stays non-null where they exclude null, and a type with parametric nullness. {@link
+   * #hasParametricNullness} decides the second kind, and the solver applies the same test to a type
+   * that flows into the variable. Any other type, including a wildcard and a type variable with a
+   * nullness annotation, takes {@code @Nullable} for {@code TYPE_VARIABLE_OR_NULLABLE} and the
+   * {@code @NonNull} of {@code NONNULL_BY_DEFAULT} for {@code TYPE_VARIABLE_OR_NONNULL}.
+   */
+  static @Nullable Type inferredNullnessAnnotation(
+      Type inferredType,
+      ConstraintSolver.InferredNullability inferred,
+      Config config,
+      Handler handler,
+      VisitorState state) {
+    return switch (inferred) {
+      case NULLABLE -> GenericsChecks.getSyntheticNullableAnnotType(state);
+      case NONNULL -> GenericsChecks.getSyntheticNonNullAnnotType(state);
+      case NONNULL_BY_DEFAULT -> GenericsChecks.getDefaultNonNullAnnotType(state);
+      case TYPE_VARIABLE_OR_NULLABLE ->
+          inferredType.isCompound() || hasParametricNullness(inferredType, config, handler, state)
+              ? null
+              : GenericsChecks.getSyntheticNullableAnnotType(state);
+      case TYPE_VARIABLE_OR_NONNULL ->
+          inferredType.isCompound() || hasParametricNullness(inferredType, config, handler, state)
+              ? null
+              : GenericsChecks.getDefaultNonNullAnnotType(state);
+    };
+  }
+
+  /**
+   * Returns whether {@code type} has parametric nullness as NullAway decides it: it is a type
+   * variable, a captured one included, that carries no nullness annotation at this use and whose
+   * bound admits null by {@link #upperBoundIsNullable}, which counts the default for a type
+   * variable declared in unannotated code. Such a use includes null exactly where the type argument
+   * substituted for it does. JSpecify calls this <a
+   * href="https://jspecify.dev/docs/user-guide/">parametric nullness</a>. Unlike JSpecify, this
+   * test does not look at the scope of the use, and counts a type variable declared in unannotated
+   * code as one whose bound admits null.
+   *
+   * @see <a href="https://jspecify.dev/docs/spec/#nullness-operator">JSpecify: nullness
+   *     operator</a>
+   */
+  static boolean hasParametricNullness(
+      Type type, Config config, Handler handler, VisitorState state) {
+    return type instanceof Type.TypeVar typeVariable
+        && !hasNullnessAnnotation(type, config)
+        && upperBoundIsNullable(typeVariable.asElement(), config, handler, state);
+  }
+
+  /**
+   * Returns the nullness that inference gives to a type variable that no constraint fixed: {@link
+   * ConstraintSolver.InferredNullability#NONNULL} where code excludes null from its bound, and
+   * {@link ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT} otherwise.
+   *
+   * <p>A class that only a library model marks as {@code @NullMarked} excludes null from no bound
+   * of a method's type variable: its code has no annotations, and a model may leave out a nullable
+   * bound, such as that of {@code V} in {@link java.util.function.Function#andThen}.
+   */
+  static ConstraintSolver.InferredNullability unconstrainedNullability(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    return upperBoundIsNullable(typeVarElement, config, handler, state)
+            || (((Symbol) typeVarElement).owner instanceof Symbol.MethodSymbol method
+                && handler.onOverrideNullMarkedClasses(
+                    castToNonNull(ASTHelpers.outermostClass(method)).toString()))
+        ? ConstraintSolver.InferredNullability.NONNULL_BY_DEFAULT
+        : ConstraintSolver.InferredNullability.NONNULL;
+  }
+
+  /**
    * Returns true if the upper bound of the given type variable should be treated as nullable.
    *
    * <p>A bound is nullable when the enclosing method or class comes from unannotated code, when a
@@ -459,6 +554,21 @@ public class GenericsUtils {
    * upper bound.
    */
   static boolean upperBoundIsNullable(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, config, handler, state);
+    Boolean cached = cache == null ? null : cache.nullable.get(typeVarElement);
+    if (cached != null) {
+      return cached;
+    }
+    boolean nullable = computeUpperBoundIsNullable(typeVarElement, config, handler, state);
+    if (cache != null) {
+      cache.nullable.put(typeVarElement, nullable);
+    }
+    return nullable;
+  }
+
+  /** Computes the result of {@link #upperBoundIsNullable} for one link of a chain of bounds. */
+  private static boolean computeUpperBoundIsNullable(
       Element typeVarElement, Config config, Handler handler, VisitorState state) {
     if (declaredUpperBoundIsNullable(typeVarElement, config, handler, state)) {
       return true;
@@ -485,8 +595,227 @@ public class GenericsUtils {
     if (fromUnannotatedMethodOrClass(typeVarElement, config, handler, state)) {
       return true;
     }
-    // Models use declaration indices, which fresh inference symbols do not have. Keep looking at
-    // the fresh bound below, but consult its original declaration for library-model overrides.
+    if (libraryModelMakesBoundNullable(typeVarElement, handler, state)) {
+      return true;
+    }
+    Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
+    return isAnnotatedAsNullable(upperBound, config);
+  }
+
+  /**
+   * Returns true if the upper bound of the given type variable is explicitly nullable, as {@link
+   * #typeVariableWithNullableBound} defines it.
+   */
+  static boolean boundIsExplicitlyNullable(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    return typeVariableWithNullableBound(typeVarElement, config, handler, state) != null;
+  }
+
+  /**
+   * Returns true if the upper bound of {@code use}, which substitution may have changed from the
+   * declared one, is explicitly nullable as {@link #typeVariableWithNullableBound} defines it for a
+   * declared bound. In {@code Repo<String>}, the {@code S} of a method {@code <S extends T>} has
+   * the bound {@code String}, whatever the bound of {@code T}.
+   */
+  static boolean useBoundIsExplicitlyNullable(
+      Type.TypeVar use, Config config, Handler handler, VisitorState state) {
+    if (!hasSubstitutedBound(use)) {
+      return boundIsExplicitlyNullable(use.asElement(), config, handler, state);
+    }
+    Type bound = use.getUpperBound();
+    return useBoundIsNullableItself(use, config, handler, state)
+        || (bound instanceof Type.TypeVar typeVariable
+            && !isAnnotatedAsNonNull(bound, config)
+            && !isAnnotatedAsNonNull(declaredBound(use), config)
+            && useBoundIsExplicitlyNullable(typeVariable, config, handler, state));
+  }
+
+  /**
+   * Returns true if the upper bound of {@code use} is annotated {@code @Nullable}, or a library
+   * model makes it nullable. An annotation on the declared bound decides: the {@code S} of a method
+   * {@code <S extends @Nullable T>} has the bound {@code @Nullable String} in {@code Repo<String>}.
+   * Unlike {@link #useBoundIsExplicitlyNullable}, this does not follow a bound that is itself a
+   * type variable.
+   */
+  static boolean useBoundIsNullableItself(
+      Type.TypeVar use, Config config, Handler handler, VisitorState state) {
+    if (declaredBoundIsExplicitlyNullable(use.asElement(), config, handler, state)) {
+      return true;
+    }
+    return hasSubstitutedBound(use)
+        && !isAnnotatedAsNonNull(declaredBound(use), config)
+        && isAnnotatedAsNullable(use.getUpperBound(), config);
+  }
+
+  /**
+   * Returns true if the bound of {@code use} is not the one its declaration has. A capture has no
+   * declaration, and the bound that inference gives it can carry a {@code @NonNull} that nobody
+   * wrote, so its bound counts as the declared one.
+   */
+  @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // javac shares an unchanged bound
+  static boolean hasSubstitutedBound(Type.TypeVar use) {
+    return !(use instanceof CapturedType) && use.getUpperBound() != declaredBound(use);
+  }
+
+  /**
+   * Returns the upper bound in the declaration of {@code use}, with its annotation, which
+   * substitution drops from the bound of {@code use}.
+   */
+  private static Type declaredBound(Type.TypeVar use) {
+    return (Type) ((TypeVariable) use.asElement().asType()).getUpperBound();
+  }
+
+  /**
+   * Returns the type variable whose declared bound makes the bound of {@code typeVarElement}
+   * explicitly nullable, or {@code null} where that bound is not explicitly nullable.
+   *
+   * <p>A declared bound is explicitly nullable where it is annotated {@code @Nullable} or a library
+   * model makes it nullable; that type variable is the result. A declared bound that is another
+   * type variable and carries no nullness annotation is explicitly nullable where the bound of that
+   * type variable is, so for {@code <S extends @Nullable Object, R extends S, T extends R>} the
+   * result for {@code T} is {@code S}. Unlike {@link #upperBoundIsNullable}, a type variable
+   * declared in unannotated code gets no nullable default, while a {@code @Nullable} written there
+   * still counts, as JSpecify gives annotations in null-unmarked code their meaning.
+   */
+  static @Nullable Element typeVariableWithNullableBound(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, config, handler, state);
+    Optional<Element> cached = cache == null ? null : cache.withNullableBound.get(typeVarElement);
+    if (cached != null) {
+      return cached.orElse(null);
+    }
+    Element result = computeTypeVariableWithNullableBound(typeVarElement, config, handler, state);
+    if (cache != null) {
+      cache.withNullableBound.put(typeVarElement, Optional.ofNullable(result));
+    }
+    return result;
+  }
+
+  /**
+   * Computes the result of {@link #typeVariableWithNullableBound} for one link of a chain of
+   * bounds.
+   */
+  private static @Nullable Element computeTypeVariableWithNullableBound(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    if (declaredBoundIsExplicitlyNullable(typeVarElement, config, handler, state)) {
+      return typeVarElement;
+    }
+    Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
+    return !hasNullnessAnnotation(upperBound, config) && upperBound.getKind() == TypeKind.TYPEVAR
+        ? typeVariableWithNullableBound(upperBound.asElement(), config, handler, state)
+        : null;
+  }
+
+  /**
+   * Returns whether the declared bounds of {@code typeVarElement} reach the type variable {@code
+   * target} with no explicitly nullable bound on the way, as {@link
+   * #declaredBoundIsExplicitlyNullable} decides for each of them. Every type variable reaches
+   * itself.
+   */
+  static boolean declaredBoundsReach(
+      Element typeVarElement, Element target, Config config, Handler handler, VisitorState state) {
+    return typeVariablesReached(typeVarElement, config, handler, state).contains(target);
+  }
+
+  /** Returns every target for which {@link #declaredBoundsReach} holds. */
+  private static Set<Element> typeVariablesReached(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    BoundNullness cache = BoundNullness.forDeclaration(typeVarElement, config, handler, state);
+    Set<Element> cached = cache == null ? null : cache.reached.get(typeVarElement);
+    if (cached != null) {
+      return cached;
+    }
+    Set<Element> result = Collections.newSetFromMap(new IdentityHashMap<>());
+    result.add(typeVarElement);
+    Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
+    if (upperBound.getKind() == TypeKind.TYPEVAR
+        && !declaredBoundIsExplicitlyNullable(typeVarElement, config, handler, state)) {
+      result.addAll(typeVariablesReached(upperBound.asElement(), config, handler, state));
+    }
+    if (cache != null) {
+      cache.reached.put(typeVarElement, result);
+    }
+    return result;
+  }
+
+  /**
+   * The bound nullness of each declared type variable, computed once per compiler context, since
+   * the code being checked can pass values of the same type variable to any number of calls.
+   */
+  private static final class BoundNullness {
+    private static final Context.Key<BoundNullness> KEY = new Context.Key<>();
+
+    /** The configuration that the results depend on. */
+    private Config config;
+
+    /** The handler whose models the results depend on. */
+    private Handler handler;
+
+    /** Results of {@link #upperBoundIsNullable}. */
+    private final IdentityHashMap<Element, Boolean> nullable = new IdentityHashMap<>();
+
+    /** Results of {@link #typeVariableWithNullableBound}. */
+    private final IdentityHashMap<Element, Optional<Element>> withNullableBound =
+        new IdentityHashMap<>();
+
+    /** Results of {@link #typeVariablesReached}. */
+    private final IdentityHashMap<Element, Set<Element>> reached = new IdentityHashMap<>();
+
+    private BoundNullness(Config config, Handler handler) {
+      this.config = config;
+      this.handler = handler;
+    }
+
+    /**
+     * Returns the results computed with {@code config} and {@code handler}, or {@code null} where
+     * {@code typeVarElement} is a capture or an inference variable of one call, which no later
+     * lookup would find.
+     */
+    static @Nullable BoundNullness forDeclaration(
+        Element typeVarElement, Config config, Handler handler, VisitorState state) {
+      // javac makes a new symbol for each capture and each fresh variable. Caching one only grows
+      // the map; the answer is the same either way.
+      if (typeVarElement // mutant: equivalent RemoveConditionalMutator_EQUAL_IF -- see above
+              instanceof FreshTypeVariableSymbol
+          || typeVarElement
+                  .asType() // mutant: equivalent RemoveConditionalMutator_EQUAL_ELSE -- above
+              instanceof CapturedType) {
+        return null;
+      }
+      BoundNullness cache = state.context.get(KEY);
+      if (cache == null) {
+        cache = new BoundNullness(config, handler);
+        state.context.put(KEY, cache);
+      } else if (!cache.config.equals(config) || !cache.handler.equals(handler)) {
+        cache.config = config;
+        cache.handler = handler;
+        cache.nullable.clear();
+        cache.withNullableBound.clear();
+        cache.reached.clear();
+      }
+      return cache;
+    }
+  }
+
+  /**
+   * Returns true if the declared upper bound of the given type variable is annotated
+   * {@code @Nullable}, in every element for an intersection, or a library model makes it nullable.
+   * Unlike {@link #typeVariableWithNullableBound}, this does not follow a bound that is itself a
+   * type variable, and unlike {@link #declaredUpperBoundIsNullable}, a type variable declared in
+   * unannotated code gets no nullable default.
+   */
+  static boolean declaredBoundIsExplicitlyNullable(
+      Element typeVarElement, Config config, Handler handler, VisitorState state) {
+    Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
+    return isAnnotatedAsNullable(upperBound, config)
+        || libraryModelMakesBoundNullable(typeVarElement, handler, state);
+  }
+
+  /** Returns true if a library model overrides the upper bound of the given type variable. */
+  private static boolean libraryModelMakesBoundNullable(
+      Element typeVarElement, Handler handler, VisitorState state) {
+    // Models use declaration indices, which fresh inference symbols do not have, so consult the
+    // original declaration of a fresh symbol.
     Element modeledTypeVariable = typeVarElement;
     while (modeledTypeVariable instanceof FreshTypeVariableSymbol freshSymbol) {
       modeledTypeVariable = freshSymbol.declaredSymbol;
@@ -510,8 +839,7 @@ public class GenericsUtils {
         return true;
       }
     }
-    Type upperBound = (Type) ((TypeVariable) typeVarElement.asType()).getUpperBound();
-    return isAnnotatedAsNullable(upperBound, config);
+    return false;
   }
 
   /**

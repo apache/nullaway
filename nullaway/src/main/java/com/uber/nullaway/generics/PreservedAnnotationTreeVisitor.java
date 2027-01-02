@@ -27,6 +27,7 @@ import com.sun.source.tree.ArrayTypeTree;
 import com.sun.source.tree.NewArrayTree;
 import com.sun.source.tree.ParameterizedTypeTree;
 import com.sun.source.tree.Tree;
+import com.sun.source.tree.WildcardTree;
 import com.sun.source.util.SimpleTreeVisitor;
 import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.Symbol;
@@ -149,6 +150,16 @@ public class PreservedAnnotationTreeVisitor extends SimpleTreeVisitor<Type, @Nul
     Type underlyingType = annotatedType.getUnderlyingType().accept(this, null);
     Type newType = TYPE_METADATA_BUILDER.cloneTypeWithMetadata(underlyingType, typeMetadata);
     return newType;
+  }
+
+  /** Returns javac's wildcard with the annotations that its bound has in the code. */
+  @Override
+  public Type visitWildcard(WildcardTree tree, @Nullable Void unused) {
+    Type.WildcardType javacWildcard = (Type.WildcardType) castToNonNull(ASTHelpers.getType(tree));
+    Tree bound = tree.getBound();
+    return bound == null
+        ? javacWildcard
+        : TYPE_METADATA_BUILDER.createWildcardType(javacWildcard, bound.accept(this, null));
   }
 
   /** By default, just use the type computed by javac */

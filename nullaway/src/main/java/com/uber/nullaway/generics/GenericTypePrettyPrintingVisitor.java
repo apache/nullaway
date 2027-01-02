@@ -19,7 +19,6 @@ package com.uber.nullaway.generics;
 
 import com.google.errorprone.VisitorState;
 import com.google.errorprone.util.ASTHelpers;
-import com.sun.tools.javac.code.Attribute;
 import com.sun.tools.javac.code.BoundKind;
 import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
@@ -31,7 +30,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * Prints a Java type and records the text ranges requested by the diagnostic. Class, variable,
  * capture and array nodes retain nullable annotations. Type variables can also carry a non-null
- * projection. Wildcards print their constraint, without annotations on the wildcard itself.
+ * projection. Wildcards print their constraint, without annotations on the wildcard itself. The
+ * bound of a captured wildcard omits a {@code @NonNull} that inference added, which the source does
+ * not show and the declared bound of the capture does not have.
  */
 final class GenericTypePrettyPrintingVisitor
     extends Types.DefaultTypeVisitor<@Nullable Void, @Nullable Void> {
@@ -40,15 +41,18 @@ final class GenericTypePrettyPrintingVisitor
   record Range(int start, int end, int depth, List<Integer> indices) {}
 
   private final VisitorState state;
-  private final @Nullable Config config;
+  private final Config config;
   private final List<@Nullable TypePath> markedPaths;
   private final StringBuilder text = new StringBuilder();
   private final List<Range> ranges = new ArrayList<>();
   private TypePath currentPath = TypePath.root();
   private int depth;
 
+  /** The bound of the captured wildcard whose text is being printed. */
+  private @Nullable Type capturedBound;
+
   GenericTypePrettyPrintingVisitor(
-      VisitorState state, List<@Nullable TypePath> markedPaths, @Nullable Config config) {
+      VisitorState state, List<@Nullable TypePath> markedPaths, Config config) {
     this.state = state;
     this.markedPaths = markedPaths;
     this.config = config;
@@ -150,20 +154,19 @@ final class GenericTypePrettyPrintingVisitor
     return null;
   }
 
-  /** Prints non-null projections on variables, where omitting the qualifier changes the type. */
+  /**
+   * Prints {@code @Nullable} for every annotation that the configuration treats as nullable, and
+   * {@code @NonNull} only for a projection on a type variable, where omitting it changes the type.
+   */
+  @SuppressWarnings({"ReferenceEquality", "TypeEquals"}) // the one occurrence of the bound
   private void appendNullness(Type t, StringBuilder sb) {
-    if (config != null
-        && t instanceof Type.TypeVar
+    if (t instanceof Type.TypeVar
         && !(t instanceof Type.CapturedType)
-        && GenericsUtils.isAnnotatedAsNonNull(t, config)) {
+        && GenericsUtils.isAnnotatedAsNonNull(t, config)
+        && !(t == capturedBound && GenericsUtils.hasSyntheticNonNull(t))) {
       sb.append("@NonNull ");
-      return;
-    }
-    for (Attribute.TypeCompound compound : t.getAnnotationMirrors()) {
-      if (compound.type.tsym.getSimpleName().contentEquals("Nullable")) {
-        sb.append("@Nullable ");
-        break;
-      }
+    } else if (GenericsUtils.isAnnotatedAsNullable(t, config)) {
+      sb.append("@Nullable ");
     }
   }
 
@@ -178,7 +181,10 @@ final class GenericTypePrettyPrintingVisitor
   public @Nullable Void visitCapturedType(Type.CapturedType t, @Nullable Void unused) {
     appendNullness(t, text);
     text.append("capture of ");
+    Type outerBound = capturedBound;
+    capturedBound = t.wildcard.type;
     t.wildcard.accept(this, null);
+    capturedBound = outerBound;
     return null;
   }
 

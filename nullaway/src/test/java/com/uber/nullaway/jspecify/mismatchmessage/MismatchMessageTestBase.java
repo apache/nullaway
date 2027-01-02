@@ -163,6 +163,10 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
   private static final Pattern TARGET_BOUND =
       Pattern.compile("^(?:the marked .+ in the target has|for the marked .+, NullAway uses the) ");
 
+  /** A note on a type variable, which gives a declared bound rather than that of a wildcard. */
+  private static final Pattern TYPE_VARIABLE =
+      Pattern.compile("^.+ has no nullness annotation and allows null, because .+ extends .+$");
+
   /** What precedes the bound in a note on a captured wildcard. */
   private static final String CAPTURED_BOUND = " whose upper bound is ";
 
@@ -196,7 +200,9 @@ abstract class MismatchMessageTestBase extends NullAwayTestsBase {
         (underSource ? sourceBounds : targetBounds).add(caret.group(2));
       } else if (note.matches()) {
         String text = note.group(1);
-        if (!text.contains("upper bound") || UNANNOTATED_CLASS.matcher(text).matches()) {
+        if (!text.contains("upper bound")
+            || UNANNOTATED_CLASS.matcher(text).matches()
+            || TYPE_VARIABLE.matcher(text).matches()) {
           continue;
         }
         String bound = statedBound(text);

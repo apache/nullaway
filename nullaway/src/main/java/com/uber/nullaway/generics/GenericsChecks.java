@@ -76,6 +76,7 @@ import com.uber.nullaway.ResolvedMethodReference;
 import com.uber.nullaway.dataflow.AccessPathNullnessAnalysis;
 import com.uber.nullaway.dataflow.EnclosingEnvironmentNullness;
 import com.uber.nullaway.dataflow.NullnessStore;
+import com.uber.nullaway.generics.CheckIdenticalNullabilityVisitor.ComparisonContext;
 import com.uber.nullaway.generics.ConstraintSolver.UnsatisfiableConstraintsException;
 import com.uber.nullaway.generics.GenericsUtils.MethodRefTypeRelationKind;
 import com.uber.nullaway.generics.PolyNullInference.PolyNullInferenceContext;
@@ -118,7 +119,8 @@ public final class GenericsChecks {
     private final IdentityHashMap<Tree, Map<Element, ConstraintSolver.InferredNullability>>
         typeVarNullabilityBySite = new IdentityHashMap<>();
 
-    private final IdentityHashMap<MethodInvocationTree, Nullness> polyNullnessByInvocation;
+    private final IdentityHashMap<MethodInvocationTree, ConstraintSolver.InferredNullability>
+        polyNullnessByInvocation;
 
     /**
      * Groups the solution by tree identity, preserving solution iteration order within each site's
@@ -129,7 +131,8 @@ public final class GenericsChecks {
      */
     private InferenceSuccess(
         Map<ConstraintSolver.InferenceVariable, ConstraintSolver.InferredNullability> solution,
-        IdentityHashMap<MethodInvocationTree, Nullness> polyNullnessByInvocation) {
+        IdentityHashMap<MethodInvocationTree, ConstraintSolver.InferredNullability>
+            polyNullnessByInvocation) {
       this.polyNullnessByInvocation = polyNullnessByInvocation;
       solution.forEach((inferenceVar, nullability) ->
           typeVarNullabilityBySite
@@ -187,18 +190,21 @@ public final class GenericsChecks {
   /** Maps each {@code var}-declared local to its declaration path. */
   private final Map<Symbol, TreePath> varLocalDeclarations = new LinkedHashMap<>();
 
+  private final NonNullElements nonNullElements;
+
   /**
    * PolyNull results inferred separately from generic call inference, cached by invocation
    * identity. Results from joint generic inference remain in {@link InferenceSuccess}.
    */
-  private final IdentityHashMap<MethodInvocationTree, Nullness> separatelyInferredPolyNullness =
-      new IdentityHashMap<>();
+  private final IdentityHashMap<MethodInvocationTree, ConstraintSolver.InferredNullability>
+      separatelyInferredPolyNullness = new IdentityHashMap<>();
 
   /**
    * Standalone PolyNull results for the current provisional lambda parameter types. A nested lambda
    * that introduces provisional parameter types gets its own cache.
    */
-  private @Nullable IdentityHashMap<MethodInvocationTree, Nullness> provisionalPolyNullness;
+  private @Nullable IdentityHashMap<MethodInvocationTree, ConstraintSolver.InferredNullability>
+      provisionalPolyNullness;
 
   /**
    * Tracks generic method invocations currently undergoing nested-nullability repair so re-entrant
@@ -285,6 +291,8 @@ public final class GenericsChecks {
     }
   }
 
+  final WrittenTypes writtenTypes;
+
   private final NullAway analysis;
   private final Config config;
   private final Handler handler;
@@ -293,6 +301,8 @@ public final class GenericsChecks {
     this.analysis = analysis;
     this.config = config;
     this.handler = handler;
+    this.writtenTypes = new WrittenTypes(config, handler);
+    this.nonNullElements = new NonNullElements(config, handler, varLocalDeclarations);
   }
 
   /**
@@ -479,22 +489,24 @@ public final class GenericsChecks {
   }
 
   private void reportInvalidAssignmentInstantiationError(
-      Tree tree, Type lhsType, Type rhsType, VisitorState state) {
+      Tree tree, Type lhsType, Type rhsType, VisitorState state, ComparisonContext context) {
     reportNullabilityMismatch(
-        tree, ErrorMessage.MessageTypes.ASSIGN_GENERIC_NULLABLE, lhsType, rhsType, state);
+        tree, ErrorMessage.MessageTypes.ASSIGN_GENERIC_NULLABLE, lhsType, rhsType, state, context);
   }
 
   /**
    * Reports at {@code tree} that {@code sourceType} cannot be assigned to {@code targetType}, with
    * the message {@link NullabilityMismatchMessage} builds, or with its one-line fallback where
-   * building throws. A suppressed error builds no message, since building one reruns the check.
+   * building throws. A suppressed error builds no message, since building one reruns the check, in
+   * the {@code context} of the check that rejected the types.
    */
   private void reportNullabilityMismatch(
       Tree tree,
       ErrorMessage.MessageTypes messageType,
       Type targetType,
       Type sourceType,
-      VisitorState state) {
+      VisitorState state,
+      ComparisonContext context) {
     ErrorBuilder errorBuilder = analysis.getErrorBuilder();
     state.reportMatch(
         errorBuilder.createErrorDescription(
@@ -502,7 +514,7 @@ public final class GenericsChecks {
             () -> {
               try {
                 return new NullabilityMismatchMessage(this, config, handler, state)
-                    .build(targetType, sourceType);
+                    .build(targetType, sourceType, context);
               } catch (RuntimeException | AssertionError e) {
                 return NullabilityMismatchMessage.fallback(
                     targetType, sourceType, e, state, config);
@@ -513,9 +525,18 @@ public final class GenericsChecks {
   }
 
   private void reportInvalidReturnTypeError(
-      ExpressionTree tree, Type methodType, Type returnType, VisitorState state) {
+      ExpressionTree tree,
+      Type methodType,
+      Type returnType,
+      VisitorState state,
+      ComparisonContext context) {
     reportNullabilityMismatch(
-        tree, ErrorMessage.MessageTypes.RETURN_NULLABLE_GENERIC, methodType, returnType, state);
+        tree,
+        ErrorMessage.MessageTypes.RETURN_NULLABLE_GENERIC,
+        methodType,
+        returnType,
+        state,
+        context);
   }
 
   private void reportMismatchedTypeForTernaryOperator(
@@ -539,13 +560,15 @@ public final class GenericsChecks {
       Type formalParameterType,
       Type actualParameterType,
       ExpressionTree paramExpression,
-      VisitorState state) {
+      VisitorState state,
+      ComparisonContext context) {
     reportNullabilityMismatch(
         paramExpression,
         ErrorMessage.MessageTypes.PASS_NULLABLE_GENERIC,
         formalParameterType,
         actualParameterType,
-        state);
+        state,
+        context);
   }
 
   private void reportInvalidMethodReferenceReturnTypeError(
@@ -755,7 +778,7 @@ public final class GenericsChecks {
         // can be wrong (which caused https://github.com/uber/NullAway/issues/1377), so we still use
         // the tree type for type variables
         if (result != null && !(result instanceof Type.TypeVar)) {
-          result = symbol.type;
+          result = getTypeOfSimpleName(symbol, state, calledFromDataflow);
         }
       } else if (tree instanceof ArrayAccessTree arrayAccess) {
         result = getArrayAccessType(arrayAccess, state, calledFromDataflow);
@@ -772,7 +795,18 @@ public final class GenericsChecks {
                   calledFromDataflow);
         } else if (lhsSymbol != null) {
           Type inferredVarLocalType = getInferredVarLocalType(lhsSymbol, state, calledFromDataflow);
-          result = inferredVarLocalType != null ? inferredVarLocalType : lhsSymbol.type;
+          if (inferredVarLocalType != null) {
+            result = inferredVarLocalType;
+          } else if (ASTHelpers.stripParentheses(lhs) instanceof MemberSelectTree memberSelect) {
+            result =
+                getFieldAccessType(
+                    memberSelect,
+                    castToNonNull(ASTHelpers.getType(memberSelect)),
+                    state.withPath(pathWithLeaf(state.getPath(), memberSelect)),
+                    calledFromDataflow);
+          } else {
+            result = getTypeOfSimpleName(lhsSymbol, state, calledFromDataflow);
+          }
         } else {
           result = ASTHelpers.getType(assignmentTree);
         }
@@ -810,19 +844,82 @@ public final class GenericsChecks {
                       annotationSource, result, state.getTypes(), config);
             }
           } else if (tree instanceof MemberSelectTree memberSelectTree) {
-            Symbol memberSelectSymbol = ASTHelpers.getSymbol(memberSelectTree);
-            if (memberSelectSymbol != null && memberSelectSymbol.getKind().isField()) {
-              // restore explicit annotations from the field's declared type
-              Type fieldType = memberSelectSymbol.type;
-              result =
-                  TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
-                      fieldType, result, state.getTypes(), config);
-            }
+            result = getFieldAccessType(memberSelectTree, result, state, calledFromDataflow);
           }
         }
       }
       return typeOrNullIfRawNonArray(result);
     }
+  }
+
+  /**
+   * Returns the type of the variable that a simple name refers to, with the annotations of its
+   * declaration. An inherited instance field has its type as a member of the enclosing class that
+   * inherits it, so {@code List<T> items} of {@code Repository<T>} is a {@code List<String>} in a
+   * subclass of {@code Repository<String>}.
+   *
+   * @param variable the variable
+   * @param state visitor state whose path is at the name or at an expression that contains it
+   * @param calledFromDataflow whether this method was called as part of dataflow analysis
+   */
+  private Type getTypeOfSimpleName(
+      Symbol variable, VisitorState state, boolean calledFromDataflow) {
+    if (!isMemberOfGenericClass(variable)) {
+      return variable.type;
+    }
+    Type receiverType =
+        getImplicitReceiverType(variable, state.getPath(), state, calledFromDataflow);
+    return receiverType == null || state.getTypes().isSameType(receiverType, variable.owner.type)
+        ? variable.type
+        : TypeSubstitutionUtils.memberType(state.getTypes(), receiverType, variable, config);
+  }
+
+  /**
+   * Returns {@code javacType} with the nullness annotations that the type of the named field has as
+   * a member of the receiver's type: those of its declaration and those of the receiver's type
+   * arguments. Returns {@code javacType} as it is where {@code fieldAccess} does not name a field.
+   *
+   * @param fieldAccess a qualified name
+   * @param javacType javac's type of {@code fieldAccess}, which has the captures of the receiver
+   * @param state visitor state whose path points to {@code fieldAccess}
+   * @param calledFromDataflow whether this method was called as part of dataflow analysis
+   */
+  private Type getFieldAccessType(
+      MemberSelectTree fieldAccess,
+      Type javacType,
+      VisitorState state,
+      boolean calledFromDataflow) {
+    Symbol field = ASTHelpers.getSymbol(fieldAccess);
+    if (field == null || !field.getKind().isField()) {
+      return javacType;
+    }
+    Type withDeclaredAnnotations =
+        TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+            field.type, javacType, state.getTypes(), config);
+    if (!isMemberOfGenericClass(field)) {
+      return withDeclaredAnnotations;
+    }
+    Type receiverType =
+        getReceiverType(
+            field,
+            fieldAccess,
+            state.getPath(),
+            state,
+            calledFromDataflow,
+            /* preserveRaw= */ false);
+    return receiverType == null
+        ? withDeclaredAnnotations
+        : getFieldType(receiverType, field, withDeclaredAnnotations, state);
+  }
+
+  /**
+   * Returns whether {@code variable} is an instance field whose type can mention a type parameter
+   * of the class that declares it or of an enclosing class.
+   */
+  private static boolean isMemberOfGenericClass(Symbol variable) {
+    return variable.getKind() == ElementKind.FIELD
+        && !ASTHelpers.isStatic(variable)
+        && variable.owner.type.isParameterized();
   }
 
   /**
@@ -1012,9 +1109,17 @@ public final class GenericsChecks {
       if (varLocalDeclaration) {
         lhsType = rhsType;
       }
-      boolean isAssignmentValid = subtypeParameterNullability(lhsType, rhsType, state);
+      ComparisonContext context =
+          new ComparisonContext(
+              ImmutableSet.of(),
+              () ->
+                  writtenTypes.isWritten(rhsTree, state)
+                      // a declaration has a written type, or takes the type of its initializer
+                      && (!(tree instanceof AssignmentTree assignment)
+                          || writtenTypes.isWritten(assignment.getVariable(), state)));
+      boolean isAssignmentValid = subtypeParameterNullability(lhsType, rhsType, state, context);
       if (!isAssignmentValid) {
-        reportInvalidAssignmentInstantiationError(tree, lhsType, rhsType, state);
+        reportInvalidAssignmentInstantiationError(tree, lhsType, rhsType, state, context);
       }
     }
   }
@@ -1151,9 +1256,10 @@ public final class GenericsChecks {
    * @param calledFromDataflow whether this method was called as part of dataflow analysis
    * @return the element nullness, or {@link Nullness#NONNULL} if the element type cannot be
    *     resolved; when {@code HandleWildcardGenerics} is on, {@link Nullness#NO_CHANGE} for an
-   *     element whose type is a type variable with a nullable upper bound or is bounded by one, and
-   *     when it is off, {@link Nullness#NONNULL} for such an element, like any other value whose
-   *     type is a type variable
+   *     element whose type is a type variable with a nullable upper bound or is bounded by one,
+   *     unless {@link NonNullElements} finds that {@code expression} holds no null, and when it is
+   *     off, {@link Nullness#NONNULL} for such an element, like any other value whose type is a
+   *     type variable
    */
   public Nullness getEnhancedForLoopElementNullness(
       ExpressionTree expression, VisitorState state, boolean calledFromDataflow) {
@@ -1164,10 +1270,16 @@ public final class GenericsChecks {
       // if we're not handling wildcards, always treat as non-null
       return Nullness.NONNULL;
     }
-    return elementType == null
+    if (elementType == null) {
+      return Nullness.NONNULL;
+    }
+    Nullness nullness =
+        getTypeNullnessForRead(elementType, state, config, handler, /* typeVarIsNoChange= */ true);
+    return nullness == Nullness.NO_CHANGE
+            && config.isNullableBoundInferenceEnabled()
+            && nonNullElements.excludeNull(expression, state)
         ? Nullness.NONNULL
-        : getTypeNullnessForRead(
-            elementType, state, config, handler, /* typeVarIsNoChange= */ true);
+        : nullness;
   }
 
   /**
@@ -1318,15 +1430,24 @@ public final class GenericsChecks {
     if (callTree instanceof MethodInvocationTree invocationTree) {
       Type inferredCallType =
           TypeSubstitutionUtils.updateTypeWithInferredNullability(
-              typeAtCallSite, executableType.getReturnType(), typeVarNullability, state, config);
+              typeAtCallSite,
+              executableType.getReturnType(),
+              typeVarNullability,
+              state,
+              config,
+              handler);
       if (result instanceof InferenceSuccess successResult) {
-        Nullness polyNullness = successResult.polyNullnessByInvocation.get(invocationTree);
+        ConstraintSolver.InferredNullability polyNullness =
+            successResult.polyNullnessByInvocation.get(invocationTree);
         if (polyNullness != null) {
           inferredCallType =
               PolyNullInference.applyToReturnType(
                   inferredCallType,
                   handler.onGetPolyNullLocations(ASTHelpers.getSymbol(invocationTree), state),
-                  polyNullAnnotationType(polyNullness, state));
+                  polyNullness,
+                  state,
+                  config,
+                  handler);
         }
       }
       return inferredCallType;
@@ -1335,7 +1456,12 @@ public final class GenericsChecks {
     Type constructedTypeAtCallSite = getConstructedTypeAtCallSite((NewClassTree) callTree);
     Type constructedTypeWithTypeVars = constructedTypeAtCallSite.tsym.type;
     return TypeSubstitutionUtils.updateTypeWithInferredNullability(
-        constructedTypeAtCallSite, constructedTypeWithTypeVars, typeVarNullability, state, config);
+        constructedTypeAtCallSite,
+        constructedTypeWithTypeVars,
+        typeVarNullability,
+        state,
+        config,
+        handler);
   }
 
   /**
@@ -1385,12 +1511,12 @@ public final class GenericsChecks {
       Map<ConstraintSolver.InferenceVariable, ConstraintSolver.InferredNullability> solution =
           new LinkedHashMap<>(solver.solve());
       // The solver only computes a solution for variables that appear in constraints. For
-      // unconstrained variables of the top-level call, treat them as NONNULL, consistent with
-      // solver behavior for unconstrained variables that do appear in the constraint graph.
+      // unconstrained variables of the top-level call, treat them as the solver treats an
+      // unconstrained variable that does appear in the constraint graph.
       for (Symbol.TypeVariableSymbol typeVar : getCallTypeParameters(callTree)) {
         solution.putIfAbsent(
             new ConstraintSolver.InferenceVariable(typeVar, callTree),
-            ConstraintSolver.InferredNullability.NONNULL);
+            GenericsUtils.unconstrainedNullability(typeVar, config, handler, state));
       }
 
       InferenceSuccess successResult =
@@ -1428,7 +1554,8 @@ public final class GenericsChecks {
                           formalParamGroundTargetType,
                           typeVarNullability,
                           state,
-                          config);
+                          config,
+                          handler);
                   inferredPolyExpressionTypes.put(argument, typeWithInferredNullability);
                 }
               }
@@ -1436,7 +1563,7 @@ public final class GenericsChecks {
       }
       return successResult;
     } catch (UnsatisfiableConstraintsException e) {
-      String inferenceFailureMessage = inferenceFailureMessage(e, polyNullContexts);
+      String inferenceFailureMessage = inferenceFailureMessage(e, polyNullContexts, state);
       reportInferenceFailure(callTree, inferenceFailureMessage, state, calledFromDataflow);
       InferenceFailure failureResult = new InferenceFailure(inferenceFailureMessage);
       if (okToCacheInferenceResult(calledFromDataflow)) {
@@ -1451,12 +1578,36 @@ public final class GenericsChecks {
   /** Formats an inference failure without exposing synthetic PolyNull variable names to users. */
   private String inferenceFailureMessage(
       UnsatisfiableConstraintsException e,
-      IdentityHashMap<MethodInvocationTree, PolyNullInferenceContext> polyNullContexts) {
+      IdentityHashMap<MethodInvocationTree, PolyNullInferenceContext> polyNullContexts,
+      VisitorState state) {
     Element typeVariable = e.getTypeVariable();
     MethodInvocationTree polyNullInvocation =
         PolyNullInference.getInvocationForInferenceVariable(polyNullContexts, typeVariable);
     if (polyNullInvocation != null) {
       return PolyNullInference.inferenceFailureMessage(ASTHelpers.getSymbol(polyNullInvocation));
+    }
+    Type nullableBoundTypeVariable = e.getNullableBoundTypeVariable();
+    Element typeVariableWithNullableBound = e.getTypeVariableWithNullableBound();
+    if (nullableBoundTypeVariable != null && typeVariableWithNullableBound != null) {
+      Element passedElement = nullableBoundTypeVariable.tsym;
+      String constrained = "";
+      String passed = "";
+      String withNullableBound = "";
+      for (DeclarationDetail detail : DeclarationDetail.values()) {
+        constrained = withDeclaringElement(typeVariable, detail, state);
+        passed = withDeclaringElement(passedElement, detail, state);
+        withNullableBound = withDeclaringElement(typeVariableWithNullableBound, detail, state);
+        if (!constrained.equals(passed) && !constrained.equals(withNullableBound)) {
+          break;
+        }
+      }
+      String reason =
+          typeVariableWithNullableBound.equals(passedElement)
+              ? passed + " has a @Nullable upper bound"
+              : passed + " extends " + withNullableBound + ", which has a @Nullable upper bound";
+      return String.format(
+          "inference failure: type variable %s is constrained to be @Nullable, but its upper bound requires it to be @NonNull; the type argument %s for ? extends %s admits null, since %s",
+          constrained, nullableBoundTypeVariable, typeVariable, reason);
     }
     if (e.isCausedByNonNullUpperBound()) {
       return String.format(
@@ -1466,6 +1617,52 @@ public final class GenericsChecks {
     return String.format(
         "inference failure: type variable %s constrained to be both @NonNull and @Nullable",
         typeVariable);
+  }
+
+  /** How much of a declaration an inference failure message names, from least to most. */
+  enum DeclarationDetail {
+    /** The simple name of the class, and the name of the method. */
+    SIMPLE_CLASS_NAME,
+    /** The flat name of the class, such as {@code java.util.List}, and the name of the method. */
+    FLAT_CLASS_NAME,
+    /** Also the parameter types, which tell overloads and constructors of one class apart. */
+    PARAMETER_TYPES
+  }
+
+  /**
+   * Returns the name of {@code typeVariable} followed by the class or method that declares it, such
+   * as {@code E of List.copyOf}, so that type variables of one name declared by different classes
+   * or methods can be told apart.
+   */
+  String withDeclaringElement(Element typeVariable, DeclarationDetail detail, VisitorState state) {
+    Symbol owner = ((Symbol) typeVariable).owner;
+    String declaration;
+    if (owner instanceof Symbol.MethodSymbol method) {
+      declaration =
+          method.isConstructor()
+              ? "the constructor of " + className(method.owner, detail)
+              : className(method.owner, detail) + "." + method.getSimpleName();
+      if (detail == DeclarationDetail.PARAMETER_TYPES) {
+        declaration +=
+            method.type.getParameterTypes().stream()
+                .map(parameterType -> prettyTypeForError(parameterType, state))
+                .collect(joining(", ", "(", ")"));
+      }
+    } else {
+      declaration = className(owner, detail);
+    }
+    return typeVariable.getSimpleName() + " of " + declaration;
+  }
+
+  /**
+   * Returns the simple name of {@code type} for {@link DeclarationDetail#SIMPLE_CLASS_NAME}, and
+   * its flat name, such as {@code Test$Inner}, for more detail or where the class has no simple
+   * name, as an anonymous class does.
+   */
+  private static String className(Symbol type, DeclarationDetail detail) {
+    return detail != DeclarationDetail.SIMPLE_CLASS_NAME || type.getSimpleName().isEmpty()
+        ? type.flatName().toString()
+        : type.getSimpleName().toString();
   }
 
   /** Returns the type parameters whose nullability is inferred for {@code callTree}. */
@@ -2025,7 +2222,11 @@ public final class GenericsChecks {
         config.isJSpecifyMode()
             ? castToNonNull(
                 getMemberReferenceMethodType(
-                    memberReferenceTree, referencedMethod, qualifierType, state))
+                    memberReferenceTree,
+                    referencedMethod,
+                    qualifierType,
+                    functionalInterfaceMethodType,
+                    state))
             : referencedMethod.type.asMethodType();
     NullnessHint returnNullnessHint = NullnessHint.UNKNOWN;
     if (!referencedMethod.isVarArgs() && !functionalInterfaceMethod.isVarArgs()) {
@@ -2123,6 +2324,28 @@ public final class GenericsChecks {
       Symbol.MethodSymbol overridingMethod,
       @Nullable Type qualifierExpressionType,
       VisitorState state) {
+    return getMemberReferenceMethodType(
+        memberReferenceTree,
+        overridingMethod,
+        qualifierExpressionType,
+        /* functionalInterfaceMethodType= */ null,
+        state);
+  }
+
+  /**
+   * Gets the method type for a member reference handling generics, in JSpecify mode
+   *
+   * <p>Follows the contract of {@link #getMemberReferenceMethodType(MemberReferenceTree,
+   * Symbol.MethodSymbol, Type, VisitorState)}. A generic method's inferred type arguments take
+   * their nested nullability from {@code functionalInterfaceMethodType}, the type of the functional
+   * interface method as a member of the target type, where it is not {@code null}.
+   */
+  private Type.@Nullable MethodType getMemberReferenceMethodType(
+      MemberReferenceTree memberReferenceTree,
+      Symbol.MethodSymbol overridingMethod,
+      @Nullable Type qualifierExpressionType,
+      Type.@Nullable MethodType functionalInterfaceMethodType,
+      VisitorState state) {
     if (!config.isJSpecifyMode()) {
       return null;
     }
@@ -2156,7 +2379,9 @@ public final class GenericsChecks {
                   config)
               .asMethodType();
     } else if (hasOmittedMethodReferenceTypeArguments(memberReferenceTree, overridingMethod)) {
-      result = getInferredMethodTypeForGenericMethodReference(result, state);
+      result =
+          getInferredMethodTypeForGenericMethodReference(
+              memberReferenceTree, result, functionalInterfaceMethodType, state);
     }
     // finally, run any handlers
     return handler.onOverrideMethodType(overridingMethod, result, state, null);
@@ -2394,7 +2619,7 @@ public final class GenericsChecks {
    * <p>This includes generic method invocations without explicit type arguments and constructor
    * calls using the diamond operator, including anonymous-class constructor calls.
    */
-  private static boolean isCallNeedingInference(ExpressionTree argument) {
+  static boolean isCallNeedingInference(ExpressionTree argument) {
     if (argument instanceof MethodInvocationTree methodInvocation) {
       Symbol.MethodSymbol methodSymbol = ASTHelpers.getSymbol(methodInvocation);
       // true for generic method calls with no explicit type arguments
@@ -2426,11 +2651,18 @@ public final class GenericsChecks {
    * type parameters of the enclosing method's return type.
    *
    * @param retExpr the returned expression
-   * @param methodSymbol symbol for enclosing method
+   * @param methodSymbol symbol for enclosing method, or for the functional interface method of an
+   *     enclosing lambda
+   * @param returnedFromLambda whether a lambda returns the expression. The type variables of its
+   *     functional interface stand unsubstituted in the declared return type, which is then no
+   *     written type for the lambda.
    * @param state the visitor state
    */
   public void checkTypeParameterNullnessForFunctionReturnType(
-      ExpressionTree retExpr, Symbol.MethodSymbol methodSymbol, VisitorState state) {
+      ExpressionTree retExpr,
+      Symbol.MethodSymbol methodSymbol,
+      boolean returnedFromLambda,
+      VisitorState state) {
     Config config = analysis.getConfig();
     if (!config.isJSpecifyMode()) {
       return;
@@ -2465,10 +2697,15 @@ public final class GenericsChecks {
       if (returnExpressionType == null) {
         return;
       }
+      ComparisonContext context =
+          new ComparisonContext(
+              ImmutableSet.of(),
+              () -> !returnedFromLambda && writtenTypes.isWritten(retExpr, state));
       boolean isReturnTypeValid =
-          subtypeParameterNullability(formalReturnType, returnExpressionType, state);
+          subtypeParameterNullability(formalReturnType, returnExpressionType, state, context);
       if (!isReturnTypeValid) {
-        reportInvalidReturnTypeError(retExpr, formalReturnType, returnExpressionType, state);
+        reportInvalidReturnTypeError(
+            retExpr, formalReturnType, returnExpressionType, state, context);
       }
     }
   }
@@ -2480,9 +2717,11 @@ public final class GenericsChecks {
    * @param lhsType type for the lhs of the assignment
    * @param rhsType type for the rhs of the assignment
    * @param state the visitor state
+   * @param context the uninferred type variables and the origin of the two types
    */
-  boolean subtypeParameterNullability(Type lhsType, Type rhsType, VisitorState state) {
-    return new CheckIdenticalNullabilityVisitor(state, this, config, handler)
+  boolean subtypeParameterNullability(
+      Type lhsType, Type rhsType, VisitorState state, ComparisonContext context) {
+    return new CheckIdenticalNullabilityVisitor(state, this, config, handler, context)
         .isSubtype(lhsType, rhsType);
   }
 
@@ -2610,16 +2849,52 @@ public final class GenericsChecks {
     // The condExpr type should be the least-upper bound of the true and false part types.  To check
     // the nullability annotations, we check that the true and false parts are assignable to the
     // type of the whole expression
-    if (truePartType != null) {
-      if (!subtypeParameterNullability(condExprType, truePartType, state)) {
-        reportMismatchedTypeForTernaryOperator(truePartTree, condExprType, truePartType, state);
-      }
+    checkBranchOfConditionalExpression(tree.getTrueExpression(), truePartType, condExprType, state);
+    checkBranchOfConditionalExpression(
+        tree.getFalseExpression(), falsePartType, condExprType, state);
+  }
+
+  /**
+   * Reports a branch of a conditional expression whose type does not fit the type of the whole
+   * expression.
+   *
+   * @param branch the branch
+   * @param branchType the type of {@code branch}, or {@code null} where NullAway computes none
+   * @param conditionalType the type of the whole expression
+   * @param state the visitor state, whose path leads to the conditional expression
+   */
+  private void checkBranchOfConditionalExpression(
+      ExpressionTree branch, @Nullable Type branchType, Type conditionalType, VisitorState state) {
+    if (branchType == null) {
+      return;
     }
-    if (falsePartType != null) {
-      if (!subtypeParameterNullability(condExprType, falsePartType, state)) {
-        reportMismatchedTypeForTernaryOperator(falsePartTree, condExprType, falsePartType, state);
-      }
+    ComparisonContext context =
+        new ComparisonContext(
+            uninferredTypeVariablesOfTarget(state),
+            () ->
+                writtenTypes.isWritten(branch, state)
+                    && writtenTypes.isTargetWritten(state.getPath(), state));
+    if (!subtypeParameterNullability(conditionalType, branchType, state, context)) {
+      reportMismatchedTypeForTernaryOperator(branch, conditionalType, branchType, state);
     }
+  }
+
+  /**
+   * Returns the type variables that can stand uninstantiated in the target type of a conditional
+   * expression: where it is an argument of a constructor call, {@link
+   * #uninferredTypeVariablesOfConstructor} of that call.
+   *
+   * @param state the visitor state, whose path leads to the conditional expression
+   */
+  private ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariablesOfTarget(VisitorState state) {
+    TreePath parentPath = getOutermostConditionalExpressionPath(state.getPath()).getParentPath();
+    while (parentPath.getLeaf() instanceof ParenthesizedTree) {
+      parentPath = parentPath.getParentPath();
+    }
+    return parentPath.getLeaf() instanceof ExpressionTree call
+            && ASTHelpers.getSymbol(call) instanceof Symbol.MethodSymbol method
+        ? uninferredTypeVariablesOfConstructor(call, method, state.withPath(parentPath))
+        : ImmutableSet.of();
   }
 
   /**
@@ -2849,6 +3124,81 @@ public final class GenericsChecks {
     }
     Type.MethodType finalMethodType =
         getInvokedMethodTypeAtCall(methodSymbol, tree, null, state, false);
+    compareArgumentsAtCall(
+        tree,
+        finalMethodType,
+        uninferredTypeVariablesOfConstructor((ExpressionTree) tree, methodSymbol, state),
+        state);
+  }
+
+  /**
+   * Returns the {@link #uninferredTypeVariables} of the constructor that {@code call} invokes, by
+   * {@code new}, {@code super(...)}, or {@code this(...)}, and none for the call of a method.
+   *
+   * @param state the visitor state, whose path leads to {@code call}
+   */
+  private ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariablesOfConstructor(
+      ExpressionTree call, Symbol.MethodSymbol method, VisitorState state) {
+    return method.isConstructor()
+        ? uninferredTypeVariables(call, method, state)
+        : ImmutableSet.of();
+  }
+
+  /**
+   * Returns the type variables of a constructor or referenced method that the check of {@code site}
+   * treats as uninferred.
+   *
+   * <p>Outside the declaration of {@code method} these are all its type parameters. The compared
+   * types mention one only where NullAway left it uninstantiated, and a type variable that they do
+   * not mention has no effect. Inside the declaration, as in a recursive call, they are in scope
+   * and judged by their bounds, so the set is empty where explicit type arguments or, with {@link
+   * Config#isNullableBoundInferenceEnabled}, a successful inference instantiate them.
+   *
+   * @param site the constructor call or method reference
+   * @param method the constructor or referenced method
+   * @param state the visitor state, whose path leads to {@code site}
+   */
+  private ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariables(
+      Tree site, Symbol.MethodSymbol method, VisitorState state) {
+    List<? extends Tree> typeArguments;
+    if (site instanceof NewClassTree newClassTree) {
+      typeArguments = newClassTree.getTypeArguments();
+    } else if (site instanceof MethodInvocationTree invocationTree) {
+      typeArguments = invocationTree.getTypeArguments();
+    } else {
+      typeArguments = ((MemberReferenceTree) site).getTypeArguments();
+    }
+    boolean instantiated =
+        (typeArguments != null && !typeArguments.isEmpty())
+            || (config.isNullableBoundInferenceEnabled()
+                && inferenceResultsBySite.get(site) instanceof InferenceSuccess);
+    if (instantiated) {
+      for (Tree enclosing : state.getPath()) {
+        if (enclosing instanceof MethodTree methodTree
+            && method.equals(ASTHelpers.getSymbol(methodTree))) {
+          return ImmutableSet.of();
+        }
+      }
+    }
+    return ImmutableSet.copyOf(method.getTypeParameters());
+  }
+
+  /**
+   * Compares the type parameter nullability of each argument at a call with that of its formal
+   * parameter, as {@link #compareGenericTypeParameterNullabilityForCall} describes.
+   *
+   * @param tree the tree representing the call
+   * @param finalMethodType the type of the invoked method at the call
+   * @param uninferredTypeVariables type variables of the invoked constructor that the check treats
+   *     as uninferred; empty for a method call
+   * @param state the visitor state
+   */
+  @SuppressWarnings("ReferenceEquality") // deliberate reference equality checks
+  private void compareArgumentsAtCall(
+      Tree tree,
+      Type.MethodType finalMethodType,
+      ImmutableSet<Symbol.TypeSymbol> uninferredTypeVariables,
+      VisitorState state) {
     new InvocationArguments(tree, finalMethodType)
         .forEach((currentActualParam, argPos, formalParameter, unused) -> {
           if (formalParameter.isRaw()) {
@@ -2879,6 +3229,22 @@ public final class GenericsChecks {
               inferMethodReferenceTypeArguments(
                   memberReferenceTree, groundFormalParameter, actualParameterAndState.state());
               if (!hasReportedInferenceFailure(memberReferenceTree)) {
+                ComparisonContext referenceContext =
+                    new ComparisonContext(
+                        ImmutableSet.<Symbol.TypeSymbol>builder()
+                            .addAll(uninferredTypeVariables)
+                            .addAll(
+                                uninferredTypeVariables(
+                                    memberReferenceTree,
+                                    castToNonNull(ASTHelpers.getSymbol(memberReferenceTree)),
+                                    actualParameterAndState.state()))
+                            .build(),
+                        () ->
+                            writtenTypes.isParameterWritten((ExpressionTree) tree, argPos, state)
+                                && writtenTypes.isReferencedMethodWritten(
+                                    memberReferenceTree, state)
+                                && writtenTypes.isInterfaceMethodWritten(
+                                    memberReferenceTree, groundFormalParameter, state));
                 GenericsUtils.processMethodRefTypeRelations(
                     this,
                     groundFormalParameter,
@@ -2886,7 +3252,8 @@ public final class GenericsChecks {
                     actualParameterAndState.state(),
                     /* calledFromDataflow= */ false,
                     (subtype, supertype, relationKind) -> {
-                      if (!subtypeParameterNullability(supertype, subtype, state)) {
+                      if (!subtypeParameterNullability(
+                          supertype, subtype, state, referenceContext)) {
                         if (relationKind == MethodRefTypeRelationKind.RETURN) {
                           reportInvalidMethodReferenceReturnTypeError(
                               memberReferenceTree, supertype, subtype, state);
@@ -2940,9 +3307,17 @@ public final class GenericsChecks {
             if (actualParameterType == null) {
               return;
             }
-            if (!subtypeParameterNullability(formalParameter, actualParameterType, state)) {
+            ComparisonContext context =
+                new ComparisonContext(
+                    uninferredTypeVariables,
+                    () ->
+                        writtenTypes.isWritten(currentActualParam, state)
+                            && writtenTypes.isParameterWritten(
+                                (ExpressionTree) tree, argPos, state));
+            if (!subtypeParameterNullability(
+                formalParameter, actualParameterType, state, context)) {
               reportInvalidParametersNullabilityError(
-                  formalParameter, actualParameterType, currentActualParam, state);
+                  formalParameter, actualParameterType, currentActualParam, state, context);
             }
           }
         });
@@ -2972,7 +3347,7 @@ public final class GenericsChecks {
           state, solver, targetType, tree, null, /* calledFromDataflow= */ false);
       result = new InferenceSuccess(solver.solve(), new IdentityHashMap<>());
     } catch (UnsatisfiableConstraintsException e) {
-      String message = inferenceFailureMessage(e, new IdentityHashMap<>());
+      String message = inferenceFailureMessage(e, new IdentityHashMap<>(), state);
       reportInferenceFailure(tree, message, state, false);
       result = new InferenceFailure(message);
     }
@@ -3000,26 +3375,63 @@ public final class GenericsChecks {
   }
 
   /**
-   * Returns a generic method reference's method type with type parameter nullability from a cached
-   * successful inference result, or the original method type when no successful result is cached.
+   * Returns the type of the method that a generic method reference refers to, with type parameter
+   * nullability from a cached successful inference result. Where {@link
+   * Config#isNullableBoundInferenceEnabled} is false, that nullability is copied onto {@code
+   * methodType} rather than onto the type javac inferred.
    *
-   * @param methodType the original method type
+   * @param memberReferenceTree the generic method reference
+   * @param methodType the member type of the referenced method, with the receiver's type arguments
+   *     substituted, before inference of the method's own type arguments
+   * @param functionalInterfaceMethodType the type of the functional interface method as a member of
+   *     the target type, which supplies nested annotations that javac's inferred type can lack, or
+   *     {@code null} if it is not known
    * @param state the visitor state (generic method reference should be leaf of {@code
    *     state.getPath()})
-   * @return the method type with type parameter nullability from a cached successful inference
-   *     result, or {@code methodType} when no successful result is cached
+   * @return the type javac inferred for the referenced method at the reference, with the inferred
+   *     nullability copied onto it; {@code methodType} with that nullability where javac's type has
+   *     another number of parameters or nested annotations that cannot be restored, or where {@link
+   *     Config#isNullableBoundInferenceEnabled} is false; {@code methodType} unchanged when no
+   *     successful result is cached
    */
   private Type.MethodType getInferredMethodTypeForGenericMethodReference(
-      Type.MethodType methodType, VisitorState state) {
-    Tree memberReferenceTree = state.getPath().getLeaf();
+      MemberReferenceTree memberReferenceTree,
+      Type.MethodType methodType,
+      Type.@Nullable MethodType functionalInterfaceMethodType,
+      VisitorState state) {
     InferenceResult inferenceResult = inferenceResultsBySite.get(memberReferenceTree);
     if (inferenceResult instanceof InferenceSuccess successResult) {
+      // the type javac inferred for the referenced method decides what an inference variable whose
+      // nullness depends on it resolves to; the referenced method's type variables are inferred at
+      // the method reference itself
+      JCTree.JCMemberReference javacReference = (JCTree.JCMemberReference) memberReferenceTree;
+      Type referentType = javacReference.referentType;
+      // the inferred nullness is copied parameter by parameter, so a referent type of another
+      // arity falls back to the declared type; no call shape is known to produce a different arity,
+      // even for a varargs method referenced with two arguments
+      Type.MethodType typeForReference =
+          config.isNullableBoundInferenceEnabled()
+                  && referentType instanceof Type.MethodType referentMethodType
+                  // diff-coverage: ignore -- defensive guard, no known call shape reaches it
+                  && referentMethodType.getParameterTypes().size()
+                      == methodType.getParameterTypes().size()
+              ? functionalInterfaceMethodType == null
+                  ? referentMethodType
+                  : NestedTypeVarSubstitutionRepairVisitor.repairReferentType(
+                      javacReference,
+                      methodType,
+                      referentMethodType,
+                      functionalInterfaceMethodType,
+                      state,
+                      config)
+              : null;
       return TypeSubstitutionUtils.updateMethodTypeWithInferredNullability(
-          methodType,
+          typeForReference == null ? methodType : typeForReference,
           methodType,
           successResult.typeVarNullabilityForSite(memberReferenceTree),
           state,
-          config);
+          config,
+          handler);
     }
     return methodType;
   }
@@ -3050,10 +3462,23 @@ public final class GenericsChecks {
             .isSymbolUnannotated(overriddenMethod, config, handler)) {
       return;
     }
-    checkTypeParameterNullnessForOverridingMethodReturnType(tree, overriddenMethodType, state);
-    checkTypeParameterNullnessForOverridingMethodParameterType(tree, overriddenMethodType, state);
-    checkMethodTypeVariableUpperBoundNullnessForOverriding(
-        tree, overridingMethod, overriddenMethod, overriddenMethodType, state);
+    boolean boundsAgree =
+        checkMethodTypeVariableUpperBoundNullnessForOverriding(
+            tree, overridingMethod, overriddenMethod, overriddenMethodType, state);
+    // JLS 8.4.2 gives two methods the same signature only if they have the same type parameters.
+    // Where the nullness of a bound differs, that mismatch is reported, and the types that mention
+    // the type variable are compared by their annotations rather than by the bound.
+    ComparisonContext context =
+        new ComparisonContext(
+            ImmutableSet.of(),
+            () ->
+                boundsAgree
+                    && writtenTypes.areSupertypeClausesWritten(
+                        overridingMethod.owner.type, overriddenMethod.owner, state));
+    checkTypeParameterNullnessForOverridingMethodReturnType(
+        tree, overriddenMethodType, state, context);
+    checkTypeParameterNullnessForOverridingMethodParameterType(
+        tree, overriddenMethodType, state, context);
   }
 
   /**
@@ -3088,13 +3513,19 @@ public final class GenericsChecks {
             null);
     List<? extends VariableTree> parameters = tree.getParameters();
     List<Type> fiParameterTypes = fiMethodType.getParameterTypes();
+    ComparisonContext context =
+        new ComparisonContext(
+            ImmutableSet.of(),
+            () ->
+                writtenTypes.isTargetWritten(state.getPath(), state)
+                    && writtenTypes.isInterfaceMethodWritten(tree, targetType, state));
     for (int i = 0; i < parameters.size(); i++) {
       VariableTree parameter = parameters.get(i);
       Type parameterType = getTreeType(parameter, state);
       Type fiParameterType = fiParameterTypes.get(i);
       // allow contravariant subtyping
       if (parameterType != null
-          && !subtypeParameterNullability(parameterType, fiParameterType, state)) {
+          && !subtypeParameterNullability(parameterType, fiParameterType, state, context)) {
         reportInvalidOverridingMethodParamTypeError(
             parameter, fiParameterType, parameterType, state);
       }
@@ -3156,8 +3587,10 @@ public final class GenericsChecks {
    * @param overriddenMethodType type of the overridden method after member-type substitution in the
    *     overriding class context
    * @param state the visitor state
+   * @return whether every corresponding pair of upper bounds agrees in nullability, so that nothing
+   *     was reported
    */
-  private void checkMethodTypeVariableUpperBoundNullnessForOverriding(
+  private boolean checkMethodTypeVariableUpperBoundNullnessForOverriding(
       MethodTree tree,
       Symbol.MethodSymbol overridingMethod,
       Symbol.MethodSymbol overriddenMethod,
@@ -3165,15 +3598,16 @@ public final class GenericsChecks {
       VisitorState state) {
     // Generic methods are Type.ForAll; non-generic overridden methods have no method type vars.
     if (!(overriddenMethodType instanceof Type.ForAll forAll)) {
-      return;
+      return true;
     }
     com.sun.tools.javac.util.List<Type> overriddenTypeVars = forAll.tvars;
     List<Symbol.TypeVariableSymbol> overridingTypeParams = overridingMethod.getTypeParameters();
-    // If counts differ, javac would not treat this as a valid override; leave that to the
-    // compiler.
+    // The counts differ where the overriding method has the erasure of the overridden signature
+    // (JLS 8.4.2); it has no bounds to compare.
     if (overridingTypeParams.size() != overriddenTypeVars.size()) {
-      return;
+      return true;
     }
+    boolean boundsAgree = true;
     List<? extends Tree> typeParameterTrees = tree.getTypeParameters();
     for (int i = 0; i < overridingTypeParams.size(); i++) {
       Symbol.TypeVariableSymbol overridingTv = overridingTypeParams.get(i);
@@ -3185,6 +3619,7 @@ public final class GenericsChecks {
           substitutedMethodTypeVarUpperBoundIsNullable(
               overriddenTypeVar, overriddenMethod, i, state);
       if (overridingNullable != overriddenNullable) {
+        boundsAgree = false;
         reportMismatchedMethodTypeVariableBoundError(
             typeParameterTrees.get(i),
             overridingTv,
@@ -3194,6 +3629,7 @@ public final class GenericsChecks {
             state);
       }
     }
+    return boundsAgree;
   }
 
   /**
@@ -3542,7 +3978,7 @@ public final class GenericsChecks {
             : ((NewClassTree) tree).getTypeArguments();
     com.sun.tools.javac.util.List<Type> explicitTypeArgs = convertTreesToTypes(typeArgumentTrees);
     Type.MethodType substitutedMethodType;
-    Nullness jointlyInferredPolyNullness = null;
+    ConstraintSolver.InferredNullability jointlyInferredPolyNullness = null;
     boolean genericInferenceFailed = false;
 
     // There are no explicit type arguments, so use the inferred types
@@ -3593,7 +4029,8 @@ public final class GenericsChecks {
                 methodType,
                 successResult.typeVarNullabilityForSite(invocationTree),
                 state,
-                config);
+                config,
+                handler);
         jointlyInferredPolyNullness = successResult.polyNullnessByInvocation.get(invocationTree);
       } else {
         // Inference failed; use the call-site type without inferred nullability substitutions.
@@ -3899,6 +4336,10 @@ public final class GenericsChecks {
         && invokedMethodType instanceof Type.ForAll forAllType) {
       return substituteTypeArgsInGenericMethodType(
           tree, forAllType, path, state, calledFromDataflow);
+    } else if (config.isNullableBoundInferenceEnabled()
+        && tree instanceof NewClassTree newClassTree
+        && invokedMethodType instanceof Type.ForAll forAllType) {
+      invokedMethodType = substituteInferredConstructorTypeArgs(newClassTree, forAllType, state);
     }
     Type.MethodType modeledMethodType =
         handler.onOverrideMethodType(
@@ -3926,7 +4367,7 @@ public final class GenericsChecks {
       Symbol.MethodSymbol methodSymbol,
       MethodInvocationTree invocationTree,
       Type.MethodType substitutedMethodType,
-      @Nullable Nullness jointlyInferredPolyNullness,
+      ConstraintSolver.@Nullable InferredNullability jointlyInferredPolyNullness,
       @Nullable TreePath path,
       VisitorState state,
       boolean calledFromDataflow) {
@@ -3934,7 +4375,7 @@ public final class GenericsChecks {
     if (locations.isEmpty()) {
       return substitutedMethodType;
     }
-    Nullness polyNullness =
+    ConstraintSolver.InferredNullability polyNullness =
         jointlyInferredPolyNullness != null
             ? jointlyInferredPolyNullness
             : inferPolyNullnessSeparately(
@@ -3949,26 +4390,33 @@ public final class GenericsChecks {
       return substitutedMethodType;
     }
     return PolyNullInference.applyToMethodType(
-        substitutedMethodType, locations, polyNullAnnotationType(polyNullness, state));
+        substitutedMethodType, locations, polyNullness, state, config, handler);
   }
 
   /**
    * Infers the nullness shared by all PolyNull occurrences when no jointly inferred value is
    * available. This includes non-generic calls and generic calls with explicit type arguments.
    *
-   * <p>All modeled locations share one synthetic type variable. Ordinary assignment-compatibility
-   * constraints select {@code @NonNull} unless an argument or the result target requires
-   * {@code @Nullable}.
+   * <p>All modeled locations share one synthetic type variable, which ordinary
+   * assignment-compatibility constraints fix as {@code @Nullable} or {@code @NonNull} where an
+   * argument or the result target requires it. Where no constraint fixes it and an argument passes
+   * a type variable with parametric nullness, each location takes the annotation {@link
+   * GenericsUtils#inferredNullnessAnnotation} gives it: a location whose type is a type variable
+   * with parametric nullness or an intersection type stays unannotated, and any other location is
+   * {@code @Nullable} where the bound of the passed type variable is explicitly nullable, and
+   * {@code @NonNull} otherwise. So with a {@code Supplier<T>} argument, {@code T extends @Nullable
+   * Object}, and no non-null result target, a location of type {@code T} stays {@code T} and a
+   * class-type location becomes {@code @Nullable}.
    *
    * <p>Caches successful results computed outside dataflow. Results that depend on provisional
    * lambda parameter types are cached only while those types are in use.
    *
    * @return the inferred shared nullness, or {@code null} if no modeled parameter location applies.
    *     Unsatisfiable constraints return {@code null} when {@code WarnOnGenericInferenceFailure} is
-   *     enabled; otherwise they return {@code Nullness.NULLABLE} to preserve ordinary nullness
-   *     errors. They are reported only outside dataflow.
+   *     enabled; otherwise they return {@code NULLABLE} to preserve ordinary nullness errors. They
+   *     are reported only outside dataflow.
    */
-  private @Nullable Nullness inferPolyNullnessSeparately(
+  private ConstraintSolver.@Nullable InferredNullability inferPolyNullnessSeparately(
       Symbol.MethodSymbol methodSymbol,
       MethodInvocationTree invocationTree,
       Type.MethodType substitutedMethodType,
@@ -3977,7 +4425,8 @@ public final class GenericsChecks {
       VisitorState state,
       boolean calledFromDataflow) {
     var provisionalCache = provisionalPolyNullness;
-    Nullness cached = provisionalCache == null ? null : provisionalCache.get(invocationTree);
+    ConstraintSolver.InferredNullability cached =
+        provisionalCache == null ? null : provisionalCache.get(invocationTree);
     if (cached == null) {
       cached = separatelyInferredPolyNullness.get(invocationTree);
     }
@@ -4017,7 +4466,7 @@ public final class GenericsChecks {
           calledFromDataflow);
       Map<ConstraintSolver.InferenceVariable, ConstraintSolver.InferredNullability> solution =
           solver.solve();
-      Nullness resolved =
+      ConstraintSolver.InferredNullability resolved =
           PolyNullInference.resolveContext(invocationTree, inferenceContext, solution);
       if (!calledFromDataflow) {
         var cache = provisionalCache != null ? provisionalCache : separatelyInferredPolyNullness;
@@ -4030,7 +4479,9 @@ public final class GenericsChecks {
           PolyNullInference.inferenceFailureMessage(ASTHelpers.getSymbol(invocationTree)),
           state,
           calledFromDataflow);
-      return config.warnOnGenericInferenceFailure() ? null : Nullness.NULLABLE;
+      return config.warnOnGenericInferenceFailure()
+          ? null
+          : ConstraintSolver.InferredNullability.NULLABLE;
     }
   }
 
@@ -4126,11 +4577,37 @@ public final class GenericsChecks {
                 errorMessage, analysis.buildDescription(inferenceSite), state, null));
   }
 
-  /** Returns the synthetic annotation type representing the resolved PolyNull qualifier. */
-  private static Type polyNullAnnotationType(Nullness nullness, VisitorState state) {
-    return nullness == Nullness.NULLABLE
-        ? getSyntheticNullableAnnotType(state)
-        : getSyntheticNonNullAnnotType(state);
+  /**
+   * Returns the type of a generic constructor at a diamond call, with the nullness inferred for the
+   * constructor's own type variables. Returns {@code forAllType} unchanged where the call has
+   * explicit type arguments, where its inference did not run or failed, and where the constructor
+   * javac resolved has more parameters than the declared one, as the constructor of an anonymous
+   * subclass of an inner class has: it takes the enclosing instance first.
+   *
+   * @param tree the constructor call
+   * @param forAllType the constructor's type, with the class type variables already substituted
+   * @param state the visitor state
+   */
+  private Type substituteInferredConstructorTypeArgs(
+      NewClassTree tree, Type.ForAll forAllType, VisitorState state) {
+    if (!tree.getTypeArguments().isEmpty()
+        || !(inferenceResultsBySite.get(tree) instanceof InferenceSuccess successResult)) {
+      return forAllType;
+    }
+    Type.MethodType declaredMethodType = forAllType.asMethodType();
+    Type constructorTypeAtCallSite = ((JCTree.JCNewClass) tree).constructorType;
+    if (!(constructorTypeAtCallSite instanceof Type.MethodType methodTypeAtCallSite)
+        || methodTypeAtCallSite.getParameterTypes().size()
+            != declaredMethodType.getParameterTypes().size()) {
+      return forAllType;
+    }
+    return TypeSubstitutionUtils.updateMethodTypeWithInferredNullability(
+        methodTypeAtCallSite,
+        declaredMethodType,
+        successResult.typeVarNullabilityForSite(tree),
+        state,
+        config,
+        handler);
   }
 
   /**
@@ -4457,9 +4934,10 @@ public final class GenericsChecks {
    * @param tree tree for overriding method
    * @param overriddenMethodType type of the overridden method
    * @param state the visitor state
+   * @param context whether the nullness of bare type variables is compared by their bounds
    */
   private void checkTypeParameterNullnessForOverridingMethodParameterType(
-      MethodTree tree, Type overriddenMethodType, VisitorState state) {
+      MethodTree tree, Type overriddenMethodType, VisitorState state, ComparisonContext context) {
     List<? extends VariableTree> methodParameters = tree.getParameters();
     List<Type> overriddenMethodParameterTypes = overriddenMethodType.getParameterTypes();
     for (int i = 0; i < methodParameters.size(); i++) {
@@ -4468,7 +4946,14 @@ public final class GenericsChecks {
       if (overridingMethodParameterType != null) {
         // allow contravariant subtyping
         if (!subtypeParameterNullability(
-            overridingMethodParameterType, overriddenMethodParameterType, state)) {
+            adaptToOverriddenTypeParameters(
+                overridingMethodParameterType,
+                ASTHelpers.getSymbol(tree).type,
+                overriddenMethodType,
+                state),
+            overriddenMethodParameterType,
+            state,
+            context)) {
           reportInvalidOverridingMethodParamTypeError(
               methodParameters.get(i),
               overriddenMethodParameterType,
@@ -4480,6 +4965,23 @@ public final class GenericsChecks {
   }
 
   /**
+   * Adapts {@code type} to the type parameters of the overridden method, as JLS 8.4.4 defines for
+   * methods with the same type parameters: each type variable of the overriding method is replaced
+   * by the corresponding one of the overridden method, so that a bound written against one can be
+   * compared with a use of the other. The result is for the comparison only; a diagnostic prints
+   * the type as declared.
+   */
+  private Type adaptToOverriddenTypeParameters(
+      Type type, Type overridingMethodType, Type overriddenMethodType, VisitorState state) {
+    if (overridingMethodType instanceof Type.ForAll overriding
+        && overriddenMethodType instanceof Type.ForAll overridden) {
+      return TypeSubstitutionUtils.subst(
+          state.getTypes(), type, overriding.tvars, overridden.tvars, config);
+    }
+    return type;
+  }
+
+  /**
    * This method compares the type parameter annotations for an overriding method's return type with
    * corresponding type parameters for the overridden method and reports an error if they don't
    * match
@@ -4487,9 +4989,10 @@ public final class GenericsChecks {
    * @param tree tree for overriding method
    * @param overriddenMethodType type of the overridden method
    * @param state the visitor state
+   * @param context whether the nullness of bare type variables is compared by their bounds
    */
   private void checkTypeParameterNullnessForOverridingMethodReturnType(
-      MethodTree tree, Type overriddenMethodType, VisitorState state) {
+      MethodTree tree, Type overriddenMethodType, VisitorState state, ComparisonContext context) {
     Type overriddenMethodReturnType = overriddenMethodType.getReturnType();
     // We get the return type from the Symbol; the type attached to tree may not have correct
     // annotations for array types
@@ -4499,7 +5002,14 @@ public final class GenericsChecks {
     }
     // allow covariant subtyping
     if (!subtypeParameterNullability(
-        overriddenMethodReturnType, overridingMethodReturnType, state)) {
+        overriddenMethodReturnType,
+        adaptToOverriddenTypeParameters(
+            overridingMethodReturnType,
+            ASTHelpers.getSymbol(tree).type,
+            overriddenMethodType,
+            state),
+        state,
+        context)) {
       reportInvalidOverridingMethodReturnTypeError(
           tree, overriddenMethodReturnType, overridingMethodReturnType, state);
     }
@@ -4636,11 +5146,10 @@ public final class GenericsChecks {
 
   /**
    * Prints simple type names for error messages using the annotation rules of {@link
-   * GenericTypePrettyPrintingVisitor}. Wildcards omit their own annotations. This unconfigured
-   * printer also omits non-null projections on type variables.
+   * GenericTypePrettyPrintingVisitor}.
    */
-  static String prettyTypeForError(Type type, VisitorState state) {
-    return new GenericTypePrettyPrintingVisitor(state, java.util.List.of(), null).print(type);
+  private String prettyTypeForError(Type type, VisitorState state) {
+    return new GenericTypePrettyPrintingVisitor(state, java.util.List.of(), config).print(type);
   }
 
   /**
@@ -4723,6 +5232,8 @@ public final class GenericsChecks {
     inferredPolyExpressionTypes.clear();
     inferredVarLocalTypes.clear();
     varLocalDeclarations.clear();
+    writtenTypes.clear();
+    nonNullElements.clear(); // mutant: equivalent VoidMethodCallMutator -- frees memory only
     nestedNullabilityRepairInProgress.clear();
   }
 
@@ -4779,12 +5290,12 @@ public final class GenericsChecks {
    * Returns whether {@code target} accepts a value of type {@code valueType} for which {@link
    * Nullness#isNoChange()} holds. Such a value is null only when the corresponding type variable
    * {@code T} is instantiated with a nullable type argument. A location accepts it when its type is
-   * a type variable {@code T}, or a capture of {@code ? super T}, such that neither the type nor
-   * the location's declaration is annotated {@code @NonNull}, and {@code valueType} is {@code T} or
-   * a subtype of {@code T} that reaches {@code T} through upper bounds none of which is nullable.
-   * Then the assigned location admits null whenever the value may be null. In {@code <U
-   * extends @Nullable T>}, the bound of {@code U} breaks the chain, since {@code U} may be nullable
-   * while {@code T} is not.
+   * a type variable {@code T}, a capture included, or a capture of {@code ? super T}, such that
+   * neither {@code T} nor the location's declaration is annotated {@code @NonNull}, and {@code
+   * valueType} is {@code T} or a subtype of {@code T} that reaches {@code T} through upper bounds
+   * none of which is nullable. Then the assigned location admits null whenever the value may be
+   * null. In {@code <U extends @Nullable T>}, the bound of {@code U} breaks the chain, since {@code
+   * U} may be nullable while {@code T} is not.
    *
    * <p>This test should be applied to the {@link ValueTarget} of the assigned location at every
    * pseudo-assignment, so that a {@code NO_CHANGE} fact always holds relative to the static type of
@@ -4797,18 +5308,26 @@ public final class GenericsChecks {
   public boolean acceptsNoChangeValue(Type valueType, ValueTarget target, VisitorState state) {
     Type targetType = target.type();
     Symbol declaration = target.declaration();
-    // A capture of ? super T accepts every value of type T
-    Type typeVariable =
-        targetType instanceof Type.CapturedType capturedType
-            ? capturedType.getLowerBound()
-            : targetType;
     if (target.excludesNull()
-        || !(typeVariable instanceof Type.TypeVar)
-        || GenericsUtils.isAnnotatedAsNonNull(typeVariable, config)
         || (declaration != null && Nullness.hasNonNullAnnotation(declaration, config))) {
       return false;
     }
-    return reachesThroughNonNullableBounds(valueType, typeVariable, state);
+    return acceptsNoChangeValueOf(valueType, targetType, state)
+        // A capture of ? super T accepts every value of type T
+        || (targetType instanceof Type.CapturedType capturedType
+            && acceptsNoChangeValueOf(valueType, capturedType.getLowerBound(), state));
+  }
+
+  /**
+   * Returns whether {@code typeVariable} is a type variable, a capture included, that is not
+   * annotated {@code @NonNull} and that {@code valueType} reaches by {@link
+   * #reachesThroughNonNullableBounds}.
+   */
+  private boolean acceptsNoChangeValueOf(
+      Type valueType, @Nullable Type typeVariable, VisitorState state) {
+    return typeVariable instanceof Type.TypeVar
+        && !GenericsUtils.isAnnotatedAsNonNull(typeVariable, config)
+        && reachesThroughNonNullableBounds(valueType, typeVariable, state);
   }
 
   /**
@@ -4893,9 +5412,8 @@ public final class GenericsChecks {
   }
 
   /**
-   * Returns the location of {@code field} as a member of {@code receiverType}. Its type is {@code
-   * javacType} with the annotations restored that {@link TypeSubstitutionUtils#memberType} keeps,
-   * so it holds the same captures as the expression whose type javac computed.
+   * Returns the location of {@code field} as a member of {@code receiverType}. Its type holds the
+   * same captures as {@code javacType}.
    *
    * @param receiverType the type of the receiver of the field access
    * @param field an instance field
@@ -4904,13 +5422,20 @@ public final class GenericsChecks {
    */
   public ValueTarget getFieldTarget(
       Type receiverType, Symbol field, Type javacType, VisitorState state) {
-    return ValueTarget.of(
-        TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
-            TypeSubstitutionUtils.memberType(state.getTypes(), receiverType, field, config),
-            javacType,
-            state.getTypes(),
-            config),
-        field);
+    return ValueTarget.of(getFieldType(receiverType, field, javacType, state), field);
+  }
+
+  /**
+   * Returns {@code javacType}, javac's type of an access to the instance field {@code field}, with
+   * the annotations restored that {@link TypeSubstitutionUtils#memberType} keeps for the field as a
+   * member of {@code receiverType}.
+   */
+  private Type getFieldType(Type receiverType, Symbol field, Type javacType, VisitorState state) {
+    return TypeSubstitutionUtils.restoreExplicitNullabilityAnnotations(
+        TypeSubstitutionUtils.memberType(state.getTypes(), receiverType, field, config),
+        javacType,
+        state.getTypes(),
+        config);
   }
 
   /**
@@ -5084,25 +5609,40 @@ public final class GenericsChecks {
 
   private static final Context.Key<Type> SYNTHETIC_NULLABLE_ANNOTATION = new Context.Key<>();
   private static final Context.Key<Type> SYNTHETIC_NONNULL_ANNOTATION = new Context.Key<>();
+  private static final Context.Key<Type> DEFAULT_NONNULL_ANNOTATION = new Context.Key<>();
 
   /**
    * The type of a synthetic nullness annotation. {@link #isSyntheticNullnessAnnotation} recognizes
    * the type by this class, whichever compiler context created it.
    */
   private static final class SyntheticNullnessAnnotation extends Type.ErrorType {
-    SyntheticNullnessAnnotation(Context context, String simpleName) {
+    private final boolean byDefault;
+
+    /**
+     * Creates the annotation type.
+     *
+     * @param byDefault whether no constraint requires the nullness, so that inference chose it as
+     *     the default
+     */
+    SyntheticNullnessAnnotation(Context context, String simpleName, boolean byDefault) {
       super(
           Names.instance(context).fromString(simpleName),
           new Symbol.PackageSymbol(
               Names.instance(context).fromString("nullaway.synthetic"),
               Symtab.instance(context).noSymbol),
           Type.noType);
+      this.byDefault = byDefault;
     }
   }
 
   /** Returns whether {@code annotationType} is one of NullAway's synthetic nullness annotations. */
   static boolean isSyntheticNullnessAnnotation(Type annotationType) {
     return annotationType instanceof SyntheticNullnessAnnotation;
+  }
+
+  /** Returns whether {@link #getDefaultNonNullAnnotType} returned {@code annotationType}. */
+  static boolean isDefaultNonNullAnnotation(Type annotationType) {
+    return annotationType instanceof SyntheticNullnessAnnotation synthetic && synthetic.byDefault;
   }
 
   /**
@@ -5119,7 +5659,7 @@ public final class GenericsChecks {
    * @return a fake {@code Type} for a synthetic {@code @Nullable} annotation.
    */
   public static Type getSyntheticNullableAnnotType(VisitorState state) {
-    return getSyntheticAnnotation(state.context, SYNTHETIC_NULLABLE_ANNOTATION, "Nullable");
+    return getSyntheticAnnotation(state.context, SYNTHETIC_NULLABLE_ANNOTATION, "Nullable", false);
   }
 
   /**
@@ -5133,14 +5673,26 @@ public final class GenericsChecks {
    * @return a fake {@code Type} for a synthetic {@code @NonNull} annotation.
    */
   public static Type getSyntheticNonNullAnnotType(VisitorState state) {
-    return getSyntheticAnnotation(state.context, SYNTHETIC_NONNULL_ANNOTATION, "NonNull");
+    return getSyntheticAnnotation(state.context, SYNTHETIC_NONNULL_ANNOTATION, "NonNull", false);
+  }
+
+  /**
+   * Returns the synthetic {@code @NonNull} annotation for a type argument that inference chose to
+   * be non-null though no constraint requires it. It makes a type non-null as {@link
+   * #getSyntheticNonNullAnnotType} does.
+   *
+   * @see ConstraintSolver.InferredNullability#NONNULL_BY_DEFAULT
+   */
+  static Type getDefaultNonNullAnnotType(VisitorState state) {
+    return getSyntheticAnnotation(state.context, DEFAULT_NONNULL_ANNOTATION, "NonNull", true);
   }
 
   /** Returns the same annotation type for repeated lookups of its key in a compiler context. */
-  private static Type getSyntheticAnnotation(Context context, Context.Key<Type> key, String name) {
+  private static Type getSyntheticAnnotation(
+      Context context, Context.Key<Type> key, String name, boolean byDefault) {
     Type annotation = context.get(key);
     if (annotation == null) {
-      annotation = new SyntheticNullnessAnnotation(context, name);
+      annotation = new SyntheticNullnessAnnotation(context, name, byDefault);
       context.put(key, annotation);
     }
     return annotation;

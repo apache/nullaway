@@ -577,7 +577,8 @@ public class NullAway extends BugChecker
     }
   }
 
-  private Symbol.MethodSymbol getSymbolOfSuperConstructor(
+  /** Returns the superclass constructor that the constructor of an anonymous class calls. */
+  public static Symbol.MethodSymbol getSymbolOfSuperConstructor(
       Symbol.MethodSymbol anonClassConstructorSymbol, VisitorState state) {
     // get the statements in the body of the anonymous class constructor
     List<? extends StatementTree> statements =
@@ -1456,7 +1457,8 @@ public class NullAway extends BugChecker
     // unannotated method are not checked.  This also skips explicit annotations on those type
     // arguments, although the JSpecify spec gives them meaning (#2177).
     if (!codeAnnotationInfo.isSymbolUnannotated(methodSymbol, config, handler)) {
-      genericsChecks.checkTypeParameterNullnessForFunctionReturnType(retExpr, methodSymbol, state);
+      genericsChecks.checkTypeParameterNullnessForFunctionReturnType(
+          retExpr, methodSymbol, lambdaTree != null, state);
     }
 
     // Now, perform the check for returning @Nullable from @NonNull.  First, we check if the return

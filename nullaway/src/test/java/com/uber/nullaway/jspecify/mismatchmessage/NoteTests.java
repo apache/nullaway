@@ -17,6 +17,9 @@
 
 package com.uber.nullaway.jspecify.mismatchmessage;
 
+import com.google.errorprone.CompilationTestHelper;
+import com.uber.nullaway.generics.JSpecifyJavacConfig;
+import java.util.List;
 import java.util.Map;
 import org.junit.Test;
 
@@ -24,8 +27,9 @@ import org.junit.Test;
  * A marked wildcard can show a printable implicit bound. A source explanation says where the source
  * takes a nullness its printed form does not show: the upper bound an unbounded or lower-bounded
  * wildcard takes from its type parameter, or the upper bound of a captured wildcard. A single bare
- * wildcard can show its bound at the caret. Longer notes elide other type arguments that contain
- * {@code ?} or {@code <}. A source that prints its own nullness gets no note.
+ * wildcard can show its bound at the caret. A note names the declared bound that makes a type
+ * variable written without nullness admit null. Longer notes elide other type arguments that
+ * contain {@code ?} or {@code <}. A source that prints its own nullness gets no note.
  */
 public class NoteTests extends MismatchMessageTestBase {
 
@@ -748,6 +752,194 @@ public class NoteTests extends MismatchMessageTestBase {
         void test(List<? extends @Nullable String> l) {
           // BUG: Diagnostic matches: MESSAGE
           take(l);
+        }
+        """);
+  }
+
+  @Test
+  public void aTypeVariableWithANullableBoundIsReportedBesideAMismatchingSibling() {
+    assertMessage(
+        """
+        incompatible nullability in wildcard upper bound for A of Pair and 1 other differing position: source has T where target requires Object
+            source: Pair<T, @Nullable String>
+                         ^  ^^^^^^^^^^^^^^^^
+                         1  2
+            target: Pair<? extends Object, String>
+                                   ^^^^^^  ^^^^^^
+                                   1       2
+         \s
+            1. path: type argument for A of Pair -> upper bound of wildcard
+               source: T
+               target: Object
+               note: T in the source has no nullness annotation and allows null, because T extends @Nullable Object.
+         \s
+            2. path: type argument for B of Pair
+               source: @Nullable String
+               target: String
+        """,
+        """
+        static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        static void take(Pair<? extends Object, String> p) {}
+        static <T extends @Nullable Object> void test(Pair<T, @Nullable String> p) {
+          // BUG: Diagnostic matches: MESSAGE
+          take(p);
+        }
+        """);
+  }
+
+  @Test
+  public void aNoteOnEitherSideNamesTheTypeVariableWhoseDeclaredBoundAllowsNull() {
+    assertMessages(
+        Map.of(
+            "CHAIN",
+            """
+            incompatible nullability in wildcard upper bound for E of Box: source has S where target requires Object
+                source: Box<S>
+                            ^
+                target: Box<? extends Object>
+                                      ^^^^^^
+                note: S in the source has no nullness annotation and allows null, because its upper bound reaches T, which extends @Nullable Object.
+            """,
+            "LOWER",
+            """
+            incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of T
+                source: Box<Object>
+                            ^^^^^^
+                target: Box<? super T>
+                                    ^
+                note: T in the target has no nullness annotation and allows null, because T extends @Nullable Object.
+                reason: the target's ? super bound T must be a subtype of Object.
+            """),
+        """
+        static class Box<E extends @Nullable Object> {}
+        static <T extends @Nullable Object, S extends T> void test(Box<S> b, Box<Object> sink) {
+          // BUG: Diagnostic matches: CHAIN
+          Box<? extends Object> chain = b;
+          // BUG: Diagnostic matches: LOWER
+          Box<? super T> lower = sink;
+        }
+        """);
+  }
+
+  @Test
+  public void theNoteNamesTheDeclarationOfABoundWithTheSameNameAsTheTypeVariable() {
+    assertMessages(
+        Map.of(
+            "SOURCE",
+            """
+            incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
+                source: Box<T>
+                            ^
+                target: Box<? extends Object>
+                                      ^^^^^^
+                note: T in the source has no nullness annotation and allows null, because its upper bound reaches T of Outer, which extends @Nullable Object.
+            """,
+            "TARGET",
+            """
+            incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of T
+                source: Box<Object>
+                            ^^^^^^
+                target: Box<? super T>
+                                    ^
+                note: T in the target has no nullness annotation and allows null, because its upper bound reaches T of Outer, which extends @Nullable Object.
+                reason: the target's ? super bound T must be a subtype of Object.
+            """),
+        """
+        static class Box<E extends @Nullable Object> {}
+        static class Outer<T extends @Nullable Object> {
+          class Inner<S extends T> {
+            <T extends S> void test(Box<T> b, Box<Object> sink) {
+              // BUG: Diagnostic matches: SOURCE
+              Box<? extends Object> source = b;
+              // BUG: Diagnostic matches: TARGET
+              Box<? super T> target = sink;
+            }
+          }
+        }
+        """);
+  }
+
+  @Test
+  public void theNoteShowsACustomNullableAnnotationOnTheBound() {
+    CompilationTestHelper helper =
+        makeTestHelperWithArgs(
+            JSpecifyJavacConfig.withJSpecifyModeArgs(
+                List.of(
+                    "-XepOpt:NullAway:OnlyNullMarked=true",
+                    "-XepOpt:NullAway:CustomNullableAnnotations=Test.CanBeNull")));
+    helper
+        .expectErrorMessage(
+            "MESSAGE",
+            messageIs(
+                """
+                incompatible nullability in wildcard upper bound for E of Box: source has T where target requires Object
+                    source: Box<T>
+                                ^
+                    target: Box<? extends Object>
+                                          ^^^^^^
+                    note: T in the source has no nullness annotation and allows null, because T extends @Nullable Object.
+                """))
+        .addSourceLines(
+            "Test.java",
+            nullMarkedClass(
+                """
+                @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE)
+                @interface CanBeNull {}
+                static class Box<E extends @Nullable Object> {}
+                static <T extends @CanBeNull Object> void test(Box<T> b) {
+                  // BUG: Diagnostic matches: MESSAGE
+                  Box<? extends Object> x = b;
+                }
+                """))
+        .doTest();
+  }
+
+  @Test
+  public void noNoteWhereATypeVariableHasToMatchExactly() {
+    assertMessage(
+        """
+        incompatible nullability in type argument for T of Box: source has @Nullable V where target requires V
+            source: Box<@Nullable V>
+                        ^^^^^^^^^^^
+            target: Box<V>
+                        ^
+        """,
+        """
+        static class Box<T extends @Nullable Object> {}
+        static <V extends @Nullable Object> void test(Box<@Nullable V> b) {
+          // BUG: Diagnostic matches: MESSAGE
+          Box<V> exact = b;
+        }
+        """);
+  }
+
+  @Test
+  public void aTypeVariableAtTwoPositionsGetsOneNote() {
+    assertMessage(
+        """
+        incompatible nullability in wildcard upper bound for A of Pair and 1 other differing position: source has T where target requires Object
+            source: Pair<T, T>
+                         ^  ^
+                         1  2
+            target: Pair<? extends Object, ? extends Object>
+                                   ^^^^^^            ^^^^^^
+                                   1                 2
+         \s
+            1. path: type argument for A of Pair -> upper bound of wildcard
+               source: T
+               target: Object
+               note: T in the source has no nullness annotation and allows null, because T extends @Nullable Object.
+         \s
+            2. path: type argument for B of Pair -> upper bound of wildcard
+               source: T
+               target: Object
+        """,
+        """
+        static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        static void take(Pair<? extends Object, ? extends Object> p) {}
+        static <T extends @Nullable Object> void test(Pair<T, T> p) {
+          // BUG: Diagnostic matches: MESSAGE
+          take(p);
         }
         """);
   }
@@ -2659,6 +2851,99 @@ public class NoteTests extends MismatchMessageTestBase {
                 Integer, Integer, Integer, Pair<Integer, @Nullable String>> source) {
           // BUG: Diagnostic matches: MESSAGE
           take(source);
+        }
+        """);
+  }
+
+  @Test
+  public void theMessageLeavesOutAnUninferredTypeVariableThatTheCheckAccepts() {
+    assertMessage(
+        """
+        incompatible nullability in type argument for B of Pair: source has @Nullable String where target requires String
+            source: Pair<T, @Nullable String>
+                            ^^^^^^^^^^^^^^^^
+            target: Pair<? extends U, String>
+                                      ^^^^^^
+        """,
+        """
+        static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        static class Consumer {
+          <U extends @Nullable Object> Consumer(Pair<? extends U, String> p) {}
+        }
+        static <T extends @Nullable Object> void test(Pair<T, @Nullable String> p) {
+          // BUG: Diagnostic matches: MESSAGE
+          new Consumer(p);
+        }
+        """);
+  }
+
+  @Test
+  public void theMessageLeavesOutATypeVariableThatTheCheckAcceptsFromInference() {
+    assertMessage(
+        """
+        incompatible nullability in type argument for B of Pair: source has @Nullable String where target requires String
+            source: Pair<T, @Nullable String>
+                            ^^^^^^^^^^^^^^^^
+            target: Pair<? extends Object, String>
+                                           ^^^^^^
+        """,
+        """
+        static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        static <Q extends @Nullable Object> Q id(Q q) {
+          return q;
+        }
+        static <T extends @Nullable Object> Pair<? extends Object, String> test(
+            Pair<T, @Nullable String> p) {
+          // BUG: Diagnostic matches: MESSAGE
+          return id(p);
+        }
+        """);
+  }
+
+  @Test
+  public void aCapturedWildcardShowsNoNonNullThatInferenceAdded() {
+    assertMessage(
+        """
+        incompatible nullability in type argument for B of Pair: source has @Nullable String where target requires String
+            source: Pair<Object, @Nullable String>
+                                 ^^^^^^^^^^^^^^^^
+            target: Pair<? super capture of ? extends T, String>
+                                                         ^^^^^^
+        """,
+        """
+        static class Box<E extends @Nullable Object> {}
+        static class Pair<A extends @Nullable Object, B extends @Nullable Object> {}
+        static <E extends @Nullable Object> void drain(
+            Pair<? super E, String> sink, Box<E> source) {}
+        static <T extends @Nullable Object> void test(
+            Box<? extends T> source, Pair<Object, @Nullable String> sink) {
+          // BUG: Diagnostic matches: MESSAGE
+          drain(sink, source);
+        }
+        """);
+  }
+
+  @Test
+  public void aCapturedWildcardInALowerBoundHasNoNote() {
+    assertMessage(
+        """
+        incompatible nullability in wildcard lower bound for E of Box: source has Object where target requires a supertype of capture of ? extends T
+            source: Box<Object>
+                        ^^^^^^
+            target: Box<? super capture of ? extends T>
+                                ^^^^^^^^^^^^^^^^^^^^^^
+            reason: the target's ? super bound capture of ? extends T must be a subtype of Object.
+        """,
+        """
+        static class Box<E extends @Nullable Object> {
+          Box<E> self() {
+            return this;
+          }
+          void drainTo(Box<? super E> sink) {}
+        }
+        static <T extends @Nullable Object> void test(Box<? extends T> source, Box<Object> sink) {
+          // BUG: Diagnostic matches: MESSAGE
+          source.self().drainTo(sink);
         }
         """);
   }

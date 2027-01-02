@@ -29,6 +29,7 @@ import com.sun.tools.javac.code.Type;
 import com.sun.tools.javac.code.Types;
 import com.sun.tools.javac.util.ListBuffer;
 import com.uber.nullaway.Config;
+import com.uber.nullaway.generics.CheckIdenticalNullabilityVisitor.ComparisonContext;
 import com.uber.nullaway.handlers.Handler;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -46,6 +47,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import javax.lang.model.element.Element;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -144,6 +146,13 @@ import org.jspecify.annotations.Nullable;
  * note. A target bound the declaration does not confirm, such as one taken from a supertype whose
  * type parameter the printed class declares with another bound, gets a note that claims only what
  * the check used: {@code for the marked ? in the target, NullAway uses the upper bound B.}
+ *
+ * <p>A type variable written without a nullness annotation gets a note where the check rejected it
+ * for its declared bound: {@code T in the source has no nullness annotation and allows null,
+ * because T extends @Nullable Object.} For {@code S extends T} the reason is {@code because its
+ * upper bound reaches T, which extends @Nullable Object}, and it adds the class or method that
+ * declares {@code T} where both type variables have the same name. Below a {@code ? super} wildcard
+ * the type variable can stand in the target, and the note says so.
  *
  * <p>Labels and notes substitute concrete arguments of the printed class and its enclosing types. A
  * wildcard or capture keeps its formal name where the comparison establishes the correspondence,
@@ -285,15 +294,17 @@ final class NullabilityMismatchMessage {
    *
    * @param targetType the type the pseudo-assignment assigns to
    * @param sourceType the type of the value assigned
+   * @param context the context the rejecting check compared the types in, so that the recorded
+   *     comparison is the one that check made
    */
-  String build(Type targetType, Type sourceType) {
+  String build(Type targetType, Type sourceType, ComparisonContext context) {
     Runnable listener = buildListener;
     if (listener != null) {
       listener.run();
     }
     NullabilityMismatches recorded =
         new NullabilityMismatches(targetType, sourceType, state.getTypes(), config);
-    new CheckIdenticalNullabilityVisitor(state, checks, config, handler, recorded)
+    new CheckIdenticalNullabilityVisitor(state, checks, config, handler, context, recorded)
         .isSubtype(targetType, sourceType);
     List<NullabilityMismatches.Mismatch> mismatches = recorded.mismatches();
     // the visitor returns false only after a reject call, and the caller saw it return false
@@ -379,6 +390,10 @@ final class NullabilityMismatchMessage {
       List<String> notes = new ArrayList<>();
       addIfPresent(notes, sourceBounds.get(i).note());
       addIfPresent(notes, targetBounds.get(i));
+      String variable = typeVariableBoundNote(listed.get(i));
+      if (variable != null && explainedParameters.add(variable)) {
+        notes.add(variable);
+      }
       for (String parameter :
           Iterables.concat(
               sourceBounds.get(i).parameters(), targetParameters.getOrDefault(i, List.of()))) {
@@ -812,6 +827,47 @@ final class NullabilityMismatchMessage {
     return index < ordinals.length
         ? "the " + ordinals[index] + " type argument"
         : "type argument " + (index + 1);
+  }
+
+  /**
+   * Says which declared bound makes a bare type variable allow null, or returns {@code null} where
+   * the node the check required to be a subtype is no such type variable. Without the note, {@code
+   * T} against {@code Object} gives no reason for the mismatch. A captured wildcard has no name to
+   * print; {@link #sourceBoundExplanation} explains one in the source.
+   */
+  private @Nullable String typeVariableBoundNote(NullabilityMismatches.Mismatch mismatch) {
+    boolean inSource = mismatch.relation() == NullabilityMismatches.Relation.SUBTYPE;
+    if (!inSource && mismatch.relation() != NullabilityMismatches.Relation.SUPERTYPE) {
+      return null;
+    }
+    Type subtype = inSource ? mismatch.sourceNode() : mismatch.targetNode();
+    if (!(subtype instanceof Type.TypeVar variable)
+        || subtype instanceof Type.CapturedType
+        || checks.isNullableAnnotated(subtype)) {
+      return null;
+    }
+    Element declaring =
+        GenericsUtils.typeVariableWithNullableBound(variable.asElement(), config, handler, state);
+    if (declaring == null) {
+      return null; // diff-coverage: ignore -- the check rejects T only for a bound that allows null
+    }
+    Type bound =
+        GenericsUtils.declaredUpperBound((Type.TypeVar) declaring.asType(), state, config, handler);
+    String name = variable.tsym.getSimpleName().toString();
+    String boundOwner;
+    if (declaring.equals(variable.asElement())) {
+      boundOwner = name + " extends ";
+    } else {
+      String declaringName =
+          declaring.getSimpleName().contentEquals(name)
+              ? checks.withDeclaringElement(
+                  declaring, GenericsChecks.DeclarationDetail.SIMPLE_CLASS_NAME, state)
+              : declaring.getSimpleName().toString();
+      boundOwner = "its upper bound reaches " + declaringName + ", which extends ";
+    }
+    return String.format(
+        "%s in the %s has no nullness annotation and allows null, because %s%s.",
+        name, inSource ? SOURCE_LABEL : TARGET_LABEL, boundOwner, prettyType(bound));
   }
 
   /** Adds {@code note} to {@code notes} unless it is {@code null}. */

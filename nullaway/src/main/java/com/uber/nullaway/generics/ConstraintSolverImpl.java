@@ -66,6 +66,16 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   private final IdentityHashMap<Element, InferenceVariable> inferenceVariables =
       new IdentityHashMap<>();
 
+  /**
+   * Maps each inference variable {@code U} whose declared bound is an unannotated use of another
+   * inference variable {@code R} of the same site, as in {@code <R, U extends R>}, to {@code R},
+   * provided the declaration of {@code U} does not make its bound nullable by {@link
+   * GenericsUtils#declaredUpperBoundIsNullable}. {@link #getState} makes such a bound a supertype
+   * edge {@code U <: R} when it creates the state of {@code U}, and in turn that of {@code R}.
+   * Recorded only where {@link Config#isNullableBoundInferenceEnabled} holds.
+   */
+  private final Map<InferenceVariable, InferenceVariable> declaredBounds = new LinkedHashMap<>();
+
   public ConstraintSolverImpl(Config config, VisitorState state, NullAway analysis) {
     this.config = config;
     this.handler = analysis.getHandler();
@@ -91,6 +101,21 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     final boolean nullableAllowed;
 
     NullnessState nullness = NullnessState.UNKNOWN;
+
+    /**
+     * Whether a type with parametric nullness ({@link GenericsUtils#hasParametricNullness}) that is
+     * not under inference flowed into this variable. Such a flow fixes no nullness: a variable that
+     * nothing else fixes resolves to {@link InferredNullability#TYPE_VARIABLE_OR_NULLABLE} or
+     * {@link InferredNullability#TYPE_VARIABLE_OR_NONNULL} instead of a non-null one. Recorded only
+     * where {@link Config#isNullableBoundInferenceEnabled} holds.
+     */
+    boolean parametric;
+
+    /**
+     * Whether one of the type variables that set {@link #parametric} has a bound that is explicitly
+     * nullable, rather than nullable by default in unannotated code.
+     */
+    boolean parametricNullable;
 
     /** Important to use a LinkedHashSet here for determinism in error messages. */
     final Set<InferenceVariable> supertypes = new LinkedHashSet<>();
@@ -136,6 +161,17 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     }
     for (Map.Entry<Element, Type.TypeVar> entry : fresh.entrySet()) {
       inferenceVariables.put(entry.getValue().tsym, new InferenceVariable(entry.getKey(), site));
+    }
+    if (config.isNullableBoundInferenceEnabled()) {
+      for (Type.TypeVar typeVar : fresh.values()) {
+        InferenceVariable inferenceVar = castToNonNull(inferenceVariables.get(typeVar.tsym));
+        InferenceVariable boundVar = inferenceVariableForUse(typeVar.getUpperBound());
+        if (boundVar != null
+            && !GenericsUtils.declaredUpperBoundIsNullable(
+                inferenceVar.typeVariable(), config, handler, state)) {
+          declaredBounds.put(inferenceVar, boundVar);
+        }
+      }
     }
 
     return fresh;
@@ -314,9 +350,15 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     /**
      * Adds constraints for type-argument containment where the formal argument is a wildcard. For
      * {@code ? extends S} and {@code ?}, containment requires the actual argument's effective upper
-     * bound to be a subtype of {@code S}. For {@code ? super S}, concrete actual arguments require
-     * {@code S <: subtypeTypeArg}; {@code ? super T} actual arguments require {@code S <: T}. Other
-     * actual wildcard forms place no useful nullability constraint.
+     * bound to be a subtype of {@code S}. For {@code ? extends U}, where {@code U} is an inference
+     * variable whose bound excludes null, an actual that is an unannotated, uncaptured type
+     * variable {@code T} with an explicitly nullable bound also constrains {@code U} to be
+     * {@code @Nullable}, which no solution satisfies; this check runs only where {@link
+     * Config#isNullableBoundInferenceEnabled} holds. An actual wildcard or capture bounded by such
+     * a {@code T}, as in {@code Box<? extends T>}, adds no such constraint (#2189). For {@code ?
+     * super S}, concrete actual arguments require {@code S <: subtypeTypeArg}; {@code ? super T}
+     * actual arguments require {@code S <: T}. Other actual wildcard forms place no useful
+     * nullability constraint.
      *
      * <p>Self-referential bounds such as {@code N extends Node<?>} can lead back to the exact same
      * containment check. Re-entering a check that is already in progress adds no constraints, since
@@ -336,8 +378,26 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
           case UNBOUND, EXTENDS -> {
             Type subtypeUpperBound =
                 GenericsUtils.effectiveWildcardUpperBound(subtypeTypeArg, state, config, handler);
-            subtypeUpperBound.accept(
-                this, GenericsUtils.wildcardUpperBound(supertypeWildcard, state, config, handler));
+            Type supertypeUpperBound =
+                GenericsUtils.wildcardUpperBound(supertypeWildcard, state, config, handler);
+            InferenceVariable supertypeVar = inferenceVariableForUse(supertypeUpperBound);
+            if (config.isNullableBoundInferenceEnabled()
+                && supertypeWildcard.kind == BoundKind.EXTENDS
+                && supertypeVar != null
+                && !getState(supertypeVar).nullableAllowed) {
+              Element typeVariableWithNullableBound =
+                  typeVariableWithNullableBoundFor(subtypeTypeArg);
+              if (typeVariableWithNullableBound != null) {
+                // U's non-null bound rules out T and every @Nullable type, so no U fits. Where the
+                // bound of U allows null, only the flow of T is recorded: a @Nullable U would turn
+                // the T that javac inferred for U into @Nullable T, and List<T> c = copy(in), with
+                // <U extends @Nullable Object> List<U> copy(List<? extends U> in), would be
+                // reported.
+                throw new UnsatisfiableConstraintsException(
+                    supertypeVar.typeVariable(), subtypeTypeArg, typeVariableWithNullableBound);
+              }
+            }
+            subtypeUpperBound.accept(this, supertypeUpperBound);
           }
           case SUPER -> {
             Type supertypeLowerBound = castToNonNull(supertypeWildcard.getSuperBound());
@@ -431,16 +491,47 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
       }
     }
 
+    /* a type variable that flowed into a variable flows into each of its supertype variables */
+    vars.forEach((inferenceVar, st) -> {
+      if (st.parametric) {
+        work.add(inferenceVar);
+      }
+    });
+    while (!work.isEmpty()) {
+      VarState st = castToNonNull(vars.get(work.removeFirst()));
+      for (InferenceVariable sup : st.supertypes) {
+        VarState supState = castToNonNull(vars.get(sup));
+        if (!supState.parametric || (st.parametricNullable && !supState.parametricNullable)) {
+          supState.parametric = true;
+          supState.parametricNullable |= st.parametricNullable;
+          work.add(sup);
+        }
+      }
+    }
+
     /* ---------- build final solution map ---------- */
     Map<InferenceVariable, InferredNullability> result = new LinkedHashMap<>();
     vars.forEach((inferenceVar, st) -> {
-      // Note: if the nullness state is UNKNOWN, we infer NONNULL arbitrarily
-      // TODO does this matter?  should we use NULLABLE instead?
       result.put(
           inferenceVar,
-          st.nullness == NullnessState.NULLABLE
-              ? InferredNullability.NULLABLE
-              : InferredNullability.NONNULL);
+          switch (st.nullness) {
+            case NULLABLE -> InferredNullability.NULLABLE;
+            case NONNULL -> InferredNullability.NONNULL;
+            // nothing pushed the variable toward null, so non-null is the least solution,
+            // unless an unannotated type variable whose bound admits null flowed in and
+            // decides its nullness
+            case UNKNOWN -> {
+              if (!st.parametric) {
+                yield GenericsUtils.unconstrainedNullability(
+                    inferenceVar.typeVariable(), config, handler, state);
+              }
+              yield st.parametricNullable
+                      && GenericsUtils.boundIsExplicitlyNullable(
+                          inferenceVar.typeVariable(), config, handler, state)
+                  ? InferredNullability.TYPE_VARIABLE_OR_NULLABLE
+                  : InferredNullability.TYPE_VARIABLE_OR_NONNULL;
+            }
+          });
     });
     return result;
   }
@@ -476,6 +567,16 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
     if (isKnownNullable(s) && tVar != null) {
       updateNullness(tVar, NullnessState.NULLABLE);
     }
+    if (config.isNullableBoundInferenceEnabled()
+        && tVar != null
+        && !isUnderInference(s)
+        && GenericsUtils.hasParametricNullness(s, config, handler, state)) {
+      VarState st = getState(tVar);
+      st.parametric = true;
+      if (GenericsUtils.boundIsExplicitlyNullable(s.asElement(), config, handler, state)) {
+        st.parametricNullable = true;
+      }
+    }
   }
 
   /* ───────────────────── nullability bookkeeping ───────────────────── */
@@ -504,12 +605,25 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
 
   /* ───────────────────── helpers & stubs ───────────────────── */
 
+  /**
+   * Returns the state of {@code inferenceVar}, creating it on first use together with the supertype
+   * edge that {@link #declaredBounds} records for it.
+   */
   private VarState getState(InferenceVariable inferenceVar) {
-    return vars.computeIfAbsent(
-        inferenceVar,
-        v ->
-            new VarState(
-                GenericsUtils.upperBoundIsNullable(v.typeVariable(), config, handler, state)));
+    VarState varState = vars.get(inferenceVar);
+    if (varState == null) {
+      varState =
+          new VarState(
+              GenericsUtils.upperBoundIsNullable(
+                  inferenceVar.typeVariable(), config, handler, state));
+      vars.put(inferenceVar, varState);
+      InferenceVariable boundVar = declaredBounds.get(inferenceVar);
+      if (boundVar != null) {
+        varState.supertypes.add(boundVar);
+        getState(boundVar).subtypes.add(inferenceVar);
+      }
+    }
+    return varState;
   }
 
   /**
@@ -538,6 +652,33 @@ public final class ConstraintSolverImpl implements ConstraintSolver {
   /** Returns whether this use denotes an inference variable without a nullness override. */
   private boolean treatAsTypeVariableForInference(Type t) {
     return inferenceVariableForUse(t) != null;
+  }
+
+  /**
+   * Returns whether {@code t} is a type variable under inference, or a capture bounded by one. The
+   * inference can be that of an enclosing call, whose variables occur in the provisional parameter
+   * types of a lambda passed to it. The nullness of such a variable is not known until its own
+   * solver solves it, whatever its declared bound admits.
+   */
+  private static boolean isUnderInference(Type t) {
+    return t instanceof CapturedType captured
+        ? isUnderInference(captured.getUpperBound())
+        : t instanceof TypeVar tv && tv.asElement() instanceof FreshTypeVariableSymbol;
+  }
+
+  /**
+   * Where {@code t} is a type variable not under inference, not a capture, and carrying no nullness
+   * annotation at this use, returns the type variable whose declared bound makes the bound of
+   * {@code t} explicitly nullable, as {@link GenericsUtils#typeVariableWithNullableBound} finds it;
+   * returns {@code null} otherwise.
+   */
+  private @Nullable Element typeVariableWithNullableBoundFor(Type t) {
+    return t instanceof TypeVar tv
+            && !(t instanceof CapturedType)
+            && !isUnderInference(t)
+            && !GenericsUtils.hasNullnessAnnotation(t, config)
+        ? GenericsUtils.typeVariableWithNullableBound(tv.asElement(), config, handler, state)
+        : null;
   }
 
   /** Returns whether a type is explicitly nullable or is the null type. */
