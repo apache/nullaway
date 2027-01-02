@@ -37,13 +37,6 @@ plugins {
     alias(libs.plugins.shellcheck)
 }
 
-ext {
-    oldestErrorProneVersion = libs.versions.errorProneOldest.get()
-    errorProneJdk17Version = libs.versions.errorProneJdk17.get()
-}
-
-
-
 repositories {
     // to get the google-java-format jar and dependencies
     mavenCentral()
@@ -68,6 +61,7 @@ if (currentJavaVersion == JavaVersion.VERSION_21) {
 subprojects { project ->
     project.apply plugin: "net.ltgt.errorprone"
     project.dependencies {
+        // Error Prone checks this build's own sources with the newest release
         errorprone libs.error.prone.core
     }
     project.tasks.withType(JavaCompile) {

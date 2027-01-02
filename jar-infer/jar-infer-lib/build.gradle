@@ -31,7 +31,6 @@ dependencies {
     api libs.bundles.wala
     api libs.guava
     api libs.commons.io
-    compileOnly libs.error.prone.check.api
     implementation project(":library-model:library-model-generator")
 
     testImplementation libs.junit4

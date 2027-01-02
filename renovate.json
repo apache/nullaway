@@ -48,7 +48,7 @@
       "automerge": true
     },
     {
-      "description": "Error Prone and the Checker Framework stay manual merges, because NullAway compiles against their internals: ASTHelpers in Error Prone, and the dataflow framework that org.checkerframework:dataflow-nullaway ships. A green build does not show that a new release keeps the same semantics, so a maintainer reviews each such PR.",
+      "description": "Error Prone and the Checker Framework stay manual merges, because NullAway uses their internals: ASTHelpers in Error Prone, and the dataflow framework that org.checkerframework:dataflow-nullaway ships. A green build does not show that a new release keeps the same semantics, so a maintainer reviews each such PR.",
       "matchPackageNames": [
         "com.google.errorprone{/,}**",
         "org.checkerframework{/,}**"
@@ -56,28 +56,28 @@
       "automerge": false
     },
     {
-      "description": "NullAway compiles against Error Prone internals such as ASTHelpers, so an Error Prone release can change what NullAway builds and runs against; testErrorProneLatestSnapshot exists to catch such a change before the release lands (#1555). Error Prone skips the seven-day cooldown, so its PR opens as soon as a release lands: a broken release breaks this build rather than reaching users, and testErrorProneLatestSnapshot has already exercised the change while it was a snapshot. A major Error Prone release still needs dependency dashboard approval, like the majors of every dependency other than the GitHub-published actions.",
+      "description": "NullAway uses Error Prone internals such as ASTHelpers, so an Error Prone release can change what NullAway runs against; testErrorProneLatestSnapshot exists to catch such a change before the release lands (#1555). Error Prone skips the seven-day cooldown, so its PR opens as soon as a release lands: a broken release breaks this build rather than reaching users, and testErrorProneLatestSnapshot has already exercised the change while it was a snapshot. A major Error Prone release still needs dependency dashboard approval, like the majors of every dependency other than the GitHub-published actions.",
       "matchPackageNames": [
         "com.google.errorprone{/,}**"
       ],
       "minimumReleaseAge": null
     },
     {
-      "description": "The errorProne entry in gradle/libs.versions.toml is the Error Prone release NullAway builds and tests against, and it tracks the newest one. It needs a group of its own because group:monorepos, which config:best-practices pulls in through config:recommended, otherwise collects every com.google.errorprone dependency into one error-prone-monorepo PR, pinned catalog entries included.",
+      "description": "The errorProne entry in gradle/libs.versions.toml tracks the newest Error Prone release. The test sources compile against it, the test task runs on it, this build's own sources are checked with it, and jmh and sample-app use it. The main sources of nullaway compile against errorProneOldest instead. It needs a group of its own because group:monorepos, which config:best-practices pulls in through config:recommended, otherwise collects every com.google.errorprone dependency into one error-prone-monorepo PR, pinned catalog entries included.",
       "matchJsonata": [
         "sharedVariableName in ['errorProne', 'libs.versions.errorProne']"
       ],
       "groupName": "libs.versions.errorProne"
     },
     {
-      "description": "The errorProneOldest entry in gradle/libs.versions.toml is the oldest Error Prone release NullAway supports: README.md gives 2.36.0 as the minimum, and testErrorProneOldest runs the test suite against it. Raising that floor is a decision rather than maintenance, so a maintainer edits this entry by hand and Renovate leaves it alone. This rule and the errorProne, errorProneJdk17 and guava rules match on sharedVariableName, the version-catalog alias Renovate records for a dependency, because the three Error Prone entries resolve to the same com.google.errorprone artifacts and no other stable field distinguishes them. Each rule also accepts a libs.versions.-prefixed spelling as insurance. Renovate reports the bare alias for every entry here, because it strips that prefix while more than one dependency shares a catalog entry; an entry that build.gradle reads through an ext property would keep the prefix if a refactor left a single dependency on it. Renaming an alias would therefore drop its rule without failing the validator, so the lint workflow checks the names separately.",
+      "description": "The errorProneOldest entry in gradle/libs.versions.toml is the oldest Error Prone release NullAway supports: README.md gives 2.36.0 as the minimum, the main sources of nullaway compile against it, and testErrorProneOldest runs the test suite on it. Raising that floor is a decision rather than maintenance, so a maintainer edits this entry by hand and Renovate leaves it alone. This rule and the errorProne, errorProneJdk17 and guava rules match on sharedVariableName, the version-catalog alias Renovate records for a dependency, because the three Error Prone entries resolve to the same com.google.errorprone artifacts and no other stable field distinguishes them. Each rule also accepts a libs.versions.-prefixed spelling as insurance. Renovate reports the bare alias for every entry here, because a [libraries] entry names each one through version.ref. An entry that only a build script reads through libs.versions keeps the prefix while a single dependency uses it. Renaming an alias would therefore drop its rule without failing the validator, so the lint workflow checks the names separately.",
       "matchJsonata": [
         "sharedVariableName in ['errorProneOldest', 'libs.versions.errorProneOldest']"
       ],
       "enabled": false
     },
     {
-      "description": "The errorProneJdk17 entry in gradle/libs.versions.toml holds the newest Error Prone that runs on JDK 17, because 2.43.0 and later require JDK 21 (#1401). The testJdk17 task puts its jars in front of the test classpath. This entry takes 2.42.x patch releases only. The bound here and in the guava rule is written as a Gradle range, the syntax Renovate's gradle versioning parses. Renovate's gradle versioning has no '<' range syntax: a bound of '< 2.43' works in allowedVersions only through Renovate's fallback to npm semver, and in matchCurrentVersion it matches nothing.",
+      "description": "The errorProneJdk17 entry in gradle/libs.versions.toml holds the newest Error Prone that runs on JDK 17, because 2.43.0 and later require JDK 21 (#1401). The testJdk17 task runs the test suite on it. This entry takes 2.42.x patch releases only. The bound here and in the guava rule is written as a Gradle range, the syntax Renovate's gradle versioning parses. Renovate's gradle versioning has no '<' range syntax: a bound of '< 2.43' works in allowedVersions only through Renovate's fallback to npm semver, and in matchCurrentVersion it matches nothing.",
       "matchJsonata": [
         "sharedVariableName in ['errorProneJdk17', 'libs.versions.errorProneJdk17']"
       ],
@@ -85,7 +85,7 @@
       "allowedVersions": "[,2.43)"
     },
     {
-      "description": "The guava entry in gradle/libs.versions.toml is the Guava version NullAway itself depends on, so it stays on 31.x; guava-recent-unit-tests exists to test newer Guava without bumping it (#629). The guava-latest entry holds that newer Guava, resolves to the same com.google.guava:guava, and keeps the default schedule and the preset guava-monorepo group. The guava entry needs a group of its own, or group:monorepos would put both entries in one PR.",
+      "description": "The guava entry in gradle/libs.versions.toml is the Guava version NullAway itself depends on, so it stays on 31.x. nullaway runs testErrorProneOldest on it too, which covers a Guava release from before its packages became @NullMarked; guava-recent-unit-tests exists to test newer Guava without bumping it (#629). The guava-latest entry holds that newer Guava, resolves to the same com.google.guava:guava, and keeps the default schedule and the preset guava-monorepo group. The guava entry needs a group of its own, or group:monorepos would put both entries in one PR.",
       "matchJsonata": [
         "sharedVariableName in ['guava', 'libs.versions.guava']"
       ],
@@ -93,7 +93,7 @@
       "allowedVersions": "[,32)"
     },
     {
-      "description": "The errorProneLatestSnapshot configuration in nullaway/build.gradle asks for 1.0-HEAD-SNAPSHOT, the marker that resolves to the current Error Prone snapshot in GitHub Packages. Renovate reads the marker as version 1.0 and offers every release above it, and replacing it would break testErrorProneLatestSnapshot.",
+      "description": "nullaway/build.gradle runs testErrorProneLatestSnapshot on error_prone_core 1.0-HEAD-SNAPSHOT, the marker that resolves to the current Error Prone snapshot in GitHub Packages. Renovate reads the marker as version 1.0 and offers every release above it, and replacing it would break testErrorProneLatestSnapshot.",
       "matchCurrentValue": "1.0-HEAD-SNAPSHOT",
       "enabled": false
     },

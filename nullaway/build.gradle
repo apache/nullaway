@@ -39,25 +39,26 @@ spotless {
 }
 
 configurations {
-    // A configuration holding the jars for the oldest supported version of Error Prone, to use with tests
-    errorProneOldest
-
-    // A configuration holding the jars for the latest snapshot version of Error Prone, to use with tests
-    errorProneLatestSnapshot {
-        resolutionStrategy.cacheChangingModulesFor 0, 'seconds'
-        resolutionStrategy.eachDependency { details ->
-            if (details.requested.group == "com.google.errorprone") {
-                details.useVersion "1.0-HEAD-SNAPSHOT"
-            }
-        }
-    }
-
     // To resolve the errorprone dependencies for the buildWithNullAway task
     errorproneExtended {
         extendsFrom errorprone
         canBeResolved = true
     }
+
+    // The main compile classpath with the newest Error Prone in place of the oldest, for the buildWithNullAway task.
+    // Error Prone 2.36.0 brings in Guava 32.1.1, and with that Guava NullAway reports inference failures on calls such
+    // as Preconditions.checkNotNull in its own sources.
+    newestErrorProneCompileClasspath {
+        canBeConsumed = false
+        canBeResolved = true
+        extendsFrom compileOnly, implementation
+        attributes.addAllLater(configurations.compileClasspath.attributes)
+    }
 }
+
+// Compile the main sources against the oldest supported Error Prone, so a use of an API that release lacks fails to
+// compile. This overrides the version of error_prone_check_api declared below.
+useErrorProneVersion(configurations.compileClasspath, libs.versions.errorProneOldest.get())
 
 dependencies {
     compileOnly project(":annotations")
@@ -106,22 +107,6 @@ dependencies {
     testImplementation libs.assertj
     testImplementation libs.amazon.utils
     testImplementation libs.jakarta.annotations
-    errorProneOldest "com.google.errorprone:error_prone_check_api:${oldestErrorProneVersion}"
-    errorProneOldest "com.google.errorprone:error_prone_core:${oldestErrorProneVersion}"
-    errorProneOldest("com.google.errorprone:error_prone_test_helpers:${oldestErrorProneVersion}") {
-        exclude group: "junit", module: "junit"
-    }
-    errorProneOldest libs.guava
-
-    errorProneLatestSnapshot "com.google.errorprone:error_prone_check_api:1.0-HEAD-SNAPSHOT"
-    errorProneLatestSnapshot "com.google.errorprone:error_prone_core:1.0-HEAD-SNAPSHOT"
-    errorProneLatestSnapshot("com.google.errorprone:error_prone_test_helpers:1.0-HEAD-SNAPSHOT") {
-        exclude group: "junit", module: "junit"
-    }
-
-    // without this, some other version of the JetBrains annotations gets pulled in via transitive dependencies
-    errorProneJdk17 libs.jetbrains.annotations
-    errorProneOldest libs.jetbrains.annotations
 }
 
 repositories {
@@ -143,7 +128,7 @@ repositories {
         mavenContent {
             snapshotsOnly()
             includeGroup("com.google.errorprone")
-            onlyForConfigurations("errorProneLatestSnapshot")
+            onlyForConfigurations("errorProneLatestSnapshotTestRuntimeClasspath")
         }
     }
 }
@@ -168,8 +153,20 @@ tasks.withType(JavaCompile).configureEach {
     ]
 }
 
+def errorProneOldestTestClasspath = errorProneTestRuntimeClasspath(
+        "errorProneOldestTestRuntimeClasspath", libs.error.prone.core.oldest)
+def errorProneLatestSnapshotTestClasspath = errorProneTestRuntimeClasspath(
+        "errorProneLatestSnapshotTestRuntimeClasspath", "com.google.errorprone:error_prone_core:1.0-HEAD-SNAPSHOT")
+configurations.named("errorProneOldestTestRuntimeClasspath") {
+    // Without this, grpc-core brings in a Guava whose packages are @NullMarked, and no run of this suite would cover
+    // an older one. Error Prone 2.36.0 itself asks for Guava 32.1.1.
+    resolutionStrategy.force(libs.guava)
+}
+configurations.named("errorProneLatestSnapshotTestRuntimeClasspath") {
+    resolutionStrategy.cacheChangingModulesFor 0, 'seconds'
+}
+
 // Create a task to test with the oldest supported version of Error Prone
-// (while still building against the latest supported version)
 def epOldestTest = tasks.register("testErrorProneOldest", Test) {
     javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(17)
@@ -180,11 +177,7 @@ def epOldestTest = tasks.register("testErrorProneOldest", Test) {
 
     // Copy inputs from normal Test task.
     def testTask = tasks.getByName("test")
-    // A bit of a hack: we add the dependencies of the oldest supported Error Prone version to the _beginning_ of the
-    // classpath, so that they are used instead of the latest version.  This exercises the scenario of building
-    // NullAway against the latest supported Error Prone version but then running on the oldest supported version.
-    classpath = configurations.errorProneOldest + testTask.classpath
-
+    classpath = errorProneOldestTestClasspath
     testClassesDirs = testTask.testClassesDirs
 
     jvmArgs += [
@@ -204,7 +197,6 @@ def epOldestTest = tasks.register("testErrorProneOldest", Test) {
 }
 
 // Create a task to test with the latest snapshot version of Error Prone
-// (while still building against the latest supported version)
 tasks.register("testErrorProneLatestSnapshot", Test) {
     javaLauncher = javaToolchains.launcherFor {
         languageVersion = JavaLanguageVersion.of(25)
@@ -215,10 +207,7 @@ tasks.register("testErrorProneLatestSnapshot", Test) {
 
     // Copy inputs from normal Test task.
     def testTask = tasks.getByName("test")
-    // We add the dependencies of the latest snapshot Error Prone version to the _beginning_ of the
-    // classpath, so that they are used instead of the latest supported version.
-    classpath = configurations.errorProneLatestSnapshot + testTask.classpath
-
+    classpath = errorProneLatestSnapshotTestClasspath
     testClassesDirs = testTask.testClassesDirs
 
     jvmArgs += [
@@ -260,14 +249,14 @@ tasks.register('buildWithNullAway', JavaCompile) {
     // Configure compilation to run with Error Prone, NullAway, and the JSpecify
     // annotation-location check
     source = sourceSets.main.java
-    classpath = sourceSets.main.compileClasspath
+    classpath = configurations.newestErrorProneCompileClasspath
     destinationDirectory.set(layout.buildDirectory.dir('ignoredClasses'))
     options.annotationProcessorPath = files(
             configurations.errorproneExtended.asCollection(),
             sourceSets.main.annotationProcessorPath,
             // This refers to the NullAway jar built from the current source
             jar.archiveFile.get(),
-            sourceSets.main.compileClasspath)
+            configurations.newestErrorProneCompileClasspath)
     options.errorprone.enabled = true
     options.errorprone {
         disableAllChecks = true
