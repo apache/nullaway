@@ -690,7 +690,7 @@ public class OracleRunnerReportTest {
                         .map(b -> b.get().hashCode());
                   }
                   @Nullable Object get() { return item; }
-                  void tryFinally(@Nullable Object p) {
+                  void tryFinally(Object p) {
                     Object v = null;
                     try {
                       v = p;
@@ -704,6 +704,14 @@ public class OracleRunnerReportTest {
                     } catch (RuntimeException e) {
                       return q;
                     }
+                  }
+                  int unboxedInitializer(@Nullable Integer p) {
+                    int i = p;
+                    return i + p.hashCode();
+                  }
+                  void unboxedAssignment(long[] a, @Nullable Long p) {
+                    a[0] = p;
+                    p.hashCode();
                   }
                   void doLoop(int i) {
                     Object p = new Object();

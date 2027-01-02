@@ -363,7 +363,9 @@ final class AttributedRelations {
    * <p>In every position it leaves out:
    *
    * <ul>
-   *   <li>an expression of a primitive type, whose boxing would add a nullness of its own;
+   *   <li>an expression of a primitive type, whose boxing would add a nullness of its own, and the
+   *       value of a variable of a primitive type, since unboxing {@code e} teaches NullAway that
+   *       {@code e} is non-null;
    *   <li>a lambda, a method reference, a conditional or switch expression, an array initializer, a
    *       call that infers its own type arguments, and a diamond, which take their type from the
    *       target that {@code id__} replaces;
@@ -380,8 +382,8 @@ final class AttributedRelations {
    * argument of {@code id__}, or as an inference failure, in place of the warning the target gave
    * on {@code e}. So only the lines that carry a warning are compared, and a line that loses one of
    * two warnings counts as agreement. Where that target is non-null, NullAway takes the result of
-   * the call as non-null after its warning, so a later warning about the same value, such as at
-   * {@code m.get(k).hashCode()} after {@code m.put(k, e)}, is lost.
+   * the call as non-null, whether or not it warns at the call, so a later warning about the same
+   * value, such as at {@code m.get(k).hashCode()} after {@code m.put(k, e)}, is lost.
    *
    * <p>The relation applies only where NullAway runs in JSpecify mode. Elsewhere it does not infer
    * the type argument of a generic call, and {@code id__(e)} is non-null whatever {@code e} is.
@@ -624,12 +626,15 @@ final class AttributedRelations {
     }
 
     /**
-     * Wraps {@code e}, the value that the current tree returns or assigns, unless {@code e} starts
-     * on a later line than the position javac gives a diagnostic about the current tree.
+     * Wraps {@code e}, the value that the current tree returns or assigns, unless the tree assigns
+     * it to a variable of a primitive type, or {@code e} starts on a later line than the position
+     * javac gives a diagnostic about the current tree.
      */
     private void wrapValue(@Nullable ExpressionTree e) {
-      int reported = ((JCTree) getCurrentPath().getLeaf()).pos;
+      JCTree current = (JCTree) getCurrentPath().getLeaf();
+      int reported = current.pos;
       if (e != null
+          && (current.type == null || !current.type.isPrimitive())
           && parsed.start(e) >= reported
           && !parsed.text().substring(reported, parsed.start(e)).contains("\n")) {
         wrapValue(getCurrentPath(), e);
@@ -745,9 +750,10 @@ final class AttributedRelations {
 
     /**
      * Returns how many of the first arguments of {@code t}, the current tree, stay as they are,
-     * with all they contain. They are the key of a {@code Map} method, by which NullAway tells one
-     * entry of the map from another; the function of a stream's {@code filter}, whose facts hold
-     * for the parameters of the functions after it; and the arguments of {@code castToNonNull}.
+     * with all they contain. They are the first argument of an instance method of {@code Map},
+     * often the key by which NullAway tells one entry of the map from another; the arguments of a
+     * method named {@code filter} or {@code takeWhile}, whose facts hold for the parameters of the
+     * functions after it in a stream; and the arguments of {@code castToNonNull}.
      */
     private long argumentsToLeave(MethodInvocationTree t) {
       Element method = trees.getElement(getCurrentPath());
@@ -774,8 +780,9 @@ final class AttributedRelations {
     }
 
     /**
-     * Does not descend: {@code v = e} cannot throw and {@code v = id__(e)} can, so the call would
-     * add a path on which a {@code catch} or a {@code finally} sees the earlier value of {@code v}.
+     * Does not descend: {@code v = id__(e)} can throw where {@code v = e} cannot, such as for a
+     * variable {@code e}, so the call would add a path on which a {@code catch} or a {@code
+     * finally} sees the earlier value of {@code v}.
      */
     @Override
     public Void visitTry(TryTree t, Void unused) {

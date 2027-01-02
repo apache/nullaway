@@ -2035,6 +2035,38 @@ public class RelationsTest {
   }
 
   @Test
+  public void genericIdentityWrapsAnInitializerOrAssignedValueOnlyForAReferenceVariable() {
+    assertThat(
+            rewritten(
+                AttributedRelations.GENERIC_IDENTITY,
+                """
+                class A {
+                  Integer boxed;
+                  void f(Integer p, long[] a) {
+                    int i = p;
+                    Integer j = p;
+                    i = p;
+                    a[0] = p;
+                    boxed = p;
+                  }
+                }
+                """))
+        .isEqualTo(
+            """
+            class A {
+              Integer boxed;
+              void f(Integer p, long[] a) {
+                int i = p;
+                Integer j = oracles__.Id__.id__(p);
+                i = p;
+                a[0] = p;
+                boxed = oracles__.Id__.id__(p);
+              }
+            }
+            """);
+  }
+
+  @Test
   public void genericIdentityAppliesOnlyWhereNullAwayRunsInJSpecifyMode() {
     assertThat(
             OracleRunner.CONFIGS.entrySet().stream()
